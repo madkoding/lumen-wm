@@ -10,7 +10,9 @@ better.
   40 px tile per window. Left click activates or minimises, right click opens
   the client menu. A bar under the tile marks the focused window.
 - **Status island**: time, date, and wifi, volume and power glyphs. Wifi, volume
-  and battery show a percentage by default (`nmcli`, `wpctl`, sysfs).
+  and battery show a percentage by default (`nmcli`, `wpctl`, sysfs). Without a
+  wireless card the wifi glyph is left out, unless `<network>` has a `<list>`.
+  With a network cable connected, its download and upload rates.
 
 Enable it in `rc.xml`:
 

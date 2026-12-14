@@ -45,6 +45,7 @@ void sn_spawn_cancel() {}
 
 #include "openbox.h"
 #include "screen.h"
+#include "obt/display.h"
 
 #define SN_API_NOT_YET_FROZEN
 #include <libsn/sn.h>
@@ -62,6 +63,7 @@ static void sn_event_func(SnMonitorEvent *event, gpointer data);
 void sn_startup(gboolean reconfig)
 {
     if (reconfig) return;
+    if (!obt_display) return; /* it is an X11 protocol */
 
     sn_display = sn_display_new(obt_display, NULL, NULL);
     sn_context = sn_monitor_context_new(sn_display, ob_screen,
@@ -76,6 +78,7 @@ void sn_shutdown(gboolean reconfig)
     GSList *it;
 
     if (reconfig) return;
+    if (!sn_display) return;
 
     xqueue_remove_callback(sn_handler, NULL);
 
@@ -89,6 +92,9 @@ void sn_shutdown(gboolean reconfig)
     sn_launcher_context_unref(sn_launcher);
     sn_monitor_context_unref(sn_context);
     sn_display_unref(sn_display);
+    sn_launcher = NULL;
+    sn_context = NULL;
+    sn_display = NULL;
 }
 
 static SnStartupSequence* sequence_find(const gchar *id)
@@ -238,6 +244,8 @@ void sn_setup_spawn_environment(const gchar *program, const gchar *name,
     gchar *desc;
     const char *id;
 
+    if (!sn_launcher) return;
+
     desc = g_strdup_printf(_("Running %s"), program);
 
     if (sn_launcher_context_get_initiated(sn_launcher)) {
@@ -270,7 +278,7 @@ void sn_setup_spawn_environment(const gchar *program, const gchar *name,
 
 void sn_spawn_cancel(void)
 {
-    sn_launcher_context_complete(sn_launcher);
+    if (sn_launcher) sn_launcher_context_complete(sn_launcher);
 }
 
 #endif

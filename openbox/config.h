@@ -199,6 +199,7 @@ typedef struct _ObShelfNetwork {
                        then prints "in-use:signal:security:name", and %p is the
                        password that <password> printed */
     gchar *password; /*!< asks for it: prints the answer, e.g. zenity --password */
+    gboolean fallback; /*!< not from rc.xml: shown only where there is wifi */
 } ObShelfNetwork;
 extern ObShelfNetwork *config_shelf_network;
 typedef struct _ObShelfVolume {
@@ -217,6 +218,10 @@ extern GSList *config_shelf_power;
 /*! Show the battery, when the machine has one (a /sys/class/power_supply
   entry of type Battery) */
 extern gboolean config_shelf_battery;
+/*! Show the wired network's speed while a cable is connected */
+extern gboolean config_shelf_lan;
+/*! Where to look for it; NULL for /sys/class/net */
+extern gchar   *config_shelf_lan_dir;
 /*! Where the kernel lists power supplies (default /sys/class/power_supply) */
 extern gchar   *config_shelf_battery_dir;
 
