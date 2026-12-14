@@ -12,6 +12,7 @@ better.
 - **Status island**: time, date, and wifi, volume and power glyphs. Wifi, volume
   and battery show a percentage by default (`nmcli`, `wpctl`, sysfs). Without a
   wireless card the wifi glyph is left out, unless `<network>` has a `<list>`.
+  With a network cable connected, its download and upload rates.
 
 Enable it in `rc.xml`:
 

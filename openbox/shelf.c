@@ -28,6 +28,9 @@
 #include "obrender/font.h"
 #include "obrender/theme.h"
 
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <netinet/in.h>
 #include <cairo.h>
 #include <pango/pangocairo.h>
 #include <math.h>
@@ -51,6 +54,8 @@
 #define CLOCK_W     78
 #define GLYPH       15
 #define GLYPH_GAP   10
+#define LAN_W       86    /* the glyph and the two rates beside it */
+#define LAN_SECS    2     /* what the rates are averaged over */
 /* Room the shadow needs left and right of the islands, and above them */
 #define SIDE        24
 #define LIP         2
@@ -65,6 +70,7 @@
 #define HIT_VOL     (-91)
 #define HIT_POWER   (-92)
 #define HIT_BATT    (-93)
+#define HIT_LAN     (-94)
 #define HIT_PREV    (-100)
 #define HIT_TOGGLE  (-101)
 #define HIT_NEXT    (-102)
@@ -365,6 +371,10 @@ static struct {
     gboolean         shown;
     gint             wx, wy, ww, wh;
     gint             dock_x, dock_w, status_x, status_w, island_y;
+    gchar           *lan;        /* the wired interface in use, or NULL */
+    guint64          lan_rx, lan_tx;      /* its counters at lan_at */
+    gint64           lan_at;
+    gchar           *lan_down, *lan_up;   /* the rates, as shown */
     gboolean         show_net;   /* the wifi glyph has something to tell */
     GArray          *tiles;      /* Tile, the dock's app tiles */
     GHashTable      *pin_icons;  /* ObShelfPin* -> RrImage* (or NULL) */
@@ -515,6 +525,38 @@ static void glyph_wifi(cairo_t *cr, gdouble x, gdouble y, Rgb ink)
     cairo_new_path(cr); cairo_arc(cr, 12, 18.5, 4.8, G_PI * 1.2, G_PI * 1.8);
     cairo_stroke(cr);
     cairo_new_path(cr); cairo_arc(cr, 12, 18.5, 13, G_PI * 1.2, G_PI * 1.8);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+}
+
+static void glyph_lan(cairo_t *cr, gdouble x, gdouble y, Rgb ink)
+{
+    glyph_begin(cr, x, y, ink);
+    cairo_rectangle(cr, 9, 2, 6, 6);
+    cairo_rectangle(cr, 2, 16, 6, 6);
+    cairo_rectangle(cr, 16, 16, 6, 6);
+    cairo_move_to(cr, 5, 16); cairo_line_to(cr, 5, 12);
+    cairo_line_to(cr, 19, 12); cairo_line_to(cr, 19, 16);
+    cairo_move_to(cr, 12, 12); cairo_line_to(cr, 12, 8);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+}
+
+/* A small arrow centred on x, y: not every font has one */
+static void glyph_arrow(cairo_t *cr, gdouble x, gdouble y, gboolean up,
+                        Rgb ink, gdouble alpha)
+{
+    gdouble d = up ? -1 : 1;
+
+    cairo_new_path(cr);
+    cairo_save(cr);
+    cairo_set_line_width(cr, 1.2);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    set_rgb(cr, ink, alpha);
+    cairo_move_to(cr, x, y - 3.5 * d); cairo_line_to(cr, x, y + 3.5 * d);
+    cairo_move_to(cr, x - 2.5, y + d); cairo_line_to(cr, x, y + 3.5 * d);
+    cairo_line_to(cr, x + 2.5, y + d);
     cairo_stroke(cr);
     cairo_restore(cr);
 }
@@ -846,6 +888,105 @@ static void battery_poll(void)
     if (dir) g_dir_close(dir);
 }
 
+static const gchar *lan_root(void)
+{
+    return config_shelf_lan_dir && *config_shelf_lan_dir ?
+           config_shelf_lan_dir : "/sys/class/net";
+}
+
+/* What the kernel says in one of an interface's files, or NULL */
+static gchar *lan_read(const gchar *name, const gchar *file)
+{
+    gchar *p = g_build_filename(lan_root(), name, file, NULL), *s = NULL;
+
+    g_file_get_contents(p, &s, NULL, NULL);
+    g_free(p);
+    return s ? g_strstrip(s) : NULL;
+}
+
+static guint64 lan_count(const gchar *name, const gchar *file)
+{
+    gchar *s = lan_read(name, file);
+    guint64 n = s ? g_ascii_strtoull(s, NULL, 10) : 0;
+
+    g_free(s);
+    return n;
+}
+
+static gboolean lan_has(const gchar *name, const gchar *file)
+{
+    gchar *p = g_build_filename(lan_root(), name, file, NULL);
+    gboolean r = g_file_test(p, G_FILE_TEST_EXISTS);
+
+    g_free(p);
+    return r;
+}
+
+/* A network card (not a bridge, a tunnel or the loopback), wired, with its
+   cable connected */
+static gboolean lan_connected(const gchar *name)
+{
+    gchar *type = lan_read(name, "type"), *st = lan_read(name, "operstate");
+    gboolean r = type && st && !strcmp(type, "1") && !strcmp(st, "up") &&
+        lan_has(name, "device") && !lan_has(name, "wireless");
+
+    g_free(type); g_free(st);
+    return r;
+}
+
+static gchar *lan_rate(gdouble bytes)
+{
+    if (bytes >= 999.5e6) return g_strdup_printf("%.1f GB/s", bytes / 1e9);
+    if (bytes >= 99.95e6) return g_strdup_printf("%.0f MB/s", bytes / 1e6);
+    if (bytes >= 999.5e3) return g_strdup_printf("%.1f MB/s", bytes / 1e6);
+    return g_strdup_printf("%.0f kB/s", bytes / 1e3);
+}
+
+/* The wired interface and how fast it goes. tick() asks often; the kernel is
+   only read every LAN_SECS. */
+static void lan_poll(void)
+{
+    gint64 now = g_get_monotonic_time();
+    gdouble secs = (now - S.lan_at) / (gdouble)G_USEC_PER_SEC;
+    const gchar *name;
+    gchar *found = NULL;
+    guint64 rx, tx;
+    GDir *dir;
+
+    if (!config_shelf_lan || (S.lan_at && secs < LAN_SECS)) return;
+
+    /* stay with the one shown while it is connected */
+    if (S.lan && lan_connected(S.lan))
+        found = g_strdup(S.lan);
+    else if ((dir = g_dir_open(lan_root(), 0, NULL))) {
+        while (!found && (name = g_dir_read_name(dir)))
+            if (lan_connected(name)) found = g_strdup(name);
+        g_dir_close(dir);
+    }
+
+    rx = found ? lan_count(found, "statistics/rx_bytes") : 0;
+    tx = found ? lan_count(found, "statistics/tx_bytes") : 0;
+    g_free(S.lan_down); g_free(S.lan_up);
+    S.lan_down = S.lan_up = NULL;
+    if (found) {
+        /* the counters start again when the card does */
+        gboolean same = S.lan && !strcmp(S.lan, found) &&
+            rx >= S.lan_rx && tx >= S.lan_tx;
+        S.lan_down = lan_rate(same ? (rx - S.lan_rx) / secs : 0);
+        S.lan_up = lan_rate(same ? (tx - S.lan_tx) / secs : 0);
+    }
+    g_free(S.lan);
+    S.lan = found;
+    S.lan_rx = rx;
+    S.lan_tx = tx;
+    S.lan_at = now;
+}
+
+static gint lan_w(void)
+{
+    return S.lan ? LAN_W : 0;
+}
+
 /* Whether the machine has a wireless card. Where the kernel doesn't tell
    (no sysfs), assume it does. */
 static gboolean have_wifi(void)
@@ -958,7 +1099,8 @@ static void layout(void)
     layout_islands();
     battery_poll();
     net_poll();
-    S.status_w = 2 * PAD + CLOCK_W + DIVIDER_W + battery_w() +
+    lan_poll();
+    S.status_w = 2 * PAD + CLOCK_W + DIVIDER_W + battery_w() + lan_w() +
         (S.show_net ? 3 : 2) * col_w();
     row_w = S.dock_w + ISLAND_GAP + S.status_w;
     if (S.media_w) row_w += ISLAND_GAP + S.media_w;
@@ -1364,6 +1506,24 @@ static void paint(void)
                          0.7);
             gx += cw;
         }
+        if (S.lan) {
+            gdouble tx = gx + 5 + GLYPH + 9, cy = y + ISLAND_H / 2.0;
+            gint i;
+            glyph_lan(cr, gx + 5, gy_bare, m->ink);
+            for (i = 0; i < 2; ++i) {
+                PangoLayout *l = text(cr, i ? S.lan_up : S.lan_down, 10,
+                                      PANGO_WEIGHT_MEDIUM);
+                gdouble ly = cy + (i ? 8 : -8);
+                PangoRectangle r;
+                pango_layout_get_pixel_extents(l, NULL, &r);
+                glyph_arrow(cr, tx, ly, i, m->ink, 0.7);
+                set_rgb(cr, m->ink, 0.7);
+                cairo_move_to(cr, tx + 7, ly - r.height / 2.0);
+                pango_cairo_show_layout(cr, l);
+                g_object_unref(l);
+            }
+            gx += lan_w();
+        }
         if (S.show_net) {
             glyph_wifi(cr, gx + (cw - GLYPH) / 2.0, nt ? gy_text : gy_bare,
                        m->ink);
@@ -1481,6 +1641,9 @@ static gchar *signature(void)
     battery_poll();
     g_string_append_printf(g, "|%d|%d|%u|b:%d%d", covered_by_fullscreen(),
                            S.hover, S.pins_rev, S.batt_pct, S.batt_charging);
+    lan_poll();
+    if (S.lan)
+        g_string_append_printf(g, "|l:%s %s %s", S.lan, S.lan_down, S.lan_up);
     g_string_append_printf(g, "|m:%s|w:%s|n:%s|v:%s",
                            S.media.out ? S.media.out : "",
                            S.weather.out ? S.weather.out : "",
@@ -1718,6 +1881,7 @@ static void stop_feeds(void)
     if (S.weather.timer) g_source_remove(S.weather.timer);
     if (S.net.timer) g_source_remove(S.net.timer);
     if (S.vol.timer) g_source_remove(S.vol.timer);
+    g_free(S.lan); g_free(S.lan_down); g_free(S.lan_up);
     g_free(S.net.out);
     g_free(S.vol.out);
     g_free(S.media.out);
@@ -1843,6 +2007,10 @@ static gint hit(gint x, gint y)
         if (S.batt_pct >= 0) {
             if (x >= gx && x < gx + cw) return HIT_BATT;
             gx += cw;
+        }
+        if (S.lan) {
+            if (x >= gx && x < gx + lan_w()) return HIT_LAN;
+            gx += lan_w();
         }
         for (i = S.show_net ? 0 : 1; i < 3; ++i, gx += cw)
             if (x >= gx && x < gx + cw)
@@ -2387,6 +2555,32 @@ static void volume_menu(void)
     if (v->toggle) sys_menu_add("Mute / unmute", v->toggle, TRUE);
 }
 
+static void lan_menu(void)
+{
+    guint64 mbit = lan_count(S.lan, "speed");
+    struct ifaddrs *all = NULL, *it;
+    gchar *l;
+
+    /* a card that doesn't know its speed says -1 */
+    if (mbit && mbit < 1000000)
+        l = g_strdup_printf("%s, %" G_GUINT64_FORMAT " Mb/s", S.lan, mbit);
+    else
+        l = g_strdup(S.lan);
+    sys_menu_info(l);
+    g_free(l);
+    if (getifaddrs(&all)) return;
+    for (it = all; it; it = it->ifa_next) {
+        gchar ip[INET_ADDRSTRLEN];
+        if (it->ifa_addr && it->ifa_addr->sa_family == AF_INET &&
+            !strcmp(it->ifa_name, S.lan) &&
+            inet_ntop(AF_INET,
+                      &((struct sockaddr_in*)it->ifa_addr)->sin_addr,
+                      ip, sizeof ip))
+            sys_menu_info(ip);
+    }
+    freeifaddrs(all);
+}
+
 static void show_status_menu(gint h, gint rx, gint ry)
 {
     GSList *it;
@@ -2404,6 +2598,9 @@ static void show_status_menu(gint h, gint rx, gint ry)
             ObShelfPower *p = it->data;
             sys_menu_add(p->name, p->command, TRUE);
         }
+    } else if (h == HIT_LAN && S.lan) {
+        sys_menu_begin();
+        lan_menu();
     } else if (h == HIT_BATT && S.batt_pct >= 0) {
         gchar *l;
         sys_menu_begin();
@@ -2498,7 +2695,7 @@ gboolean shelf_input(const ObInputEvent *e)
         if (h == 0 && e->button == 1) {
             show_menu("root-menu", S.wx + S.dock_x,
                       S.wy + S.island_y - MENU_GAP, NULL);
-        } else if (h <= HIT_NET && h >= HIT_BATT) {
+        } else if (h <= HIT_NET && h >= HIT_LAN) {
             guint b = e->button;
             if (h == HIT_VOL && config_shelf_volume) {
                 const gchar *cmd = b == 2 ? config_shelf_volume->toggle :

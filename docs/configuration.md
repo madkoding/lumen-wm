@@ -98,6 +98,9 @@ volume (`wpctl`, PipeWire; `pactl` when there is no `wpctl`) and the battery cha
 below. Add a section only to use other commands; `<battery>no</battery>` hides the battery. A machine with no
 wireless card shows no wifi icon, unless `<network>` gives a `<list>`.
 
+**A wired network shows its speed.** While a cable is connected there is a network icon with the download and upload
+rates beside it; click it for the interface, the link speed and the address. `<lan>no</lan>` hides it.
+
 ### Wifi
 
 Click the wifi icon to see nearby networks and connect to one. The default is the `<list>` and `<connect>`
@@ -238,6 +241,8 @@ Sun|67°|cloud
     <item><name>Log out</name><command>lumen-wm --exit</command></item>
   </power>
   <battery>yes</battery>              <!-- default yes with the shelf on -->
+  <lan>yes</lan>                      <!-- default yes with the shelf on -->
+  <lanDir></lanDir>                   <!-- default: found in /sys/class/net -->
   <batteryDir></batteryDir>           <!-- default: found in /sys/class/power_supply -->
 
   <menuRadius>12</menuRadius>         <!-- 12 with the shelf on, 0 with it off -->
