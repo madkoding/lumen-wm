@@ -130,6 +130,18 @@ class Case(unittest.TestCase):
         self.assertEqual(boxes, {"DP-2": (0, 0) + b})
         self.assertEqual(size, b)
 
+    def test_wallpaper_tools_number_screens_as_xinerama_does(self):
+        """Seen on three monitors: `xrandr --listmonitors` had the two side ones the other way round."""
+        outs = self.three()
+        outs[0].x, outs[0].y, outs[1].x, outs[1].y = 0, 158, 900, 0
+        text = ("XINERAMA version 1.1 opcode: 140\n  head #0: 3440x1440 @ 900,0\n"
+                "  head #1: 900x1600 @ 0,158\n  head #2: 900x1600 @ 4340,179\n")
+        heads = ls.parse_heads(text)
+        self.assertEqual(heads, [(900, 0), (0, 158), (4340, 179)])
+        self.assertEqual(ls.head_numbers(outs, heads), {"DP-2": 0, "DP-0": 1})
+        outs[0].on = False
+        self.assertEqual(ls.head_numbers(outs, heads), {"DP-2": 0})
+
     def test_monitor_numbers(self):
         text = ("Monitors: 2\n 0: +*DP-2 3440/797x1440/333+900+0  DP-2\n"
                 " 1: +DP-0 900/249x1600/443+0+102  DP-0\n")

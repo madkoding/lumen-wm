@@ -16,7 +16,7 @@ mouse, sound, Bluetooth, power, notifications, startup programs and default appl
 Changes apply at once. **Undo changes** puts `rc.xml` back as it was when the window opened, and the
 first change ever keeps a copy in `rc.xml.antes-ajustes`. A page that needs a program you do not have
 says which: it uses `xrandr`, `nitrogen`, `wpctl`, `bluetoothctl`, `xfconf-query` (XFCE's settings
-daemon) and, if present, `wmctrl`. Everything below can also be written by hand.
+daemon) and, if present, `wmctrl` and `xdpyinfo` (to number the screens as the wallpaper does). Everything below can also be written by hand.
 
 With more than one monitor, **Displays and wallpaper** can give each its own picture, the same one to all, or
 **one across all**: the picture is fitted to the whole arrangement and each screen gets its part, cut again when

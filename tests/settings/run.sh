@@ -34,7 +34,7 @@ stub xfconf-query 'exit 0'
 stub lumen-notify 'exit 0'
 stub nitrogen 'exit 0'
 stub xrandr 'case "$*" in
-*--listmonitors*) printf "Monitors: 2\n 0: +*DP-2 3440/797x1440/333+900+0  DP-2\n 1: +DP-0 900/249x1600/443+0+102  DP-0\n";;
+*--listmonitors*) printf "Monitors: 2\n 0: +DP-0 900/249x1600/443+0+102  DP-0\n 1: +*DP-2 3440/797x1440/333+900+0  DP-2\n";;
 *--query*) printf "DP-0 connected 900x1600+0+102 left (normal) 1mm x 1mm\n   1600x900  60.00*+\nDP-2 connected primary 3440x1440+900+0 (normal) 1mm x 1mm\n   3440x1440  74.98*+  59.97\n";;
 esac'
 mkdir -p "$HOME/Pictures" "$XDG_DATA_HOME/lumen-wm/wallpapers"
@@ -42,6 +42,7 @@ convert -size 320x180 gradient:navy-orange "$XDG_DATA_HOME/lumen-wm/wallpapers/u
 convert -size 320x180 gradient:green-black "$HOME/Pictures/dos.png"
 convert -size 320x180 gradient:red-white "$HOME/Pictures/tres.png"
 stub notify-send 'exit 0'
+stub xdpyinfo 'printf "XINERAMA version 1.1\n  head #0: 3440x1440 @ 900,0\n  head #1: 900x1600 @ 0,102\n"'
 
 Xvfb "$DISPLAY" -screen 0 1280x860x24 -nolisten tcp >/dev/null 2>&1 &
 for i in $(seq 50); do xprop -root >/dev/null 2>&1 && break; read -rt 0.1 <> <(:); done

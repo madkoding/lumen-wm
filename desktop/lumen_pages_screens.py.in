@@ -234,7 +234,7 @@ class Screens:
             page.pack_start(label(_("No monitors were found."), "note"), False, False, 0)
             return
         self.before = copy.deepcopy(self.outputs)
-        self.heads = sysm.parse_monitors(sysm.run(["xrandr", "--listmonitors"]) or "")
+        self.heads = self.numbered(self.outputs)
         self.walls = sysm.have("nitrogen")
         self.spanning = False      # the gallery chooses one picture for all the screens together
 
@@ -255,6 +255,13 @@ class Screens:
         self.show_screen(self.map.selected)
         if self.walls:
             self.mark()
+
+    def numbered(self, outputs):
+        """name -> the monitor's number for the wallpaper."""
+        heads = sysm.parse_heads(sysm.run(["xdpyinfo", "-ext", "XINERAMA"]) or "")
+        if heads:
+            return sysm.head_numbers(outputs, heads)
+        return sysm.parse_monitors(sysm.run(["xrandr", "--listmonitors"]) or "")
 
     # ---- the chosen monitor
 
@@ -344,7 +351,7 @@ class Screens:
         if keep_or_revert(app):
             sysm.keep_layout(cmd, CONF + "/lumen/monitors.sh", CONF + "/lumen/autostart")
             # nitrogen keeps pictures by number, and the numbers may have moved
-            self.heads = sysm.parse_monitors(sysm.run(["xrandr", "--listmonitors"]) or "")
+            self.heads = self.numbered(sysm.parse_xrandr(sysm.run(["xrandr", "--query"]) or ""))
             if spread:      # cut again, for where the screens are now
                 self.spread(spread, self.outputs)
             else:
