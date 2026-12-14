@@ -127,6 +127,7 @@ jobs:
           if [ "${{ matrix.backend }}" = x11 ]; then
             tests/contract/run.sh "$PREFIX"
             tests/tray/run.sh "$PREFIX"
+            tests/shelf/run.sh "$PREFIX"
           else
             tests/contract/run-wayland.sh "$PREFIX"
           fi

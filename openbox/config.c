@@ -88,6 +88,7 @@ gchar          *config_shelf_color_text;
 gchar          *config_shelf_color_hover;
 gchar          *config_shelf_color_accent;
 gchar          *config_shelf_font;
+gint            config_shelf_opacity;
 gchar          *config_shelf_clock;
 gchar          *config_shelf_date;
 gchar          *config_shelf_launcher;
@@ -1262,6 +1263,8 @@ static void parse_shelf(xmlNodePtr node, gpointer d)
         g_free(config_shelf_material);
         config_shelf_material = obt_xml_node_string(n);
     }
+    if ((n = obt_xml_find_node(node, "opacity")))
+        config_shelf_opacity = CLAMP(obt_xml_node_int(n), 0, 100);
     if ((n = obt_xml_find_node(node, "colors"))) {
         xmlNodePtr c = n->children, k;
         if ((k = obt_xml_find_node(c, "body"))) {
@@ -1526,6 +1529,7 @@ void config_startup(ObtXmlInst *i)
     config_shelf_enabled = FALSE;
     g_free(config_shelf_material);
     config_shelf_material = g_strdup("theme");
+    config_shelf_opacity = 100;
     g_free(config_shelf_color_body);
     config_shelf_color_body = g_strdup("");
     g_free(config_shelf_color_text);

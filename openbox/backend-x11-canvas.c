@@ -187,6 +187,11 @@ ObCanvasId x11_canvas_new(ObCanvasLayer layer, ObSurfaceId owner,
     else if (layer == OB_CANVAS_PANEL)
         OBT_PROP_SET32(w, NET_WM_WINDOW_TYPE, ATOM,
                        OBT_PROP_ATOM(NET_WM_WINDOW_TYPE_DOCK));
+    else if (layer == OB_CANVAS_BACKDROP) {
+        /* not a dock: compositors are often told to leave those alone */
+        XClassHint hint = { (char*)"lumen-backdrop", (char*)"lumen-backdrop" };
+        XSetClassHint(obt_display, w, &hint);
+    }
     /* what is drawn with alpha draws its own shadow: ask picom (and compton
        before it) not to add another around it */
     if (depth == 32 && (flags & OB_CANVAS_ALPHA)) {

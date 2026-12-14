@@ -95,6 +95,7 @@ WlrLayer lw_canvas_layer(ObCanvasLayer layer)
     case OB_CANVAS_DIALOG:
         return WLR_LAYER_WINDOWS;
     case OB_CANVAS_PANEL:
+    case OB_CANVAS_BACKDROP:
         return WLR_LAYER_PANEL;
     case OB_CANVAS_POPUP:
         return WLR_LAYER_POPUP;
