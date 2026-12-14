@@ -89,7 +89,8 @@
 #define ART         40
 #define BTN         32
 #define BTN_GAP     6
-#define DAY_W       46
+#define DAY_W       50   /* a day of the forecast: its glyph and temperature */
+#define DAY_GLYPH   18
 #define WPAD        16
 #define MENU_GAP    10    /* between a menu and the island it opens from */
 #define HIT_NET     (-90)
@@ -571,6 +572,25 @@ static gdouble digits_offset(cairo_t *cr, gdouble px, PangoWeight weight,
     g_object_unref(l);
     *height = ink.height;
     return logical.height / 2.0 - ink.y;
+}
+
+/* The two lines an island at y holds, the large one over the small one, as the
+   clock and the date: the middle of each (what the functions that draw text
+   take) and of the large one's digits. They are centred by the digits' own
+   height, since where they sit in a line depends on the font. */
+typedef struct { gdouble large, small, digits; } Lines;
+
+static Lines island_lines(cairo_t *cr, gdouble y)
+{
+    Lines r;
+    gdouble ch, co = digits_offset(cr, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD, &ch);
+    gdouble dh, d0 = digits_offset(cr, DATE_PX, PANGO_WEIGHT_MEDIUM, &dh);
+    gdouble top = y + floor((ISLAND_H - (ch + CLOCK_GAP + dh)) / 2.0 + 0.5);
+
+    r.large = top + co;
+    r.small = top + ch + CLOCK_GAP + d0;
+    r.digits = top + ch / 2.0;
+    return r;
 }
 
 static void centred_text(cairo_t *cr, const gchar *str, gdouble px,
@@ -1130,12 +1150,12 @@ static void layout_islands(void)
     if (weather_shown()) {
         gchar *temp = feed_line(&S.weather, 0), *sky = feed_line(&S.weather, 1);
         Day days[3];
-        gint lw = MAX(text_width(cr, temp, 26, PANGO_WEIGHT_SEMIBOLD),
-                      text_width(cr, sky, 12, PANGO_WEIGHT_NORMAL));
+        gint lw = MAX(text_width(cr, temp, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD),
+                      text_width(cr, sky, DATE_PX, PANGO_WEIGHT_MEDIUM));
         gint n = weather_days(days);
         lw = MIN(lw, 130);
         S.weather_w = 2 * WPAD + lw +
-                      (n ? DIVIDER_W + n * DAY_W + (n - 1) * 4 - 8 : 0);
+                      (n ? DIVIDER_W + n * DAY_W + (n - 1) * 4 : 0);
         days_free(days, n);
         g_free(temp);
         g_free(sky);
@@ -1730,7 +1750,7 @@ static void glyph_weather(cairo_t *cr, const gchar *kind, gdouble cx,
     cairo_save(cr);
     set_rgb(cr, ink, 1);
     if (sun) {
-        gdouble sx = cloud ? cx + 4 : cx, sy = cloud ? cy - 4 : cy;
+        gdouble sx = cloud ? cx + 2 : cx, sy = cloud ? cy - 2 : cy;
         gdouble r = cloud ? 3.2 : 4.2;
         cairo_arc(cr, sx, sy, r, 0, 2 * G_PI);
         cairo_fill(cr);
@@ -1746,8 +1766,8 @@ static void glyph_weather(cairo_t *cr, const gchar *kind, gdouble cx,
     }
     if (cloud) {
         gdouble k = !strcmp(kind, "cloud-sun") ? 0.62 : 0.8;
-        gdouble ox = !strcmp(kind, "cloud-sun") ? -2 : 0;
-        gdouble oy = !strcmp(kind, "cloud-sun") ? 3 : 0;
+        gdouble ox = !strcmp(kind, "cloud-sun") ? -4 : 0;
+        gdouble oy = !strcmp(kind, "cloud-sun") ? 5 : 0;
         if (!strcmp(kind, "rain") || !strcmp(kind, "snow") ||
             !strcmp(kind, "storm")) oy = -3;
         cloud_shape(cr, cx + ox, cy + oy, k);
@@ -1847,26 +1867,28 @@ static void paint_media(cairo_t *cr, const Material *m, gint y)
 
 static void paint_weather(cairo_t *cr, const Material *m, gint y)
 {
-    gdouble x = S.weather_x + WPAD, cy = y + ISLAND_H / 2.0;
+    gdouble x = S.weather_x + WPAD;
+    Lines at = island_lines(cr, y);
     gchar *temp = feed_line(&S.weather, 0), *sky = feed_line(&S.weather, 1);
     Day days[3];
     gint i, n = weather_days(days);
     gint lw = S.weather_w - 2 * WPAD -
-              (n ? DIVIDER_W + n * DAY_W + (n - 1) * 4 - 8 : 0);
+              (n ? DIVIDER_W + n * DAY_W + (n - 1) * 4 : 0);
     PangoLayout *l;
     PangoRectangle ink, lg;
 
-    l = text(cr, temp, 26, PANGO_WEIGHT_SEMIBOLD);
+    l = text(cr, temp, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD);
     pango_layout_get_pixel_extents(l, &ink, &lg);
     set_rgb(cr, m->ink, 1);
-    cairo_move_to(cr, x, cy - lg.height + 5);
+    cairo_move_to(cr, x, at.large - lg.height / 2.0);
     pango_cairo_show_layout(cr, l);
     g_object_unref(l);
-    l = text(cr, sky, 12, PANGO_WEIGHT_NORMAL);
+    l = text(cr, sky, DATE_PX, PANGO_WEIGHT_MEDIUM);
     pango_layout_set_width(l, lw * PANGO_SCALE);
     pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
+    pango_layout_get_pixel_extents(l, &ink, &lg);
     set_rgb(cr, m->ink, 0.62);
-    cairo_move_to(cr, x, cy + 5);
+    cairo_move_to(cr, x, at.small - lg.height / 2.0);
     pango_cairo_show_layout(cr, l);
     g_object_unref(l);
 
@@ -1878,11 +1900,17 @@ static void paint_weather(cairo_t *cr, const Material *m, gint y)
         dx += DIVIDER_W - 8;
         for (i = 0; i < n; ++i) {
             gdouble mx = dx + i * (DAY_W + 4) + DAY_W / 2.0;
-            centred_text(cr, days[i].day, 11, PANGO_WEIGHT_NORMAL, mx,
-                         y + PAD + 4, m->ink, 0.62);
-            glyph_weather(cr, days[i].glyph, mx, cy + 1, m->ink);
-            centred_text(cr, days[i].temp, 13, PANGO_WEIGHT_SEMIBOLD, mx,
-                         y + ISLAND_H - PAD - 4, m->ink, 1);
+            gint tw = text_width(cr, days[i].temp, 13, PANGO_WEIGHT_SEMIBOLD);
+            gdouble th, to = digits_offset(cr, 13, PANGO_WEIGHT_SEMIBOLD, &th);
+            gdouble gx = mx - (DAY_GLYPH + 4 + tw) / 2.0;
+
+            glyph_weather(cr, days[i].glyph, gx + DAY_GLYPH / 2.0, at.digits,
+                          m->ink);
+            centred_text(cr, days[i].temp, 13, PANGO_WEIGHT_SEMIBOLD,
+                         gx + DAY_GLYPH + 4 + tw / 2.0,
+                         at.digits - th / 2.0 + to, m->ink, 1);
+            centred_text(cr, days[i].day, DATE_PX, PANGO_WEIGHT_MEDIUM, mx,
+                         at.small, m->ink, 0.62);
         }
     }
     days_free(days, n);
@@ -2148,17 +2176,13 @@ static void paint(void)
     cx = S.status_x + PAD + S.clock_w / 2.0;
     set_rgb(cr, m->ink, 1);
     {
-        /* by the digits' own height: where they sit in a line depends on the
-           font */
-        gdouble ch, co = digits_offset(cr, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD, &ch);
-        gdouble dh, d0 = digits_offset(cr, DATE_PX, PANGO_WEIGHT_MEDIUM, &dh);
-        gdouble top = y + floor((ISLAND_H - (ch + CLOCK_GAP + dh)) / 2.0 + 0.5);
+        Lines at = island_lines(cr, y);
 
         steady_text(cr, tbuf, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD,
                     cx - steady_text(cr, tbuf, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD,
-                                     0, 0, FALSE) / 2.0, top + co, TRUE);
-        centred_text(cr, dbuf, DATE_PX, PANGO_WEIGHT_MEDIUM, cx,
-                     top + ch + CLOCK_GAP + d0, m->ink, 0.62);
+                                     0, 0, FALSE) / 2.0, at.large, TRUE);
+        centred_text(cr, dbuf, DATE_PX, PANGO_WEIGHT_MEDIUM, cx, at.small,
+                     m->ink, 0.62);
     }
     {
         gdouble dx = S.status_x + PAD + S.clock_w + 8;

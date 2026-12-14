@@ -130,6 +130,7 @@ jobs:
             tests/shelf/run.sh "$PREFIX"
             tests/shelf/attention.sh "$PREFIX"
             tests/shelf/preview.sh "$PREFIX"
+            tests/shelf/weather.sh "$PREFIX"
             tests/desktop/run.sh "$PREFIX"
           else
             tests/contract/run-wayland.sh "$PREFIX"
