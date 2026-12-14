@@ -16,7 +16,7 @@ CONF = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 LATER = 200     # ms a slider or a number rests before its value is taken
 
 CSS = """
-window.settings, dialog.settings, .settings .page, .settings .page viewport { background: %(bg)s; color: %(fg)s; }
+window.settings, dialog.settings, window#lumen-badge, .settings .page, .settings .page viewport { background: %(bg)s; color: %(fg)s; }
 .settings label { color: %(fg)s; text-shadow: none; }
 .settings .side { background: alpha(%(fg)s,.04); border-right: 1px solid %(border)s; }
 .settings list, .settings row { background: none; color: %(fg)s; }
@@ -66,6 +66,8 @@ window.settings, dialog.settings, .settings .page, .settings .page viewport { ba
   margin-bottom: 18px; box-shadow: 0 6px 20px rgba(0,0,0,.45); }
 .settings .toast button { border-radius: 16px; }
 .settings combobox { -GtkComboBox-appears-as-list: 1; }
+window#lumen-badge { border: 3px solid %(accent)s; }
+.settings .badge { font-size: 340%%; font-weight: bold; }
 .settings .note { background: alpha(%(accent)s,.16); border-radius: 10px; padding: 8px 12px; }
 """
 

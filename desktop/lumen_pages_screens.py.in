@@ -212,6 +212,20 @@ def keep_or_revert(app, seconds=15):
     return answer
 
 
+def badge(title, x, y, seconds=3):
+    """A card in the middle of a real screen, saying which one it is."""
+    w = Gtk.Window(type=Gtk.WindowType.POPUP, title=title)
+    w.set_name("lumen-badge")
+    w.get_style_context().add_class("settings")
+    w.set_default_size(420, 200)
+    words = label(title, "badge")
+    words.set_halign(Gtk.Align.CENTER)
+    w.add(words)
+    w.move(x - 210, y - 100)
+    w.show_all()
+    GLib.timeout_add(seconds * 1000, lambda: w.destroy() and False)
+
+
 class Screens:
     def __init__(self, app, page):
         self.app = app
@@ -231,7 +245,9 @@ class Screens:
         self.reset_button = app.button("displays:reset", _("Discard"), lambda: app.build("displays"))
         for b in (self.apply_button, self.reset_button):
             b.set_sensitive(False)
-        page.pack_start(box(self.apply_button, self.reset_button), False, False, 0)
+        identify = app.button("displays:identify", _("Identify"), self.identify)
+        identify.set_tooltip_text(_("Writes on each screen its number and name"))
+        page.pack_start(box(self.apply_button, self.reset_button, identify), False, False, 0)
 
         self.gallery(page)
         self.screen = box(vertical=True, spacing=10)
@@ -306,6 +322,13 @@ class Screens:
             ("normal", _("Landscape")), ("left", _("Portrait, turned left")),
             ("right", _("Portrait, turned right")), ("inverted", _("Upside down"))], out.rotation, turn))
         self.screen.show_all()
+
+    def identify(self):
+        numbers = sysm.numbers(self.before)       # where the screens are now, not as dragged
+        for o in self.before:
+            if o.on:
+                width, height = o.size()
+                badge("%d · %s" % (numbers[o.name], o.name), o.x + width // 2, o.y + height // 2)
 
     def apply(self):
         app = self.app

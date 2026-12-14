@@ -1914,3 +1914,9 @@ msgstr "No se pudo leer esa imagen."
 
 msgid "It is the picture spread across the screens. Choose another one first."
 msgstr "Es la imagen repartida entre las pantallas. Elige otra primero."
+
+msgid "Identify"
+msgstr "Identificar"
+
+msgid "Writes on each screen its number and name"
+msgstr "Escribe en cada pantalla su número y su nombre"

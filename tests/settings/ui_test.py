@@ -247,6 +247,23 @@ class Case(unittest.TestCase):
         spin(1)
         self.assertFalse(app.widgets["target:span"].get_active())
 
+    def test_each_screen_says_which_it_is(self):
+        app.build("displays")
+        spin(0.5)
+        app.widgets["displays:identify"].clicked()
+        spin(0.5)
+        badges = [w for w in Gtk.Window.list_toplevels() if w.get_name() == "lumen-badge" and w.get_visible()]
+        self.assertEqual(len(badges), 2)
+        said = {}
+        for badge in badges:
+            x, y = badge.get_position()
+            width, height = badge.get_size()
+            said[badge.get_title()] = (x + width // 2, y + height // 2)
+        # in the middle of each screen: DP-0 at 0,102 (900x1600), DP-2 at 900,0 (3440x1440)
+        self.assertEqual(said, {"1 · DP-0": (450, 902), "2 · DP-2": (2620, 720)})
+        spin(3.5)
+        self.assertFalse([w for w in Gtk.Window.list_toplevels() if w.get_name() == "lumen-badge"])
+
     def test_dragging_a_screen_in_the_map(self):
         app.build("displays")
         spin(1)
