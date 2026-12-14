@@ -236,6 +236,13 @@ class Case(unittest.TestCase):
         app.widgets["preview"].pick("Right")
         self.assertEqual(app.widgets["search"].get_text(), "Right")
 
+    def test_the_drawn_mouse_reads_shared_contexts(self):
+        app.build("mouse")
+        app.cfg.add_mousebind("Titlebar Top Bottom", "Right", "Press", [("ShowMenu", {"menu": "client-menu"})])
+        app.build("mouse")
+        spin(0.6)
+        self.assertIn("client-menu", app.widgets["mouse-says"]("Right"))
+
     def test_a_desktop_card_takes_you_there(self):
         app.build("desktops")
         spin(0.6)

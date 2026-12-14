@@ -287,10 +287,12 @@ def mouse(app, page):
     cfg = app.cfg
 
     def does(button):
-        found = [b for b in cfg.mousebinds() if b.button == button and b.context == "Titlebar"]
+        found = [b for b in cfg.mousebinds() if b.button == button and "Titlebar" in b.context.split()]
         found = [b for b in found if b.event != "Press"] or found     # a press says it, if nothing else does
         return "; ".join("%s: %s" % (dict(EVENTS).get(b.event, b.event), describe(b.actions))
                          for b in found) or "—"
+
+    app.remember("mouse-says", does)
 
     def paint(cr, w, h, colours):
         return show.mouse(cr, w, h, colours, {b: (t, does(b)) for b, t in (
