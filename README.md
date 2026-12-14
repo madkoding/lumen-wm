@@ -11,18 +11,35 @@
 heavily modified fork of [Openbox](http://openbox.org): it keeps Openbox's speed, themes and `rc.xml`, and adds a
 dock, a music player, the weather and a status area with wifi, volume and power menus.
 
+![Lumen's desktop: a file manager, a terminal and an editor over the shelf, which holds the pinned applications, the music player, the weather and the clock](docs/screenshots/desktop.png)
+
+*Lumen on X11 with its Lumen-Mocha theme, Sansation, Papirus and the [picom example](desktop/examples/picom.conf).*
+
+| Start menu | Windows over a tile |
+| --- | --- |
+| ![The start menu: search, categories, pinned and most used applications](docs/screenshots/start-menu.png) | ![The pointer on the terminal's tile shows pictures of its two windows, one of them minimised](docs/screenshots/previews.png) |
+
+<details>
+<summary>On Wayland</summary>
+
 ![Lumen on Wayland: the launcher menu open over the shelf, with a terminal and an editor](docs/screenshots/lumen-wayland.png)
 
-*Lumen as a Wayland compositor: the shelf's launcher menu, foot and Mousepad, with the Onyx theme, Sansation and
-Papirus. The same setup runs on X11.*
+*The shelf's launcher menu, foot and Mousepad, with the Onyx theme.*
+
+</details>
 
 ## Features
 
-- 🚀 **Dock**: pinned apps and open windows; click to open, focus or minimise, drag to reorder.
+- 🚀 **Dock**: pinned apps and open windows; click to open, focus or minimise, drag to reorder. Web apps installed
+  from Chrome get a tile of their own.
+- 🖼️ **Window previews** (X11): the pointer on a tile shows pictures of its windows, the minimised ones too.
+- 🔔 **Attention**: a tile hops while its app starts, and is marked when the app calls for you or sends a notification.
 - 🎵 **Music player** and ⛅ **weather**, fed by small scripts; each hides while it has nothing to show.
-- 🕒 **Status area**: clock, date, and wifi, volume, power and battery menus.
+- 🕒 **Status area**: clock, date, tray icons, network speed, and wifi, volume, power and battery menus.
 - 🎨 **Follows your theme**: the shelf and the rounded menus take the colours of your Openbox theme.
 - 🧭 **Start menu** and **wallpaper** for X11, with six themes of its own (Amber, Forest, Mocha, Nord, Paper, Tokyo).
+  [See every theme](docs/screenshots/shelf-themes.png).
+- ✨ **Effects** (X11, with picom 12): blur behind the shelf, shadows, round corners and window animations.
 - 🪟 **X11 and Wayland**: one binary, one `rc.xml`; layer-shell, foreign-toplevel and XWayland on Wayland.
 - 🧩 **Openbox compatible**: installs `lumen-wm` with an `openbox` command, and reads `~/.config/openbox` when
   `~/.config/lumen` is missing. The shelf is off by default, so Lumen starts out as plain Openbox.
