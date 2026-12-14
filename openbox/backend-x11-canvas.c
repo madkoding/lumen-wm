@@ -26,6 +26,7 @@
 #include "obt/display.h"
 #include "obt/prop.h"
 
+#include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/extensions/shape.h>
@@ -186,6 +187,14 @@ ObCanvasId x11_canvas_new(ObCanvasLayer layer, ObSurfaceId owner,
     else if (layer == OB_CANVAS_PANEL)
         OBT_PROP_SET32(w, NET_WM_WINDOW_TYPE, ATOM,
                        OBT_PROP_ATOM(NET_WM_WINDOW_TYPE_DOCK));
+    /* what is drawn with alpha draws its own shadow: ask picom (and compton
+       before it) not to add another around it */
+    if (depth == 32 && (flags & OB_CANVAS_ALPHA)) {
+        gulong none = 0;
+        XChangeProperty(obt_display, w,
+                        XInternAtom(obt_display, "_COMPTON_SHADOW", False),
+                        XA_CARDINAL, 32, PropModeReplace, (guchar*)&none, 1);
+    }
     add(w, None, visual, depth, FALSE);
     return (ObCanvasId)w;
 }
