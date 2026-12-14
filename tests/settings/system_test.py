@@ -117,6 +117,19 @@ class Case(unittest.TestCase):
         outs[0].x, outs[1].x = 3440, 0              # DP-0, listed first, now on the right
         self.assertEqual(ls.numbers(outs), {"DP-2": 1, "DP-0": 2})
 
+    def test_one_picture_over_all_the_screens(self):
+        outs = self.three()
+        outs[0].x, outs[0].y, outs[1].x, outs[1].y = 0, 102, 900, 0
+        size, boxes = ls.span_boxes(outs)
+        a, b = outs[0].size(), outs[1].size()
+        self.assertEqual(boxes["DP-0"], (0, 102) + a)
+        self.assertEqual(boxes["DP-2"], (900, 0) + b)
+        self.assertEqual(size, (900 + b[0], max(102 + a[1], b[1])))
+        outs[0].on = False       # a monitor that is off takes no part of it
+        size, boxes = ls.span_boxes(outs)
+        self.assertEqual(boxes, {"DP-2": (0, 0) + b})
+        self.assertEqual(size, b)
+
     def test_monitor_numbers(self):
         text = ("Monitors: 2\n 0: +*DP-2 3440/797x1440/333+900+0  DP-2\n"
                 " 1: +DP-0 900/249x1600/443+0+102  DP-0\n")

@@ -18,6 +18,10 @@ first change ever keeps a copy in `rc.xml.antes-ajustes`. A page that needs a pr
 says which: it uses `xrandr`, `nitrogen`, `wpctl`, `bluetoothctl`, `xfconf-query` (XFCE's settings
 daemon) and, if present, `wmctrl`. Everything below can also be written by hand.
 
+With more than one monitor, **Displays and wallpaper** can give each its own picture, the same one to all, or
+**one across all**: the picture is fitted to the whole arrangement and each screen gets its part, cut again when
+you move them. The parts are kept in `~/.local/share/lumen-wm/span/`.
+
 ## Make it yours
 
 ### Pick a look

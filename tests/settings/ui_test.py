@@ -4,7 +4,8 @@ import cairo
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gi
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, Gtk
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf, GLib, Gtk
 
 PREFIX = sys.argv[1]
 sys.path.insert(0, PREFIX + "/share/lumen-wm")
@@ -183,6 +184,68 @@ class Case(unittest.TestCase):
         self.assertTrue(told[0].get_style_context().has_class("settings"), "it wears the app's theme")
         told[0].response(Gtk.ResponseType.CLOSE)
         spin()
+
+    def halves(self):
+        """A picture red on the left and blue on the right."""
+        path = os.environ["HOME"] + "/halves.png"
+        subprocess.run(["convert", "-size", "868x1702", "xc:red", "-size", "3472x1702", "xc:blue", "+append", path],
+                       check=True)
+        return path
+
+    def colour(self, path, x, y):
+        pix = GdkPixbuf.Pixbuf.new_from_file(path)
+        at = y * pix.get_rowstride() + x * pix.get_n_channels()
+        return tuple(pix.get_pixels()[at:at + 3])
+
+    def spread(self):
+        w = self.gallery()
+        w["target:span"].clicked()
+        spin()
+        open(os.environ["CALLS"], "w").close()
+        w["pics"].add(self.halves())
+        spin(1.5)
+        return w
+
+    def crops(self):
+        found = {}
+        for line in calls().splitlines():
+            if line.startswith("nitrogen ") and "--head=" in line:
+                head, path = line.split("--head=")[1].split(" ", 1)
+                found[int(head)] = path
+        return found
+
+    def test_one_picture_spread_across_the_screens(self):
+        w = self.spread()
+        self.assertIn("repartir", w["pic-title"].get_text())
+        self.assertFalse(w["pic-fit"].get_sensitive())        # it always fills
+        crops = self.crops()
+        self.assertEqual(sorted(crops), [0, 1])
+        sizes = {n: GdkPixbuf.Pixbuf.get_file_info(p)[1:] for n, p in crops.items()}
+        self.assertEqual(sizes, {0: (3440, 1440), 1: (900, 1600)})        # DP-2, DP-0
+        self.assertEqual(self.colour(crops[1], 450, 800), (255, 0, 0))     # the left screen: the left part
+        self.assertEqual(self.colour(crops[0], 3000, 700), (0, 0, 255))
+
+    def test_a_spread_picture_is_remembered_and_kept(self):
+        w = self.spread()
+        kept = WALLS + "/halves.png"
+        app.build("displays")
+        spin(1)
+        w = app.widgets
+        self.assertTrue(w["target:span"].get_active())
+        names = [os.path.basename(p) for p, b in w["pics"].tiles]
+        w["pic-remove:%d" % names.index("halves.png")].clicked()
+        spin()
+        self.assertTrue(os.path.isfile(kept))       # it is on the screens
+        for d in Gtk.Window.list_toplevels():
+            if isinstance(d, Gtk.MessageDialog):
+                d.destroy()
+        w["target:DP-0"].clicked()                  # one screen alone: no longer spread
+        spin()
+        w["pic:0"].clicked()
+        spin()
+        app.build("displays")
+        spin(1)
+        self.assertFalse(app.widgets["target:span"].get_active())
 
     def test_dragging_a_screen_in_the_map(self):
         app.build("displays")

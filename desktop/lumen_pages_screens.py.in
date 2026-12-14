@@ -14,6 +14,8 @@ HOME = os.path.expanduser("~")
 DATA = os.environ.get("XDG_DATA_HOME") or HOME + "/.local/share"
 KEPT = DATA + "/lumen-wm/wallpapers"      # the pictures chosen so far
 BROWSE = [HOME + "/Imágenes", HOME + "/Pictures", "/usr/share/backgrounds"]
+SPAN = DATA + "/lumen-wm/span"           # one picture across the screens: its parts
+SPANNED = SPAN + "/source"              # and which picture it is
 RECORD = CONF + "/nitrogen/bg-saved.cfg"
 # how nitrogen records each way of showing a picture, and the option that asks for it
 FITS = [(5, "--set-zoom-fill", _("Fill")), (4, "--set-scaled", _("Stretch")), (3, "--set-zoom", _("Fit")),
@@ -220,6 +222,7 @@ class Screens:
         self.before = copy.deepcopy(self.outputs)
         self.heads = sysm.parse_monitors(sysm.run(["xrandr", "--listmonitors"]) or "")
         self.walls = sysm.have("nitrogen")
+        self.spanning = False      # the gallery chooses one picture for all the screens together
 
         self.map = app.remember("map", Map(self.outputs, self.pictures_now(), self.picked, self.changed))
         page.pack_start(self.map, False, False, 0)
@@ -311,7 +314,7 @@ class Screens:
         cmd, back = sysm.xrandr_command(self.outputs), sysm.xrandr_command(self.before)
         if cmd == back:
             return
-        shown = self.pictures_now()
+        shown, spread = self.pictures_now(), self.span_source()
         if sysm.run(cmd) is None:
             sysm.run(back)
             return app.error(_("The monitors did not accept that setting."))
@@ -319,8 +322,11 @@ class Screens:
             sysm.keep_layout(cmd, CONF + "/lumen/monitors.sh", CONF + "/lumen/autostart")
             # nitrogen keeps pictures by number, and the numbers may have moved
             self.heads = sysm.parse_monitors(sysm.run(["xrandr", "--listmonitors"]) or "")
-            for name, (path, fit) in shown.items():
-                self.set_wallpaper([name], path, fit)
+            if spread:      # cut again, for where the screens are now
+                self.spread(spread, self.outputs)
+            else:
+                for name, (path, fit) in shown.items():
+                    self.set_wallpaper([name], path, fit)
         else:
             sysm.run(back)
         app.build("displays")
@@ -338,6 +344,38 @@ class Screens:
             if name in self.heads:
                 sysm.run(["nitrogen", option, "--save", "--head=%d" % self.heads[name], path])
 
+    def span_source(self):
+        """The picture spread across the screens, while it still is."""
+        source = sysm._read(SPANNED).strip()
+        ours = all(p.startswith(SPAN + os.sep) for p, fit in self.pictures_now().values())
+        return source if source and ours and os.path.isfile(source) else None
+
+    def spread(self, source, outputs):
+        """Cuts the picture into what each screen shows of it, and sets those."""
+        (width, height), boxes = sysm.span_boxes(outputs)
+        whole = picture(source, width, height)
+        if whole is None:
+            return self.app.error(_("That picture could not be read."))
+        # a new name for each cut, so that nothing shows an old one
+        stamp = hashlib.sha1(repr((source, os.path.getmtime(source), sorted(boxes.items()))).encode()).hexdigest()[:10]
+        parts = {}
+        try:
+            os.makedirs(SPAN, exist_ok=True)
+            for name, (x, y, w, h) in boxes.items():
+                parts[name] = os.path.join(SPAN, "%s-%s.png" % (name, stamp))
+                whole.new_subpixbuf(x, y, w, h).savev(parts[name], "png", [], [])
+            with open(SPANNED, "w") as f:
+                f.write(source + "\n")
+        except (GLib.Error, OSError) as e:
+            return self.app.error(str(e))
+        for name, part in parts.items():
+            self.set_wallpaper([name], part, 5)
+            self.map.pictures[name] = (part, 5)
+        for old in os.listdir(SPAN):
+            path = os.path.join(SPAN, old)
+            if old.endswith(".png") and path not in [p for p, fit in self.map.pictures.values()]:
+                os.remove(path)
+
     def where(self, name):
         """'2 · DP-2, in the middle': the number on the map and where it stands."""
         out = self.output(name)
@@ -350,8 +388,10 @@ class Screens:
         return [n for n in self.heads if self.map.all or n == self.map.selected]
 
     def aim(self, name):
-        """Which monitor the gallery is for; None for all of them."""
-        if name is None:
+        """Which monitor the gallery is for; None for all of them, "*" for all
+        of them as one."""
+        self.spanning = name == "*"
+        if name in (None, "*"):
             self.map.all = True
             self.map.queue_draw()
         elif name != self.map.selected or self.map.all:
@@ -360,6 +400,7 @@ class Screens:
         self.mark()
 
     def picked(self, name):
+        self.spanning = False
         self.show_screen(name)
         if self.walls:
             self.mark()
@@ -368,6 +409,12 @@ class Screens:
         names = self.targets()
         if not names:
             return self.app.error(_("Turn the monitor on and apply before giving it a picture."))
+        if self.spanning:
+            self.spread(path, self.before)      # as the screens are now, not as dragged and not applied
+            self.map.queue_draw()
+            return self.mark()
+        if os.path.exists(SPANNED):
+            os.remove(SPANNED)      # from here on each screen has its own
         fit = next((n for n, o, t in FITS if str(n) == self.fit.get_active_id()), 5)
         self.set_wallpaper(names, path, fit)
         for name in names:
@@ -386,6 +433,8 @@ class Screens:
         self.choose(kept)
 
     def remove(self, path):
+        if path == self.span_source():
+            return self.app.error(_("It is the picture spread across the screens. Choose another one first."))
         used = [self.where(n) for n, (p, f) in self.map.pictures.items() if p == path]
         if used:
             return self.app.error(_("It is the wallpaper of %s. Give it another one first.") % ", ".join(used))
@@ -399,13 +448,18 @@ class Screens:
         """Shows which monitor is aimed at, and which picture it has."""
         self.marking = True
         for name, button in self.buttons.items():
-            button.set_active(name is None if self.map.all else name == self.map.selected)
+            button.set_active(name == ("*" if self.spanning else None) if self.map.all
+                              else name == self.map.selected)
         self.marking = False
-        if self.map.all:
+        self.fit.set_sensitive(not self.spanning)       # a spread picture always fills
+        if self.spanning:
+            self.title.set_text(_("Choosing a picture to spread across all the monitors"))
+        elif self.map.all:
             self.title.set_text(_("Choosing the wallpaper of every monitor"))
         else:
             self.title.set_text(_("Choosing the wallpaper of monitor %s") % self.where(self.map.selected))
-        aimed = {self.map.pictures.get(n, (None, 0))[0] for n in self.targets()}
+        aimed = ({self.span_source()} if self.spanning
+                 else {self.map.pictures.get(n, (None, 0))[0] for n in self.targets()})
         for path, button in self.tiles:
             context = button.get_style_context()
             (context.add_class if aimed == {path} else context.remove_class)("chosen")
@@ -440,7 +494,10 @@ class Screens:
         row = [o for o in sorted(self.outputs, key=lambda o: (o.x, o.y)) if o.on]
         aims = box(*[self.aim_button("target:" + o.name, o.name, self.where(o.name)) for o in row], spacing=6)
         if len(row) > 1:
-            aims.pack_start(self.aim_button("target:all", None, _("All of them")), False, False, 0)
+            aims.pack_start(self.aim_button("target:all", None, _("Same on all")), False, False, 0)
+            aims.pack_start(self.aim_button("target:span", "*", _("One across all")), False, False, 0)
+            if self.span_source():
+                self.spanning = self.map.all = True
         card.add_wide(aims)
         now = self.map.pictures.get(self.map.selected, (None, 5))[1]
         self.fit = app.combo("pic-fit", [(str(n), t) for n, o, t in FITS], str(now or 5), lambda v: self.refit())
