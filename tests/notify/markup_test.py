@@ -49,7 +49,13 @@ class Clean(unittest.TestCase):
 
     def test_a_remote_image_is_named_and_never_fetched(self):
         self.assertEqual(shown('<img src="https://x.org/a.png" alt="sticker">'), ("📷 sticker", []))
-        self.assertEqual(shown('<img src="data:image/png;base64,AAAA">'), ("📷", []))
+
+    def test_a_picture_inside_the_text_is_decoded(self):
+        self.assertEqual(shown('<img src="data:image/png;base64,aGVsbG8=" alt="x">'), ("", [b"hello"]))
+
+    def test_broken_or_huge_data_is_only_named(self):
+        self.assertEqual(shown('<img src="data:image/png;base64,***">'), ("📷", []))
+        self.assertEqual(shown('<img src="data:image/png;base64,%s">' % ("A" * 8_000_000)), ("📷", []))
 
     def test_a_video_or_audio_is_named(self):
         self.assertEqual(shown('<video src="a.mp4"><source src="a.mp4">no video</video> mira')[0], "🎬 mira")

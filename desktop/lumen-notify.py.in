@@ -95,10 +95,22 @@ def one_paragraph(text):
     return "\u2028".join(text.strip().splitlines())
 
 
-def thumbnail(path):
-    """The picture a body carried, no wider than the card's text nor taller than PREVIEW."""
+def thumbnail(images):
+    """The first picture a body carried, no wider than the card's text nor taller than PREVIEW."""
+    if not images:
+        return None
     try:
-        return GdkPixbuf.Pixbuf.new_from_file_at_scale(path, WIDTH - 30, PREVIEW, True)
+        if isinstance(images[0], str):
+            return GdkPixbuf.Pixbuf.new_from_file_at_scale(images[0], WIDTH - 30, PREVIEW, True)
+        loader = GdkPixbuf.PixbufLoader()
+        try:
+            loader.write(images[0])
+        finally:
+            loader.close()
+        full = loader.get_pixbuf()
+        k = min(1, (WIDTH - 30) / full.get_width(), PREVIEW / full.get_height())
+        return full.scale_simple(max(1, round(full.get_width() * k)), max(1, round(full.get_height() * k)),
+                                 GdkPixbuf.InterpType.BILINEAR)
     except GLib.Error:
         return None
 
@@ -275,7 +287,7 @@ class Card(Gtk.Window):
         body, images = clean(n["body"])
         self.body.set_markup(one_paragraph(body))
         self.body.set_visible(bool(body))
-        preview = thumbnail(images[0]) if images else None
+        preview = thumbnail(images)
         self.preview.set_from_pixbuf(preview)
         self.preview.set_visible(preview is not None)
         hints = n["hints"]
@@ -470,6 +482,8 @@ class Center(Gtk.Window):
         for w, text in ((head, True), (summary, n["summary"]), (body, text_)):
             w.set_visible(bool(text))
             column.pack_start(w, False, False, 0)
+        if n["preview"]:
+            column.pack_start(Gtk.Image(pixbuf=n["preview"], halign=Gtk.Align.START), False, False, 0)
         row.pack_start(column, True, True, 0)
         x = Gtk.Button(tooltip_text=_("Close"), valign=Gtk.Align.START)
         x.add(Gtk.Image.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU))
@@ -548,7 +562,7 @@ class Server:
         elif method == "CloseNotification":
             self.close(params.unpack()[0], CLOSED)
         elif method == "GetCapabilities":
-            out = GLib.Variant("(as)", (["body", "body-markup", "actions", "icon-static"],))
+            out = GLib.Variant("(as)", (["body", "body-markup", "body-images", "actions", "icon-static"],))
         elif method == "GetServerInformation":
             out = GLib.Variant("(ssss)", ("lumen-notify", "Lumen", "1.0", "1.2"))
         invocation.return_value(out)
@@ -564,6 +578,7 @@ class Server:
         if not (hints.get("transient") or "value" in hints or tag):     # not what only tells a passing state
             self.history.pop(nid, None)
             self.history[nid] = {"app": app, "summary": summary, "body": body, "image": picture(icon, hints),
+                                 "preview": thumbnail(clean(body)[1]),     # now: the sender may remove the file
                                  "time": GLib.DateTime.new_now_local().format("%H:%M")}
             while len(self.history) > KEPT:
                 del self.history[next(iter(self.history))]

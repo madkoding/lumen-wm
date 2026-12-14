@@ -336,6 +336,23 @@ x=$(send Pic "text <img src=\"file://$WORK/pic.png\">" 0); until_ shown Pic; sle
 ok $? "a picture in the body shows as a thumbnail"
 shut "$x" Pic
 
+call GetCapabilities | grep -q "'body-images'"
+ok $? "it asks senders for their pictures"
+data="data:image/png;base64,$(base64 -w0 "$WORK/pic.png")"
+x=$(send Inline "text <img src=\"$data\">" 0); until_ shown Inline; sleep 0.3
+[ "$(geo Inline HEIGHT)" -ge $((low + 100)) ]; ok $? "a picture inside the text shows"
+shut "$x" Inline
+# the list keeps the picture, though its sender removes the file
+fresh
+send Words "text" 200 >/dev/null; sleep 0.6
+click_icon; until_ open_; sleep 0.5; plain=$(pgeo HEIGHT); click_icon; until_ shut_
+fresh
+cp "$WORK/pic.png" "$WORK/gone.png"
+send Photo "text <img src=\"file://$WORK/gone.png\">" 200 >/dev/null; sleep 0.6; rm "$WORK/gone.png"
+click_icon; until_ open_; sleep 0.5
+[ "$(pgeo HEIGHT)" -ge $((plain + 80)) ]; ok $? "the list shows it too"
+click_icon; until_ shut_
+
 ! grep -E 'Traceback|Error|Warning|theme:' "$WORK/log"; ok $? "with nothing to complain about"
 
 echo "1..$n"

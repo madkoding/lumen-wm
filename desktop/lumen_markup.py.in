@@ -1,7 +1,7 @@
 """The HTML that senders put in a notification (web apps do), made into the
-markup a card can show. Nothing is fetched: a picture that is not a local file
-is only named."""
-import os, re
+markup a card can show. Nothing is fetched: a picture that is neither a local
+file nor inside the text is only named."""
+import base64, os, re
 from html import escape
 from html.parser import HTMLParser
 from urllib.parse import unquote, urlparse
@@ -15,6 +15,18 @@ TAGS = BLOCKS | set(KEPT) | {"a", "s", "strike", "del", "ins", "span", "font", "
                              "figure", "picture", "img", "video", "audio", "source", "script", "style"}
 HIDDEN = {"script", "style", "video", "audio"}          # what is inside is not for reading
 MARK = {"img": "📷", "video": "🎬", "audio": "🎵"}
+DATA = 6_000_000                                        # the most base64 taken for a picture
+
+
+def inline(src):
+    """The bytes of a data: picture, or None."""
+    head, comma, body = src.partition(",")
+    if not (comma and head.startswith("data:image/") and head.endswith(";base64") and len(body) <= DATA):
+        return None
+    try:
+        return base64.b64decode(body, validate=True) or None
+    except ValueError:
+        return None
 
 
 class _Reader(HTMLParser):
@@ -40,7 +52,10 @@ class _Reader(HTMLParser):
         elif tag == "img":
             url = urlparse(a.get("src", ""))
             path = unquote(url.path)
-            if url.scheme in ("", "file") and os.path.isabs(path) and os.path.isfile(path):
+            data = inline(a.get("src", ""))
+            if data:
+                self.images.append(data)
+            elif url.scheme in ("", "file") and os.path.isabs(path) and os.path.isfile(path):
                 self.images.append(path)
             else:
                 self.out.append(" ".join(t for t in (MARK[tag], escape(a.get("alt", ""), False)) if t))
@@ -85,7 +100,7 @@ class _Reader(HTMLParser):
 
 
 def clean(text):
-    """The text as Pango markup, and the local pictures it carried."""
+    """The text as Pango markup, and the pictures it carried: paths or bytes."""
     reader = _Reader()
     reader.feed(text)
     reader.close()
