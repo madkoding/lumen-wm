@@ -401,6 +401,8 @@ static struct {
     guint            tick_id;
     guint            snap_id;
     cairo_surface_t *bg;         /* what the wallpaper looks like under us */
+    cairo_surface_t *islands;    /* what islands() drew, and for which sizes */
+    gint             islands_x[4], islands_w[4];
     const Material  *m;
     gboolean         ready;
 } S;
@@ -1524,6 +1526,51 @@ static void paint_weather(cairo_t *cr, const Material *m, gint y)
 
 static void update_art(void);
 
+/* The islands without what is on them: shadow, material, stroke. Kept until
+   one of them changes size, since the clock may repaint every second and the
+   shadows are most of the work. */
+static cairo_surface_t *islands(const Material *m, gint y)
+{
+    const gint xs[4] = { S.dock_x, S.media_x, S.weather_x, S.status_x };
+    const gint ws[4] = { S.dock_w, S.media_w, S.weather_w, S.status_w };
+    cairo_t *cr;
+    gint i;
+
+    if (S.islands && !memcmp(xs, S.islands_x, sizeof xs) &&
+        !memcmp(ws, S.islands_w, sizeof ws) &&
+        cairo_image_surface_get_width(S.islands) == S.ww &&
+        cairo_image_surface_get_height(S.islands) == S.wh)
+        return S.islands;
+    if (S.islands) cairo_surface_destroy(S.islands);
+    memcpy(S.islands_x, xs, sizeof xs);
+    memcpy(S.islands_w, ws, sizeof ws);
+    S.islands = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, S.ww, S.wh);
+    cr = cairo_create(S.islands);
+    cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
+
+    for (i = 0; i < 4; ++i) {
+        if (!ws[i]) continue;
+        shadow(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R, 22, 52, -15, m->shadow,
+               m->shadow_mid_a, S.ww, S.wh);
+        shadow(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R, 3, 8, 0, m->shadow,
+               m->shadow_near_a, S.ww, S.wh);
+    }
+    for (i = 0; i < 4; ++i) {
+        if (!ws[i]) continue;
+        rrect(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R);
+        if (m->fill.kind == G_SOLID) set_rgb(cr, m->body, 1);
+        else fill_source(cr, &m->fill, xs[i], y, ws[i], ISLAND_H, 1);
+        cairo_fill(cr);
+        rrect(cr, xs[i] + 0.5, y + 0.5, ws[i] - 1, ISLAND_H - 1,
+              ISLAND_R - 0.5);
+        cairo_set_line_width(cr, 1);
+        set_rgb(cr, m->stroke, m->stroke_a);
+        cairo_stroke(cr);
+    }
+    cairo_destroy(cr);
+    return S.islands;
+}
+
 static void paint(void)
 {
     cairo_surface_t *img;
@@ -1551,30 +1598,8 @@ static void paint(void)
         cairo_paint(cr);
     }
 
-    /* islands: shadow, material, stroke */
-    {
-        gint xs[4] = { S.dock_x, S.media_x, S.weather_x, S.status_x };
-        gint ws[4] = { S.dock_w, S.media_w, S.weather_w, S.status_w };
-        for (i = 0; i < 4; ++i) {
-            if (!ws[i]) continue;
-            shadow(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R, 22, 52, -15, m->shadow,
-                   m->shadow_mid_a, S.ww, S.wh);
-            shadow(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R, 3, 8, 0, m->shadow,
-                   m->shadow_near_a, S.ww, S.wh);
-        }
-        for (i = 0; i < 4; ++i) {
-            if (!ws[i]) continue;
-            rrect(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R);
-            if (m->fill.kind == G_SOLID) set_rgb(cr, m->body, 1);
-            else fill_source(cr, &m->fill, xs[i], y, ws[i], ISLAND_H, 1);
-            cairo_fill(cr);
-            rrect(cr, xs[i] + 0.5, y + 0.5, ws[i] - 1, ISLAND_H - 1,
-                  ISLAND_R - 0.5);
-            cairo_set_line_width(cr, 1);
-            set_rgb(cr, m->stroke, m->stroke_a);
-            cairo_stroke(cr);
-        }
-    }
+    cairo_set_source_surface(cr, islands(m, y), 0, 0);
+    cairo_paint(cr);
 
     /* the dock: apps tile, rule, one tile per window */
     {
@@ -2148,6 +2173,7 @@ void shelf_shutdown(gboolean reconfig)
     if (S.snap_id) g_source_remove(S.snap_id);
     ob_backend->canvas_free(S.win);
     if (S.bg) cairo_surface_destroy(S.bg);
+    if (S.islands) cairo_surface_destroy(S.islands);
     if (S.tiles) g_array_free(S.tiles, TRUE);
     if (sys_cmds) { g_ptr_array_free(sys_cmds, TRUE); sys_cmds = NULL; }
     stop_feeds();
