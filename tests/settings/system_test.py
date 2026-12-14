@@ -121,14 +121,19 @@ class Case(unittest.TestCase):
         text = "[xin_0]\nfile=/a b.jpg\nmode=5\nbgcolor=#000000\n\n[xin_1]\nfile=/c.png\nmode=2\n"
         self.assertEqual(ls.parse_wallpapers(text), {0: ("/a b.jpg", 5), 1: ("/c.png", 2)})
 
-    def test_pictures_of_the_folders(self):
-        self.file("p/a.jpg", "x")
-        self.file("p/sub/b.PNG", "x")
-        self.file("p/sub/deeper/further/c.png", "x")
-        self.file("p/notes.txt", "x")
-        found = ls.find_pictures([self.dir + "/p", self.dir + "/none"])
-        self.assertEqual([os.path.basename(f) for f in found], ["a.jpg", "b.PNG"])
-        self.assertEqual(len(ls.find_pictures([self.dir + "/p"], limit=1)), 1)
+    def test_the_collection_of_wallpapers(self):
+        mine = self.dir + "/walls"
+        one = self.file("a/sea.jpg", "one")
+        other = self.file("b/sea.jpg", "two")
+        first = ls.keep_picture(mine, one)
+        self.assertEqual(first, mine + "/sea.jpg")
+        self.assertEqual(ls.keep_picture(mine, one), first)          # the same one, once
+        self.assertEqual(ls.keep_picture(mine, first), first)        # already there
+        second = ls.keep_picture(mine, other)
+        self.assertEqual(second, mine + "/sea-2.jpg")
+        self.file("walls/notes.txt", "x")
+        self.assertEqual(ls.collection(mine), [first, second])
+        self.assertEqual(self.read(one), "one")
 
     def test_the_screen_layout_is_kept_for_the_next_session(self):
         start = self.file("autostart", "lumen-monitors\nnitrogen --restore &\nxfsettingsd &\n")

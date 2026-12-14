@@ -12,6 +12,7 @@ import lumen_pages
 
 CONF = os.environ["XDG_CONFIG_HOME"]
 RC = CONF + "/lumen/rc.xml"
+WALLS = os.environ["XDG_DATA_HOME"] + "/lumen-wm/wallpapers"
 
 def spin(seconds=0.6):
     end = time.time() + seconds
@@ -118,21 +119,64 @@ class Case(unittest.TestCase):
         spin()
         self.assertEqual(app.page_id, "displays")
 
+    def gallery(self):
+        for name in os.listdir(WALLS):          # each test starts with the one picture
+            if name != "uno.png":
+                os.remove(WALLS + "/" + name)
+        app.build("displays")
+        spin(1)
+        return app.widgets
+
     def test_picking_a_picture_for_one_screen_or_all(self):
         open(os.environ["CALLS"], "w").close()
+        w = self.gallery()
+        w["target:DP-0"].clicked()
+        spin()
+        self.assertEqual(w["map"].selected, "DP-0")       # the map says the same
+        self.assertIn("DP-0", w["pic-title"].get_text())
+        w["pic:0"].clicked()
+        spin()
+        self.assertIn("--head=1", calls())                # DP-0 is monitor 1
+        self.assertNotIn("--head=0", calls())
+        w["map"].select("DP-2")
+        spin()
+        self.assertTrue(w["target:DP-2"].get_active())
+        w["target:all"].clicked()
+        w["pic:0"].clicked()
+        spin()
+        self.assertIn("--head=0", calls())
+        self.assertIn(WALLS, calls())
+
+    def test_the_gallery_is_the_collection(self):
+        w = self.gallery()
+        self.assertEqual([os.path.basename(p) for p, b in w["pics"].tiles], ["uno.png"])
+
+    def test_a_chosen_picture_joins_it_and_the_x_takes_it_out(self):
+        w = self.gallery()
+        new = os.environ["HOME"] + "/Pictures/dos.png"
+        w["pics"].add(new)
+        spin()
+        self.assertTrue(os.path.isfile(WALLS + "/dos.png"))
+        self.assertIn(WALLS + "/dos.png", calls())
         app.build("displays")
         spin(1)
         w = app.widgets
-        w["map"].select("DP-0")
+        names = [os.path.basename(p) for p, b in w["pics"].tiles]
+        w["pics"].add(os.environ["HOME"] + "/Pictures/tres.png")      # no longer shows dos
         spin()
-        app.widgets["pic:0"].clicked()
+        w["pic-remove:%d" % names.index("dos.png")].clicked()
+        spin(1)
+        self.assertFalse(os.path.exists(WALLS + "/dos.png"))
+        self.assertTrue(os.path.isfile(new))                          # the original stays
+
+    def test_a_picture_in_use_is_not_taken_out(self):
+        w = self.gallery()
+        w["target:all"].clicked()
+        w["pic:0"].clicked()
         spin()
-        self.assertIn("--head=1", calls())       # DP-0 is monitor 1
-        self.assertNotIn("--head=0", calls())
-        app.widgets["pic-all"].set_active(True)
-        app.widgets["pic:0"].clicked()
+        w["pic-remove:0"].clicked()
         spin()
-        self.assertIn("--head=0", calls())
+        self.assertTrue(os.path.isfile(WALLS + "/uno.png"))
 
     def test_dragging_a_screen_in_the_map(self):
         app.build("displays")

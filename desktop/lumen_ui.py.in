@@ -40,6 +40,13 @@ window.settings, .settings .page, .settings .page viewport { background: %(bg)s;
 .settings button.suggested { background: %(accent)s; }
 .settings button.suggested label { color: %(on)s; }
 .settings button.chosen { border: 2px solid %(accent)s; }
+.settings .target { font-size: 120%%; font-weight: bold; }
+.settings button:checked { background: %(accent)s; }
+.settings button:checked label { color: %(on)s; }
+.settings button.remove { background: rgba(0,0,0,.65); border: none; border-radius: 12px; padding: 0;
+  min-width: 24px; min-height: 24px; margin: 4px; }
+.settings button.remove label { color: #fff; }
+.settings button.remove:hover { background: #c0392b; }
 .settings combobox button { padding: 2px 10px; }
 .settings switch { background: alpha(%(fg)s,.14); border: none; border-radius: 14px; box-shadow: none; }
 .settings switch:checked { background: %(accent)s; }

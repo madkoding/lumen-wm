@@ -1,6 +1,6 @@
 """What Lumen Settings changes outside rc.xml: screens, sound, Bluetooth, the
 compositor, themes and startup programs. No window here."""
-import os, re, shlex, shutil, subprocess
+import filecmp, os, re, shlex, shutil, subprocess
 
 ROTATIONS = ("normal", "left", "inverted", "right")
 
@@ -163,20 +163,34 @@ def parse_wallpapers(text):
     return found
 
 
-def find_pictures(dirs, limit=60, depth=2):
-    """The pictures in these folders and the ones just inside them."""
-    found = []
-    for top in dirs:
-        for root, folders, files in os.walk(top):
-            if root[len(top):].count(os.sep) >= depth - 1:
-                folders[:] = []
-            folders.sort()
-            for name in sorted(files):
-                if name.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".bmp")):
-                    found.append(os.path.join(root, name))
-                    if len(found) >= limit:
-                        return found
-    return found
+PICTURES = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
+
+
+def collection(folder):
+    """The wallpapers kept, by name."""
+    try:
+        found = [os.path.join(folder, n) for n in os.listdir(folder) if n.lower().endswith(PICTURES)]
+        return sorted(found, key=lambda p: os.path.splitext(os.path.basename(p))[0].lower())
+    except OSError:
+        return []
+
+
+def keep_picture(folder, path):
+    """A copy of the picture in the collection, so that it stays there whatever
+    happens to the original; the one already kept, when it is the same."""
+    os.makedirs(folder, exist_ok=True)
+    if os.path.dirname(os.path.abspath(path)) == os.path.abspath(folder):
+        return path
+    stem, end = os.path.splitext(os.path.basename(path))
+    number = 1
+    while True:
+        target = os.path.join(folder, "%s%s%s" % (stem, "" if number == 1 else "-%d" % number, end))
+        if not os.path.exists(target):
+            shutil.copyfile(path, target)
+            return target
+        if filecmp.cmp(path, target, shallow=False):
+            return target
+        number += 1
 
 
 def xrandr_command(outputs):

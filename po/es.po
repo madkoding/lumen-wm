@@ -1711,3 +1711,24 @@ msgstr "Pantallas y fondo"
 
 msgid "screen monitor resolution refresh rotation orientation background picture image wallpaper"
 msgstr "pantalla monitor resolución frecuencia rotación orientación fondo imagen wallpaper"
+
+msgid "middle"
+msgstr "centro"
+
+msgid "It is the wallpaper of %s. Give it another one first."
+msgstr "Es el fondo de %s. Ponle otro primero."
+
+msgid "Choosing the wallpaper of every monitor"
+msgstr "Eligiendo el fondo de todos los monitores"
+
+msgid "Choosing the wallpaper of monitor %s"
+msgstr "Eligiendo el fondo del monitor %s"
+
+msgid "All of them"
+msgstr "Todos"
+
+msgid "Add a picture…"
+msgstr "Añadir una imagen…"
+
+msgid "Remove from the collection"
+msgstr "Quitar de la colección"
