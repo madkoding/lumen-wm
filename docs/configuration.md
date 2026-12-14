@@ -215,10 +215,12 @@ is for X11 and needs `nitrogen`, `xrandr` and, for `--here`, `xdotool`; `nitroge
 brings it back. Thunar's own "Set as wallpaper" only works in XFCE and GNOME: the
 [example actions](../desktop/examples/uca.xml) add Lumen's to its menu.
 
-### Shadows, round corners and blur
+### Shadows, round corners, blur and animations
 
-They are the compositor's on X11: there is a [configuration for picom](../desktop/examples/picom.conf) that leaves
-out full-screen windows, games and VR. These examples are installed in `share/doc/lumen-wm/examples`.
+They are the compositor's on X11: there is a [configuration for picom](../desktop/examples/picom.conf) that also
+animates opening, closing, minimising and maximising windows, and leaves out full-screen windows, games and VR. It
+needs picom 12. With it, set `<animateIconify>no</animateIconify>` inside `<theme>`, or minimising is animated twice.
+These examples are installed in `share/doc/lumen-wm/examples`.
 
 ### Attention
 
