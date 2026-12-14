@@ -118,6 +118,37 @@ until_ shown Long; sleep 0.5
 [ "$(geo Long WIDTH)" = 404 ] && [ "$(geo Long HEIGHT)" -lt 260 ]; ok $? "long text keeps the card small"
 call CloseNotification "$f" >/dev/null
 
+away() { xdotool mousemove 5 500; }
+over() { xdotool mousemove $(($(geo "$1" X) + 200)) $(($(geo "$1" Y) + $(geo "$1" HEIGHT) / 2)); }
+
+away
+p=$(send One "" 0); q=$(send Two "a body" 0)
+until_ shown Two; sleep 0.5
+[ $(($(geo Two Y) - $(geo One Y) - $(geo One HEIGHT) + 44)) = 10 ]; ok $? "cards stack 10 px apart without overlapping"
+r=$(send Three "" 0); s=$(send Four "" 0); t=$(send Five "" 1500)
+until_ shown Four; sleep 0.5
+gone Five; ok $? "a fifth waits"
+sleep 2
+call CloseNotification "$p" >/dev/null
+until_ shown Five; ok $? "and then shows"
+sleep 0.7
+shown Five; ok $? "a queued card gets its full timeout"
+until_ gone Five
+for i in $q $r $s; do call CloseNotification "$i" >/dev/null; done
+until_ gone Four
+
+h=$(send Hover "" 1500)
+until_ shown Hover; sleep 0.4
+over Hover; sleep 2.5
+shown Hover; ok $? "hovering keeps it"
+away
+until_ gone Hover && until_ closed "$h" 1; ok $? "and it expires once the pointer leaves"
+
+u=$(send Urgent "" 700 "" "{'urgency': <byte 2>}")
+until_ shown Urgent; sleep 1.5
+shown Urgent; ok $? "a critical one does not expire"
+call CloseNotification "$u" >/dev/null; until_ gone Urgent
+
 timeout 10 lumen-notify >"$WORK/second" 2>&1
 [ $? = 1 ] && [ -s "$WORK/second" ]; ok $? "a second daemon exits 1 and says why"
 

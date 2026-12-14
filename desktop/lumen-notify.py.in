@@ -18,6 +18,7 @@ _ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
 NAME = "org.freedesktop.Notifications"
 PATH = "/org/freedesktop/Notifications"
 MARGIN, WIDTH, TIMEOUT = 22, 360, 5000
+GAP, SHOWN, SLIDE, TICK = 10, 4, 180, 50
 EXPIRED, DISMISSED, CLOSED = 1, 2, 3
 
 IFACE = """<node><interface name="org.freedesktop.Notifications">
@@ -46,6 +47,12 @@ window.notify { background: transparent; }
 .notify button { background: none; border: none; box-shadow: none; color: %(fg)s; border-radius: 10px;
   padding: 2px 4px; min-width: 0; min-height: 0; -gtk-icon-shadow: none; outline: none; }
 .notify button:hover { background: alpha(%(fg)s,.09); }
+.notify .card.critical { border: 2px solid %(accent)s; }
+.notify progressbar { margin-top: 6px; }
+.notify progressbar trough { min-height: 3px; background: alpha(%(fg)s,.12); border: none; border-radius: 2px;
+  box-shadow: none; }
+.notify progressbar progress { min-height: 3px; background: %(accent)s; border: none; border-radius: 2px;
+  box-shadow: none; }
 """
 
 
@@ -71,6 +78,12 @@ class Card(Gtk.Window):
         # a popup: the window manager leaves it alone and it never takes the focus
         super().__init__(type=Gtk.WindowType.POPUP)
         self.server, self.nid, self.timer = server, nid, None
+        self.timeout = self.left = 0        # ms; 0 stays until closed
+        self.hovered = False
+        self.spot, self.slid = None, 1.0    # where it goes, and how far it has slid in
+        self.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        self.connect("enter-notify-event", self.hover, True)
+        self.connect("leave-notify-event", self.hover, False)
         self.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
         visual = self.get_screen().get_rgba_visual()
         if visual:
@@ -78,7 +91,7 @@ class Card(Gtk.Window):
         self.set_app_paintable(True)
         self.get_style_context().add_class("notify")
 
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box = self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         box.get_style_context().add_class("card")
         box.set_size_request(WIDTH + 2 * MARGIN, -1)      # CSS margins count in the request
         head = Gtk.Box(spacing=8)
@@ -96,6 +109,8 @@ class Card(Gtk.Window):
         box.pack_start(self.summary, False, False, 0)
         self.body = label("body", 4)
         box.pack_start(self.body, False, False, 0)
+        self.bar = Gtk.ProgressBar(no_show_all=True)
+        box.pack_start(self.bar, False, False, 0)
         self.add(box)
         box.show_all()
 
@@ -106,24 +121,83 @@ class Card(Gtk.Window):
             w.set_visible(bool(text))
         self.body.set_markup(markup(n["body"]))
         self.body.set_visible(bool(n["body"]))
-        self.expire_after(n["timeout"])
+        style = self.box.get_style_context()
+        if n["urgency"] == 2:
+            style.add_class("critical")
+        else:
+            style.remove_class("critical")
+        self.stop()
+        self.timeout = self.left = 0 if n["urgency"] == 2 else n["timeout"]
+        self.bar.set_fraction(1)
+        self.bar.set_visible(self.timeout > 0)
+        if self.get_visible() and not self.hovered:
+            self.resume()
 
-    def expire_after(self, ms):
+    # ---- time
+
+    def resume(self):
+        if self.timeout and not self.timer:
+            self.since = GLib.get_monotonic_time()
+            self.timer = GLib.timeout_add(TICK, self.tick)
+
+    def pause(self):
+        if self.timer:
+            self.spend()
+            self.stop()
+
+    def stop(self):
         if self.timer:
             GLib.source_remove(self.timer)
-        self.timer = GLib.timeout_add(ms, self.expire) if ms > 0 else None
+            self.timer = None
 
-    def expire(self):
+    def spend(self):
+        now = GLib.get_monotonic_time()
+        self.left -= (now - self.since) / 1000
+        self.since = now
+
+    def tick(self):
+        self.spend()
+        if self.left > 0:
+            self.bar.set_fraction(self.left / self.timeout)
+            return True
         self.timer = None
         self.server.close(self.nid, EXPIRED)
         return False
 
-    def place(self):
-        disp = Gdk.Display.get_default()
-        area = (disp.get_primary_monitor() or disp.get_monitor(0)).get_workarea()
-        __, size = self.get_preferred_size()        # with the margin of its shadow
-        self.resize(size.width, size.height)
-        self.move(area.x + area.width - size.width, area.y)
+    def hover(self, __, event, inside):
+        if event.detail == Gdk.NotifyType.INFERIOR:     # to or from a button of the card
+            return False
+        self.hovered = inside
+        if inside:
+            self.pause()
+        else:
+            self.resume()
+        return False
+
+    # ---- place
+
+    def show_at(self, x, y):
+        """Moves to x, y; the first time, slides in from the right and starts counting."""
+        self.spot = x, y
+        if self.get_visible():
+            self.step()
+            return
+        self.slid, start = 0.0, GLib.get_monotonic_time()
+
+        def slide(*__):
+            t = min(1.0, (GLib.get_monotonic_time() - start) / 1000 / SLIDE)
+            self.slid = 1 - (1 - t) ** 3
+            self.step()
+            return t < 1
+        self.step()
+        self.show()
+        self.add_tick_callback(slide)
+        self.resume()
+
+    def step(self):
+        x, y = self.spot
+        self.set_opacity(self.slid)
+        self.move(x + round((1 - self.slid) * WIDTH / 4), y)
 
 
 class Server:
@@ -152,17 +226,29 @@ class Server:
         self.css.load_from_data((CSS % theme()).encode())    # the theme of this moment
         card = self.cards[nid] = Card(self, nid)
         card.update({"app": app, "summary": summary, "body": body,
-                     "timeout": TIMEOUT if timeout < 0 else timeout})
-        card.place()
-        card.show()
+                     "timeout": TIMEOUT if timeout < 0 else timeout,
+                     "urgency": hints.get("urgency", 1)})
+        self.restack()
         return nid
+
+    def restack(self):
+        """The oldest on top; the ones over SHOWN wait their turn."""
+        disp = Gdk.Display.get_default()
+        area = (disp.get_primary_monitor() or disp.get_monitor(0)).get_workarea()
+        y = area.y
+        for card in list(self.cards.values())[:SHOWN]:
+            __, size = card.get_preferred_size()         # with the margin of its shadow
+            card.resize(size.width, size.height)
+            card.show_at(area.x + area.width - size.width, y)
+            y += size.height - 2 * MARGIN + GAP
 
     def close(self, nid, reason):
         card = self.cards.pop(nid, None)
         if not card:
             return
-        card.expire_after(0)
+        card.stop()
         card.destroy()
+        self.restack()
         self.bus.emit_signal(None, PATH, NAME, "NotificationClosed", GLib.Variant("(uu)", (nid, reason)))
 
 
