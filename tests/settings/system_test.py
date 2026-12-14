@@ -112,6 +112,11 @@ class Case(unittest.TestCase):
         a, b = outs
         self.assertEqual(a.x + a.size()[0], b.x)
 
+    def test_screens_are_numbered_left_to_right(self):
+        outs = self.three()
+        outs[0].x, outs[1].x = 3440, 0              # DP-0, listed first, now on the right
+        self.assertEqual(ls.numbers(outs), {"DP-2": 1, "DP-0": 2})
+
     def test_monitor_numbers(self):
         text = ("Monitors: 2\n 0: +*DP-2 3440/797x1440/333+900+0  DP-2\n"
                 " 1: +DP-0 900/249x1600/443+0+102  DP-0\n")

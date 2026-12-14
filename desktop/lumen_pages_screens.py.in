@@ -106,7 +106,8 @@ class Map(Gtk.DrawingArea):
         cr.fill()
         places, scale = self.layout()
         order = sorted(self.outputs, key=lambda o: bool(self.drag) and o.name == self.drag[0])
-        for number, o in ((self.outputs.index(o) + 1, o) for o in order):
+        shown_as = sysm.numbers(self.outputs)
+        for number, o in ((shown_as[o.name], o) for o in order):
             x, y, w, h = places[o.name]
             if self.drag and o.name == self.drag[0]:
                 x, y = x + self.drag[3], y + self.drag[4]
@@ -265,7 +266,7 @@ class Screens:
         for child in self.screen.get_children():
             child.destroy()
         card = Card(self.screen, _("Monitor %(n)d: %(name)s")
-                    % {"n": self.outputs.index(out) + 1, "name": out.name})
+                    % {"n": sysm.numbers(self.outputs)[name], "name": out.name})
         rate = Gtk.ComboBoxText()
 
         def rates():
@@ -351,7 +352,7 @@ class Screens:
         out = self.output(name)
         row = [o.name for o in sorted((o for o in self.outputs if o.on), key=lambda o: (o.x, o.y))]
         places = {2: [_("left"), _("right")], 3: [_("left"), _("middle"), _("right")]}.get(len(row))
-        text = "%d · %s" % (self.outputs.index(out) + 1, name)
+        text = "%d · %s" % (sysm.numbers(self.outputs)[name], name)
         return "%s (%s)" % (text, places[row.index(name)]) if places and name in row else text
 
     def targets(self):

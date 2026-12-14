@@ -146,6 +146,12 @@ def settle(outputs):
     _to_origin(outputs)
 
 
+def numbers(outputs):
+    """The number each screen is shown with: left to right, the off ones last."""
+    row = sorted(outputs, key=lambda o: (not o.on, o.x, o.y))
+    return {o.name: n for n, o in enumerate(row, 1)}
+
+
 def parse_monitors(text):
     """`xrandr --listmonitors`: name -> the number wallpaper tools give it."""
     return {name: int(n) for n, name in re.findall(r"^\s*(\d+): \S+ \S+\s+(\S+)$", text, re.M)}
