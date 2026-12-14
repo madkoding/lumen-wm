@@ -3163,6 +3163,20 @@ void client_iconify(ObClient *self, gboolean iconic, gboolean curdesk,
     }
 }
 
+void client_snap(ObClient *self, const Rect *frame)
+{
+    gint x, y, w, h, lw, lh;
+
+    client_maximize(self, FALSE, 0);
+    x = frame->x;
+    y = frame->y;
+    w = frame->width - self->frame->size.left - self->frame->size.right;
+    h = frame->height - self->frame->size.top - self->frame->size.bottom;
+    frame_frame_gravity(self->frame, &x, &y);
+    client_try_configure(self, &x, &y, &w, &h, &lw, &lh, TRUE);
+    client_configure(self, x, y, w, h, TRUE, TRUE, FALSE);
+}
+
 void client_maximize(ObClient *self, gboolean max, gint dir)
 {
     gint x, y, w, h;

@@ -540,6 +540,10 @@ void client_iconify(ObClient *self, gboolean iconic, gboolean curdesk,
 */
 void client_maximize(ObClient *self, gboolean max, gint dir);
 
+/*! Move and size a window so that its frame takes this place, unmaximizing
+  it first */
+void client_snap(ObClient *self, const Rect *frame);
+
 /*! Shades or unshades the client window
   @param shade true if the window should be shaded; false if it should be
                unshaded.

@@ -23,6 +23,10 @@
 
 #include <glib.h>
 
+/*! The colours of the shelf: its body, its text and its mark, as red, green
+  and blue; the theme's, also when the shelf is off */
+void shelf_colours(gdouble body[3], gdouble ink[3], gdouble accent[3]);
+
 /*! What is left between the shelf and the work area above it */
 #define SHELF_GAP 8
 

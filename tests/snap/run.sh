@@ -5,7 +5,7 @@
 #   tests/snap/run.sh [PREFIX]
 #
 # PREFIX is where Lumen is installed (default /usr/local). Needs Xvfb, a C
-# compiler, xterm, xdotool, xprop, xwininfo and ImageMagick.
+# compiler, xterm, xdotool, xprop, xwininfo, ImageMagick and GTK 3 for Python.
 set -u
 PREFIX=${1:-/usr/local}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -103,6 +103,98 @@ check "a gap of 0 fills the work area" 0 0 1200 800
 rc "s|<gap>8<|<gap>20<|; $SHELF"; start $ONE
 window 100 100; key super+m
 check "a wider gap is wider above the shelf too" 20 20 1160 688
+
+# ---- the bar of layouts
+# gtk ARGS...: the window of tests/snap/window.py
+gtk() {
+    stop_windows
+    python3 "$ROOT/tests/snap/window.py" "$@" 2>>"$WORK/gtk.log" &
+    APPS=$!
+    until_ sh -c 'xdotool search --onlyvisible --class "^probe$" >/dev/null 2>&1'
+    W=$(xdotool search --onlyvisible --class '^probe$' | tail -1)
+    xdotool windowactivate --sync "$W"
+    sleep 0.3
+}
+move() { xdotool mousemove "$1" "$2"; sleep 0.15; }
+# hold the title bar of W, and take it where the arguments say, one point at a time
+hold() {
+    local x y w h
+    read -r x y w h <<<"$(frame)"
+    move $((x + 60)) $((y + 10))
+    xdotool mousedown 1
+    move $((x + 60)) $((y + 40))
+    while [ $# -gt 1 ]; do move "$1" "$2"; shift 2; done
+}
+release() { xdotool mouseup 1; sleep 0.4; }
+drag() { hold "$@"; release; }
+# within X Y WIDTH HEIGHT: W is at X Y, no larger and at most a cell smaller
+within() {
+    local x y w h
+    read -r x y w h <<<"$(frame)"
+    [ "$x" = "$1" ] && [ "$y" = "$2" ] && [ "$w" -le "$3" ] && [ "$w" -gt $(($3 - 24)) ] &&
+        [ "$h" -le "$4" ] && [ "$h" -gt $(($4 - 24)) ]
+}
+pixel() { import -window root -crop "1x1+$1+$2" txt:- | tail -1 | grep -o '#[0-9A-F]*'; }
+maximised() { xprop -id "$W" _NET_WM_STATE | grep -q MAXIMIZED_VERT; }
+alive() { kill -0 "$WM" && xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'; }
+
+# on a 1200x800 monitor the bar is at 393,8, 414x84; its cards are 90x60 from
+# 405,20, one every 100
+TOP="600 20"
+LEFT="428 50"
+RIGHT="472 50"
+WHOLE="750 50"
+
+rc; start $ONE
+window 300 300
+bg=$(pixel 400 40)
+hold $TOP
+[ "$(pixel 400 40)" != "$bg" ]; ok $? "a bar shows near the top"
+move 600 400
+[ "$(pixel 400 40)" = "$bg" ]; ok $? "and goes when the pointer leaves it"
+release
+window 300 300; drag $TOP $LEFT
+within 8 8 588 784; ok $? "the left half (is $(frame))"
+window 300 300; drag $TOP $RIGHT
+within 604 8 588 784; ok $? "the right half (is $(frame))"
+window 300 300; before=$(frame); drag $TOP $WHOLE
+maximised; ok $? "the whole maximises"
+check "with its gap" 8 8 1184 784
+key super+m
+check "and restoring goes back to where the drag began" $before
+window 300 300; before=$(frame); drag 600 300 700 400
+! maximised && [ "$(frame | cut -d' ' -f3,4)" = "$(echo $before | cut -d' ' -f3,4)" ] &&
+    [ "$(frame)" != "$before" ]
+ok $? "away from the bar it is a plain move"
+window 300 300; before=$(frame); hold $TOP $LEFT; key Escape; release
+check "Escape puts it back" $before
+[ "$(pixel 400 40)" = "$bg" ]; ok $? "and takes the bar away"
+
+gtk fixed; hold $TOP
+[ "$(pixel 400 40)" = "$bg" ]; ok $? "a fixed size window has no bar"
+release
+gtk min 1000; drag $TOP $LEFT
+[ "$(frame | cut -d' ' -f1)" = 8 ] && [ "$(frame | cut -d' ' -f3)" -ge 1000 ]
+ok $? "a window wider than its zone starts at its corner (is $(frame))"
+
+window 300 300; hold $TOP
+kill $APPS; wait $APPS 2>/dev/null; APPS=; sleep 0.5; release
+alive && [ "$(pixel 400 40)" = "$bg" ]; ok $? "a window that closes mid-drag takes the bar with it"
+window 300 300; hold $TOP
+"$PREFIX/bin/lumen-wm" --reconfigure; sleep 1; release
+alive && [ "$(pixel 400 40)" = "$bg" ]; ok $? "so does reconfiguring"
+
+rc '/<snap>/,/<\/snap>/s/<enabled>yes</<enabled>no</'; start $ONE
+window 300 300; hold $TOP
+[ "$(pixel 400 40)" = "$bg" ]; ok $? "it can be switched off"
+release
+
+# a portrait monitor beside: its bar is at 1543,8, its first card at 1555,20, 40x60
+rc; start $ONE 900x1400+1200+0
+window 300 300; drag 1650 20 1575 35
+within 1208 8 884 688; ok $? "a portrait monitor stacks its halves (is $(frame))"
+window 300 300; drag 1650 20 1575 65
+within 1208 704 884 688; ok $? "the lower one too (is $(frame))"
 
 echo "1..$n"
 [ "$fails" = 0 ]
