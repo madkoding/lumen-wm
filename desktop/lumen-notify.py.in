@@ -15,6 +15,7 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 sys.path.insert(0, "@pkgdatadir@")
+from lumen_markup import clean
 from lumen_theme import theme
 from lumen_tray import TrayItem
 
@@ -28,7 +29,7 @@ STATE += "/lumen-notify.json"
 MARGIN, WIDTH, TIMEOUT = 22, 360, 5000
 BELOW = 10          # the shadow's room under a card: it must not cover the taskbar
 BAR, RISE = 82, 40  # where a taskbar ends, when there is none to find; how far cards slide up
-GAP, SHOWN, SLIDE, TICK, ICON = 10, 4, 180, 50, 40
+GAP, SHOWN, SLIDE, TICK, ICON, PREVIEW = 10, 4, 180, 50, 40, 140
 # hints that name a card, so a new notification takes its place
 SYNC = ("x-canonical-private-synchronous", "x-dunst-stack-tag")
 EXPIRED, DISMISSED, CLOSED = 1, 2, 3
@@ -94,13 +95,12 @@ def one_paragraph(text):
     return "\u2028".join(text.strip().splitlines())
 
 
-def markup(text):
-    """The text as Pango markup: as it came if it is well formed, else literally."""
+def thumbnail(path):
+    """The picture a body carried, no wider than the card's text nor taller than PREVIEW."""
     try:
-        Pango.parse_markup(text, -1, "\0")
-        return text
+        return GdkPixbuf.Pixbuf.new_from_file_at_scale(path, WIDTH - 30, PREVIEW, True)
     except GLib.Error:
-        return GLib.markup_escape_text(text)
+        return None
 
 
 def label(css, lines):
@@ -256,6 +256,8 @@ class Card(Gtk.Window):
         column.pack_start(self.summary, False, False, 0)
         self.body = label("body", 4)
         column.pack_start(self.body, False, False, 0)
+        self.preview = Gtk.Image(no_show_all=True)
+        box.pack_start(self.preview, False, False, 0)
         self.level = Gtk.ProgressBar(no_show_all=True)      # volume, brightness
         box.pack_start(self.level, False, False, 0)
         self.bar = Gtk.ProgressBar(no_show_all=True)        # the time left
@@ -270,8 +272,12 @@ class Card(Gtk.Window):
         for w, text in ((self.app, n["app"]), (self.summary, n["summary"])):
             w.set_text(one_paragraph(text))
             w.set_visible(bool(text))
-        self.body.set_markup(markup(one_paragraph(n["body"])))
-        self.body.set_visible(bool(n["body"]))
+        body, images = clean(n["body"])
+        self.body.set_markup(one_paragraph(body))
+        self.body.set_visible(bool(body))
+        preview = thumbnail(images[0]) if images else None
+        self.preview.set_from_pixbuf(preview)
+        self.preview.set_visible(preview is not None)
         hints = n["hints"]
         self.resident = bool(hints.get("resident"))
         image = picture(n["icon"], hints)
@@ -459,8 +465,9 @@ class Center(Gtk.Window):
         summary = label("summary", 2)
         summary.set_text(one_paragraph(n["summary"]))
         body = label("body", 3)
-        body.set_markup(markup(one_paragraph(n["body"])))
-        for w, text in ((head, True), (summary, n["summary"]), (body, n["body"])):
+        text_, __ = clean(n["body"])
+        body.set_markup(one_paragraph(text_))
+        for w, text in ((head, True), (summary, n["summary"]), (body, text_)):
             w.set_visible(bool(text))
             column.pack_start(w, False, False, 0)
         row.pack_start(column, True, True, 0)

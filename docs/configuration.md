@@ -223,7 +223,8 @@ Run `lumen-notify &` from your autostart, and no other notification daemon. If o
 start it for a notification sent before `lumen-notify` runs: copy the
 [service file](../desktop/examples/org.freedesktop.Notifications.service) to `~/.local/share/dbus-1/services/`. `lumen-notify --dnd toggle` switches "do
 not disturb", when only critical ones show. The list keeps the last 50 until you log out; volume and brightness ones
-are not kept.
+are not kept. HTML from web apps is shown as text, with a
+thumbnail for a local picture; nothing is downloaded, and video and sound are only named.
 
 ### Wallpaper
 

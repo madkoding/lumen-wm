@@ -538,7 +538,7 @@ tools.set('localedir', localedir)
 tools.set('themedir', themedir.startswith('/') ? themedir : prefix / themedir)
 pkgdatadir = get_option('datadir') / meson.project_name()
 tools.set('pkgdatadir', prefix / pkgdatadir)
-foreach m : ['lumen_theme', 'lumen_tray']
+foreach m : ['lumen_theme', 'lumen_tray', 'lumen_markup']
   configure_file(input: 'desktop' / m + '.py.in', output: m + '.py',
                  configuration: tools, install_dir: pkgdatadir)
 endforeach

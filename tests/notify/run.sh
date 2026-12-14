@@ -325,6 +325,17 @@ fi
 timeout 10 lumen-notify >"$WORK/second" 2>&1
 [ $? = 1 ] && [ -s "$WORK/second" ]; ok $? "a second daemon exits 1 and says why"
 
+# HTML in a notification
+python3 "$ROOT/tests/notify/markup_test.py" "$PREFIX/share/lumen-wm" >"$WORK/markup" 2>&1
+r=$?; [ $r = 0 ] || cat "$WORK/markup"; ok $r "HTML is read, not shown as tags"
+convert -size 600x300 gradient:red-blue "$WORK/pic.png"
+away
+x=$(send NoPic "text" 0); until_ shown NoPic; sleep 0.3; low=$(geo NoPic HEIGHT); shut "$x" NoPic
+x=$(send Pic "text <img src=\"file://$WORK/pic.png\">" 0); until_ shown Pic; sleep 0.3
+[ "$(geo Pic HEIGHT)" -ge $((low + 100)) ] && [ "$(geo Pic HEIGHT)" -le $((low + 180)) ] && [ "$(geo Pic WIDTH)" = 404 ]
+ok $? "a picture in the body shows as a thumbnail"
+shut "$x" Pic
+
 ! grep -E 'Traceback|Error|Warning|theme:' "$WORK/log"; ok $? "with nothing to complain about"
 
 echo "1..$n"
