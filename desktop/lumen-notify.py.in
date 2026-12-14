@@ -2,9 +2,9 @@
 """lumen-notify [--dnd on|off|toggle]: Lumen's notifications, in the start menu's look.
 
 Serves org.freedesktop.Notifications. Needs Python's GObject introspection and
-GTK 3, and X11. --dnd switches "do not disturb", when only critical ones show,
+GTK 3, and X11; xprop and xdotool to go to a program's window. --dnd switches "do not disturb", when only critical ones show,
 and prints how it was left."""
-import gettext, json, os, re, subprocess, sys, warnings
+import gettext, json, os, re, shutil, subprocess, sys, warnings
 from urllib.parse import unquote, urlparse
 
 import cairo
@@ -34,6 +34,7 @@ GAP, SHOWN, SLIDE, TICK, ICON, PREVIEW = 10, 4, 180, 50, 40, 140
 SYNC = ("x-canonical-private-synchronous", "x-dunst-stack-tag")
 EXPIRED, DISMISSED, CLOSED = 1, 2, 3
 KEPT, LIST = 50, 420     # notifications remembered; the list's height before it scrolls
+FOLLOW = 400        # ms a program has to bring up its own window after a click
 
 IFACE = """<node><interface name="org.freedesktop.Notifications">
 <method name="Notify">
@@ -176,6 +177,52 @@ def clock_island():
     return max(((int(x), int(y), int(w)) for w, x, y in found), key=lambda i: i[0] + i[2], default=None)
 
 
+def xprop(*args):
+    try:
+        return subprocess.run(["xprop", *args], capture_output=True, text=True, errors="replace", timeout=2).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def plain(name):
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def same_program(name, cls):
+    """"org.telegram.desktop" is TelegramDesktop's, "Firefox" is firefox-esr's."""
+    a, b = plain(name), plain(cls)
+    return min(len(a), len(b)) >= 4 and (a.endswith(b) or b.startswith(a))
+
+
+def program_windows(target):
+    """The windows of who sent a notification, bottom to top: those of its
+    process, or else those whose class is the name it gave."""
+    if not shutil.which("xdotool"):
+        return []
+    found = []
+    for xid in re.findall(r"0x[0-9a-f]+", xprop("-root", "_NET_CLIENT_LIST_STACKING")):
+        props = xprop("-id", xid, "_NET_WM_PID", "WM_CLASS", "_NET_WM_NAME")
+        pid = re.search(r"^_NET_WM_PID\(CARDINAL\) = (\d+)", props, re.M)
+        classes = re.search(r"^WM_CLASS\(STRING\) = (.*)$", props, re.M)
+        title = re.search(r'^_NET_WM_NAME\(\S+\) = "(.*)"$', props, re.M)
+        found.append((int(xid, 16), int(pid[1]) if pid else 0,
+                      re.findall(r'"([^"]*)"', classes[1]) if classes else [], title[1] if title else ""))
+    return ([w for w in found if target["pid"] and w[1] == target["pid"]] or
+            [w for w in found if any(same_program(n, c) for n in target["names"] for c in w[2])])
+
+
+def bring_up(target):
+    """Activates a window of the program, unless one of them already is."""
+    windows = program_windows(target)
+    active = re.search(r"0x[0-9a-f]+", xprop("-root", "_NET_ACTIVE_WINDOW"))
+    if not windows or (active and int(active[0], 16) in [w[0] for w in windows]):
+        return False
+    named = [w for w in windows if target["summary"] and target["summary"].lower() in w[3].lower()]
+    # as a pager would: the window manager follows it to its desktop
+    subprocess.Popen(["xdotool", "windowactivate", str((named or windows)[-1][0])])
+    return False
+
+
 def anchor():
     """The right edge of the cards' windows and the bottom of the lowest card."""
     island = clock_island()
@@ -229,7 +276,7 @@ class Card(Gtk.Window):
         # a popup: the window manager leaves it alone and it never takes the focus
         super().__init__(type=Gtk.WindowType.POPUP)
         self.server, self.nid, self.timer = server, nid, None
-        self.tag, self.default, self.resident = None, False, False
+        self.tag, self.target, self.resident = None, None, False
         self.timeout = self.left = 0        # ms; 0 stays until closed
         self.hovered = False
         self.spot, self.slid = None, 1.0    # where it goes, and how far it has slid in
@@ -290,7 +337,7 @@ class Card(Gtk.Window):
         preview = thumbnail(images)
         self.preview.set_from_pixbuf(preview)
         self.preview.set_visible(preview is not None)
-        hints = n["hints"]
+        hints, self.target = n["hints"], n["target"]
         self.resident = bool(hints.get("resident"))
         image = picture(n["icon"], hints)
         self.icon.set_from_pixbuf(image)
@@ -313,13 +360,11 @@ class Card(Gtk.Window):
             self.resume()
 
     def set_actions(self, actions):
-        """actions is key, text, key, text...; "default" is a click on the card."""
+        """actions is key, text, key, text...; "default" is a click on the card, not a button."""
         for child in self.actions.get_children():
             child.destroy()
-        self.default = False
         for key, text in zip(actions[::2], actions[1::2]):
             if key == "default":
-                self.default = True
                 continue
             button = Gtk.Button()
             button.add(label("action-text", 1))
@@ -333,8 +378,8 @@ class Card(Gtk.Window):
         self.actions.set_visible(bool(self.actions.get_children()))
 
     def clicked(self, __, event):
-        if event.button == 1 and self.default:
-            self.server.invoke(self.nid, "default")
+        if event.button == 1:
+            self.server.go(self.nid, self.target)
         return False
 
     # ---- time
@@ -489,8 +534,16 @@ class Center(Gtk.Window):
         x.add(Gtk.Image.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU))
         x.connect("clicked", lambda *__: self.server.close(nid, DISMISSED))
         row.pack_end(x, False, False, 0)
-        row.show_all()
-        return row
+        click = Gtk.EventBox()                              # a box has no events of its own
+        click.add(row)
+        click.connect("button-release-event", self.follow, nid, n["target"])
+        click.show_all()
+        return click
+
+    def follow(self, __, event, nid, target):
+        if event.button == 1:
+            self.server.go(nid, target)
+        return False
 
     def open(self):
         self.fill()
@@ -558,7 +611,7 @@ class Server:
     def call(self, bus, sender, path, iface, method, params, invocation):
         out = None
         if method == "Notify":
-            out = GLib.Variant("(u)", (self.notify(*params.unpack()),))
+            out = GLib.Variant("(u)", (self.notify(self.pid(sender), *params.unpack()),))
         elif method == "CloseNotification":
             self.close(params.unpack()[0], CLOSED)
         elif method == "GetCapabilities":
@@ -567,7 +620,18 @@ class Server:
             out = GLib.Variant("(ssss)", ("lumen-notify", "Lumen", "1.0", "1.2"))
         invocation.return_value(out)
 
-    def notify(self, app, replaces, icon, summary, body, actions, hints, timeout):
+    def pid(self, sender):
+        try:
+            return self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                      "GetConnectionUnixProcessID", GLib.Variant("(s)", (sender,)), None,
+                                      Gio.DBusCallFlags.NONE, -1, None).unpack()[0]
+        except GLib.Error:
+            return 0
+
+    def notify(self, pid, app, replaces, icon, summary, body, actions, hints, timeout):
+        # who to go to on a click
+        target = {"default": "default" in actions[::2], "pid": pid, "summary": summary,
+                  "names": [str(n) for n in (hints.get("desktop-entry"), app) if n]}
         tag = next(((app, str(hints[h])) for h in SYNC if h in hints), None)
         nid = replaces or next((i for i, c in self.cards.items() if tag and c.tag == tag), 0)
         if not nid:
@@ -579,20 +643,24 @@ class Server:
             self.history.pop(nid, None)
             self.history[nid] = {"app": app, "summary": summary, "body": body, "image": picture(icon, hints),
                                  "preview": thumbnail(clean(body)[1]),     # now: the sender may remove the file
-                                 "time": GLib.DateTime.new_now_local().format("%H:%M")}
+                                 "time": GLib.DateTime.new_now_local().format("%H:%M"), "target": target}
             while len(self.history) > KEPT:
-                del self.history[next(iter(self.history))]
+                old = next(iter(self.history))
+                if self.history.pop(old)["target"]["default"] and old not in self.cards:
+                    self.closed(old, EXPIRED)
             self.changed()
         if hints.get("urgency", 1) != 2 and (dnd() or (self.center and self.center.get_visible())):     # read each time: --dnd is another process
             self.close(nid, EXPIRED)
-            GLib.idle_add(self.closed, nid, EXPIRED)     # after the caller has its id
+            if not self.held(nid):
+                GLib.idle_add(self.closed, nid, EXPIRED)     # after the caller has its id
             return nid
         self.style()
         card = self.cards.get(nid) or Card(self, nid)
         self.cards[nid] = card
         card.tag = tag
         card.update({"app": app, "icon": icon, "summary": summary, "body": body, "actions": actions, "hints": hints,
-                     "timeout": TIMEOUT if timeout < 0 else timeout, "urgency": hints.get("urgency", 1)})
+                     "timeout": TIMEOUT if timeout < 0 else timeout, "urgency": hints.get("urgency", 1),
+                     "target": target})
         self.restack()
         return nid
 
@@ -630,6 +698,25 @@ class Server:
         if card and not card.resident:
             self.close(nid, DISMISSED)
 
+    def go(self, nid, target):
+        """A click: to the program that sent it. With nowhere to go, it stays."""
+        if not target["default"] and not program_windows(target):
+            return
+        if self.center and self.center.get_visible():
+            self.center.shut()      # it holds the pointer and the keys
+        if target["default"]:
+            self.bus.emit_signal(None, PATH, NAME, "ActionInvoked", GLib.Variant("(us)", (nid, "default")))
+        GLib.timeout_add(FOLLOW if target["default"] else 0, bring_up, target)
+        card = self.cards.get(nid)
+        if not (card and card.resident):
+            self.close(nid, DISMISSED)
+
+    def held(self, nid):
+        """Whether it can still be clicked from the list: then its program is
+        not told that it closed, or it would no longer listen."""
+        n = self.history.get(nid)
+        return bool(n and n["target"]["default"])
+
     def restack(self):
         """Upwards from the taskbar, the oldest lowest; the ones over SHOWN wait their turn."""
         cards = list(self.cards.values())[:SHOWN]
@@ -644,15 +731,16 @@ class Server:
             bottom = y + MARGIN - GAP
 
     def close(self, nid, reason):
+        held = self.held(nid)
         if reason != EXPIRED and self.history.pop(nid, None):     # seen: not pending any more
             self.changed()
         card = self.cards.pop(nid, None)
-        if not card:
-            return
-        card.stop()
-        card.destroy()
-        self.restack()
-        self.closed(nid, reason)
+        if card:
+            card.stop()
+            card.destroy()
+            self.restack()
+        if (card or held) and not (held and reason == EXPIRED):
+            self.closed(nid, reason)
 
     def closed(self, nid, reason):
         self.bus.emit_signal(None, PATH, NAME, "NotificationClosed", GLib.Variant("(uu)", (nid, reason)))

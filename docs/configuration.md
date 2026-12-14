@@ -231,7 +231,8 @@ time, critical ones stay until closed, and a volume or brightness one is updated
 cards are as translucent as the taskbar, and blurred.
 
 A bell among the status icons (with `<tray>` on) counts what is pending. A click on it opens the list, to dismiss
-them one by one or all at once.
+them one by one or all at once. A click on a notification, on its card or in the list, goes to the program that sent it
+(with `xdotool` installed). One that offers to be opened stays open for its program until you click or dismiss it.
 
 Run `lumen-notify &` from your autostart, and no other notification daemon. If one is installed, D-Bus may
 start it for a notification sent before `lumen-notify` runs: copy the
