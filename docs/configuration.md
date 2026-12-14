@@ -6,6 +6,18 @@ have one, copy `/etc/xdg/openbox/rc.xml`. The shelf options go inside `<shelf>`;
 
 How the shelf is built (sizes, islands, drawing without a compositor) is in [`doc/shelf.md`](../doc/shelf.md).
 
+## The settings window
+
+`lumen-settings` holds it all in one window, in the theme's colours: appearance, wallpaper, displays,
+windows, desktops, the taskbar, keyboard shortcuts and mouse actions, application rules, keyboard and
+mouse, sound, Bluetooth, power, notifications, startup programs and default applications, and an
+**Advanced** page with `rc.xml` itself. `lumen-settings taskbar` opens a given page.
+
+Changes apply at once. **Undo changes** puts `rc.xml` back as it was when the window opened, and the
+first change ever keeps a copy in `rc.xml.antes-ajustes`. A page that needs a program you do not have
+says which: it uses `xrandr`, `nitrogen`, `wpctl`, `bluetoothctl`, `xfconf-query` (XFCE's settings
+daemon) and, if present, `wmctrl`. Everything below can also be written by hand.
+
 ## Make it yours
 
 ### Pick a look

@@ -30,6 +30,7 @@ dock, a music player, the weather and a status area with wifi, volume and power 
 
 ## Features
 
+- **One settings window** (`lumen-settings`) for the look, the screens, the taskbar, shortcuts and the rest.
 - 🚀 **Dock**: pinned apps and open windows; click to open, focus or minimise, drag to reorder. Web apps installed
   from Chrome get a tile of their own.
 - 🪄 **Snap layouts**: drag a window to the top of a monitor and drop it into a half, a third or a quarter.
