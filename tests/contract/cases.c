@@ -181,6 +181,14 @@ static void last_close_focuses_nothing(void)
     CT_EVENTUALLY(ct_nothing_focused());
 }
 
+/* What a maximized window takes: the work area less the gap Lumen keeps
+   around it (data/rc.xml's <snap><gap>). */
+static ct_rect maximized_area(void)
+{
+    const ct_rect a = ct_workarea();
+    return (ct_rect){ a.x + 8, a.y + 8, a.w - 16, a.h - 16 };
+}
+
 /* A maximized window fills the work area; restoring gives its size back. */
 static void maximize_fills_workarea(void)
 {
@@ -189,7 +197,7 @@ static void maximize_fills_workarea(void)
 
     ct_request_state(w, CT_STATE_MAXIMIZED, true);
     CT_EVENTUALLY(ct_window_has_state(w, CT_STATE_MAXIMIZED));
-    CT_EVENTUALLY(ct_rect_eq(ct_window_frame(w), ct_workarea()));
+    CT_EVENTUALLY(ct_rect_eq(ct_window_frame(w), maximized_area()));
 
     ct_request_state(w, CT_STATE_MAXIMIZED, false);
     CT_EVENTUALLY(!ct_window_has_state(w, CT_STATE_MAXIMIZED));
@@ -205,7 +213,7 @@ static void maximize_toggles(void)
 
     ct_request_toggle_state(w, CT_STATE_MAXIMIZED);
     CT_EVENTUALLY(ct_window_has_state(w, CT_STATE_MAXIMIZED));
-    CT_EVENTUALLY(ct_rect_eq(ct_window_frame(w), ct_workarea()));
+    CT_EVENTUALLY(ct_rect_eq(ct_window_frame(w), maximized_area()));
 
     ct_request_toggle_state(w, CT_STATE_MAXIMIZED);
     CT_EVENTUALLY(!ct_window_has_state(w, CT_STATE_MAXIMIZED));
@@ -346,7 +354,7 @@ static void strut_shrinks_workarea(void)
 
     ct_win *w = mapped(CT_WIN_NORMAL, "maximized", SMALL);
     ct_request_state(w, CT_STATE_MAXIMIZED, true);
-    CT_EVENTUALLY(ct_rect_eq(ct_window_frame(w), ct_workarea()));
+    CT_EVENTUALLY(ct_rect_eq(ct_window_frame(w), maximized_area()));
     CT_CHECK(ct_window_frame(w).y >= 40);
 
     ct_window_destroy(dock);

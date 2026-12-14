@@ -26,6 +26,8 @@
   the weather's lines against the clock's: `tests/shelf/weather.sh $PREFIX`; the room it keeps on several
   monitors: `tests/shelf/monitors.sh $PREFIX`.
 - The start menu, the wallpaper and the player's script, in `desktop/`: `tests/desktop/run.sh $PREFIX`.
+- Snap layouts and the gap around maximised windows (`openbox/snap.c`): `tests/snap/run.sh $PREFIX` (the zones alone:
+  `meson test -C build`).
 - Notifications (`desktop/lumen-notify.py.in`): `tests/notify/run.sh $PREFIX` (its position over the shelf needs picom; HTML in them: `markup_test.py`).
 - Shelf and menus: `tools/shelf-themes.sh $PREFIX` shoots every bundled theme and checks contrast;
   `COMPOSITOR=1` runs picom so the menus take the cairo path. CI runs it

@@ -166,6 +166,11 @@ struct _ObClient
 
     /*! Position and size of the window prior to being maximized */
     Rect pre_max_area;
+
+    /*! Where it was last snapped to, and where it was before that; empty
+      when it never was */
+    Rect snapped_to;
+    Rect snapped_from;
     /*! Position and size of the window prior to being fullscreened */
     Rect pre_fullscreen_area;
     /*! Remember if the window was maximized before going fullscreen */
@@ -539,6 +544,17 @@ void client_iconify(ObClient *self, gboolean iconic, gboolean curdesk,
   @param dir 0 to set both horz and vert, 1 to set horz, 2 to set vert.
 */
 void client_maximize(ObClient *self, gboolean max, gint dir);
+
+/*! Move and size a window so that its frame takes this place, unmaximizing
+  it first */
+void client_snap(ObClient *self, const Rect *frame);
+
+/*! Maximize a window on the monitor of frame, so that restoring it returns it
+  where it is now */
+void client_snap_maximize(ObClient *self, const Rect *frame);
+
+/*! Whether it still has the size it was snapped to */
+gboolean client_snapped(ObClient *self);
 
 /*! Shades or unshades the client window
   @param shade true if the window should be shaded; false if it should be

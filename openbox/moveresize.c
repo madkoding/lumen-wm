@@ -27,6 +27,7 @@
 #include "resist.h"
 #include "popup.h"
 #include "moveresize.h"
+#include "snap.h"
 #include "backend.h"
 #include "config.h"
 #include "event.h"
@@ -49,6 +50,7 @@ static gboolean moving = FALSE; /* TRUE - moving, FALSE - resizing */
 /* starting geometry for the window being moved/resized, so it can be
    restored */
 static gint start_x, start_y, start_cx, start_cy, start_cw, start_ch;
+static gint move_cx;     /* start_cx, as the pointer drags it */
 static gboolean was_max_horz, was_max_vert;
 static Rect pre_max_area;
 static gint cur_x, cur_y, cur_w, cur_h;
@@ -256,6 +258,18 @@ void moveresize_start(ObClient *c, gint x, gint y, guint b, ObMoveResize cnr)
     cur_w = start_cw;
     cur_h = start_ch;
 
+    /* dragged out of its zone, a snapped window is its own size again, with
+       the pointer as far along it as it was.  only cancelling goes back */
+    move_cx = start_cx;
+    if (cnr == OB_MOVERESIZE_MOVE && client_snapped(c)) {
+        move_cx = x - (x - start_cx) * c->snapped_from.width / start_cw;
+        cur_x = move_cx;
+        cur_w = c->snapped_from.width;
+        cur_h = c->snapped_from.height;
+    }
+
+    snap_drag_start(y);
+
     moveresize_in_progress = TRUE;
     waiting_for_sync = 0;
 
@@ -274,6 +288,7 @@ void moveresize_end(gboolean cancel)
 
     popup_hide(popup);
     popup->client = NULL;
+    snap_drag_end();
 
     if (!moving) {
         if (syncing) (*ob_backend->sync_stop)();
@@ -871,16 +886,38 @@ gboolean moveresize_event(const ObInputEvent *e)
         used = e->button == button;
     } else if (e->type == OB_INPUT_BUTTON_RELEASE) {
         if (!button || e->button == button) {
-            moveresize_end(FALSE);
+            ObClient *c = moveresize_client;
+            Rect frame;
+            gboolean whole;
+
+            if (snap_drag_take(&frame, &whole)) {
+                /* back where the drag began first, so that restoring
+                   returns there */
+                moveresize_end(TRUE);
+                if (whole)
+                    client_snap_maximize(c, &frame);
+                else
+                    client_snap(c, &frame);
+            }
+            else
+                moveresize_end(FALSE);
             used = TRUE;
         }
     } else if (e->type == OB_INPUT_MOTION) {
         if (moving) {
-            cur_x = start_cx + e->root_x - start_x;
+            cur_x = move_cx + e->root_x - start_x;
             cur_y = start_cy + e->root_y - start_y;
             do_move(FALSE, 0);
+            if (corner == OB_MOVERESIZE_MOVE)
+                snap_drag_motion(moveresize_client, e->root_x, e->root_y);
             (*ob_backend->flush)(TRUE);
-            do_edge_warp(e->root_x, e->root_y);
+            /* the top edge is the snap layouts' while they show */
+            if (snap_bar_shown()) {
+                cancel_edge_warp();
+                edge_warp_dir = -1;
+            }
+            else
+                do_edge_warp(e->root_x, e->root_y);
         } else {
             gint dw, dh;
             ObDirection dir;

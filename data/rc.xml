@@ -11,6 +11,13 @@
   <screen_edge_strength>20</screen_edge_strength>
 </resistance>
 
+<snap>
+  <!-- dragging a window to the top of a monitor shows layouts to drop it in -->
+  <enabled>yes</enabled>
+  <!-- kept around maximised and snapped windows -->
+  <gap>8</gap>
+</snap>
+
 <focus>
   <focusNew>yes</focusNew>
   <!-- always try to focus new windows when they appear. other rules do

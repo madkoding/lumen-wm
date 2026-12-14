@@ -1675,7 +1675,7 @@ static void layout(void)
     }
 
     STRUT_PARTIAL_SET(shelf_strut, 0, 0, 0,
-                      EDGE_INSET + ISLAND_H + ISLAND_GAP,
+                      EDGE_INSET + ISLAND_H + SHELF_GAP,
                       0, 0, 0, 0, 0, 0,
                       mon->x, mon->x + mon->width - 1);
 }
@@ -3110,6 +3110,30 @@ static void preview_client_gone(ObClient *c, gpointer data)
     }
 }
 
+static const Material *chosen_material(void)
+{
+    const Material *m;
+
+    if (config_shelf_material &&
+        !g_ascii_strcasecmp(config_shelf_material, "light"))
+        m = &mat_light;
+    else if (config_shelf_material &&
+             !g_ascii_strcasecmp(config_shelf_material, "dark"))
+        m = &mat_dark;
+    else
+        m = theme_material();
+    return override_material(m);
+}
+
+void shelf_colours(gdouble body[3], gdouble ink[3], gdouble accent[3])
+{
+    const Material *m = S.m ? S.m : chosen_material();
+
+    body[0] = m->body.r; body[1] = m->body.g; body[2] = m->body.b;
+    ink[0] = m->ink.r; ink[1] = m->ink.g; ink[2] = m->ink.b;
+    accent[0] = m->accent.r; accent[1] = m->accent.g; accent[2] = m->accent.b;
+}
+
 void shelf_startup(gboolean reconfig)
 {
     memset(&S, 0, sizeof S);
@@ -3121,15 +3145,7 @@ void shelf_startup(gboolean reconfig)
         return;
     }
 
-    if (config_shelf_material &&
-        !g_ascii_strcasecmp(config_shelf_material, "light"))
-        S.m = &mat_light;
-    else if (config_shelf_material &&
-             !g_ascii_strcasecmp(config_shelf_material, "dark"))
-        S.m = &mat_dark;
-    else
-        S.m = theme_material();
-    S.m = override_material(S.m);
+    S.m = chosen_material();
     if (g_getenv("OB_SHELF_DEBUG")) dump_material(S.m);
 
     /* drawn with real alpha when a compositor runs, else over a copy of the

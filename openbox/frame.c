@@ -228,8 +228,10 @@ void frame_adjust_area(ObFrame *self, gboolean moved,
 
         self->functions = self->client->functions;
         self->decorations = self->client->decorations;
-        self->max_horz = self->client->max_horz;
-        self->max_vert = self->client->max_vert;
+        /* maximized against the edges of the screen, a window goes without the
+           borders there; with a gap around it, it keeps them all */
+        self->max_horz = self->client->max_horz && !config_snap_gap;
+        self->max_vert = self->client->max_vert && !config_snap_gap;
         self->shaded = self->client->shaded;
 
         if (self->decorations & OB_FRAME_DECOR_BORDER)

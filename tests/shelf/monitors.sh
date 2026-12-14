@@ -30,6 +30,8 @@ until_() {
 }
 # what the shelf keeps from the bottom of its monitor
 ROOM=80
+# and what a maximised window keeps from the edge of a monitor without it
+GAP=8
 
 # rc SHELF_MONITOR
 rc() {
@@ -83,22 +85,22 @@ check() {
 
 layout 1 700x600+0+0 500x900+700+0
 check "beside a taller monitor, the shelf's keeps its room" 100 100 $((600 - ROOM))
-check "and the taller one is left whole" 800 100 900
+check "and the taller one is left whole" 800 100 $((900 - GAP))
 
 layout 2 700x600+0+0 500x900+700+0
 check "with the shelf on the taller one, its room is there" 800 100 $((900 - ROOM))
-check "and none on the shorter" 100 100 600
+check "and none on the shorter" 100 100 $((600 - GAP))
 
 layout 1 700x400+0+0 500x1200+700+0
 check "even beside a monitor three times as tall" 100 50 $((400 - ROOM))
 
 layout 1 700x600+500+0 500x700+0+150
 check "beside a monitor that sits lower" 600 100 $((600 - ROOM))
-check "which is left whole" 100 300 850
+check "which is left whole" 100 300 $((850 - GAP))
 
 layout 1 900x500+0+0 900x600+0+500
 check "above another monitor" 100 100 $((500 - ROOM))
-check "which is left whole too" 100 700 1100
+check "which is left whole too" 100 700 $((1100 - GAP))
 
 echo "1..$n"
 [ "$fails" = 0 ]
