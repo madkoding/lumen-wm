@@ -1,9 +1,10 @@
 #!/usr/bin/python3 -I
-"""lumen-notify: Lumen's notifications, in the start menu's look.
+"""lumen-notify [--dnd on|off|toggle]: Lumen's notifications, in the start menu's look.
 
 Serves org.freedesktop.Notifications. Needs Python's GObject introspection and
-GTK 3, and X11."""
-import gettext, os, sys
+GTK 3, and X11. --dnd switches "do not disturb", when only critical ones show,
+and prints how it was left."""
+import gettext, json, os, sys
 from urllib.parse import unquote, urlparse
 
 import gi
@@ -19,6 +20,8 @@ _ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
 
 NAME = "org.freedesktop.Notifications"
 PATH = "/org/freedesktop/Notifications"
+STATE = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+STATE += "/lumen-notify.json"
 MARGIN, WIDTH, TIMEOUT = 22, 360, 5000
 GAP, SHOWN, SLIDE, TICK, ICON = 10, 4, 180, 50, 40
 # hints that name a card, so a new notification takes its place
@@ -61,6 +64,20 @@ window.notify { background: transparent; }
 .notify progressbar progress { min-height: 3px; background: %(accent)s; border: none; border-radius: 2px;
   box-shadow: none; }
 """
+
+
+def dnd():
+    try:
+        with open(STATE) as f:
+            return json.load(f).get("dnd") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def set_dnd(on):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE, "w") as f:
+        json.dump({"dnd": on}, f)
 
 
 def markup(text):
@@ -323,6 +340,10 @@ class Server:
             while self.last in self.cards:
                 self.last += 1
             nid = self.last
+        if hints.get("urgency", 1) != 2 and dnd():     # read each time: --dnd is another process
+            self.close(nid, EXPIRED)
+            GLib.idle_add(self.closed, nid, EXPIRED)     # after the caller has its id
+            return nid
         self.css.load_from_data((CSS % theme()).encode())    # the theme of this moment
         card = self.cards.get(nid) or Card(self, nid)
         self.cards[nid] = card
@@ -356,10 +377,21 @@ class Server:
         card.stop()
         card.destroy()
         self.restack()
+        self.closed(nid, reason)
+
+    def closed(self, nid, reason):
         self.bus.emit_signal(None, PATH, NAME, "NotificationClosed", GLib.Variant("(uu)", (nid, reason)))
 
 
 def main():
+    args = sys.argv[1:]
+    if args:
+        if len(args) != 2 or args[0] != "--dnd" or args[1] not in ("on", "off", "toggle"):
+            sys.exit("usage: lumen-notify [--dnd on|off|toggle]")
+        on = not dnd() if args[1] == "toggle" else args[1] == "on"
+        set_dnd(on)
+        print("on" if on else "off")
+        return
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
     server = Server(bus)                 # exported before the name, so no call is lost
     reply = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",

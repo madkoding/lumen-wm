@@ -191,6 +191,22 @@ x=$(send Short "" 0 "" "{'image-data': <(64, 64, 192, false, 8, 3, [byte 1])>}")
 until_ shown Short && kill -0 $DAEMON; ok $? "and truncated pixels are no error"
 shut "$x" Short
 
+away
+lumen-notify --dnd on >/dev/null 2>>"$WORK/log"
+x=$(send Hushed)
+[ -n "$x" ] && until_ closed "$x" 1 && gone Hushed; ok $? "do not disturb hides a normal one"
+x=$(send Alarm "" 0 "" "{'urgency': <byte 2>}")
+until_ shown Alarm; ok $? "a critical one still shows"
+shut "$x" Alarm
+kill $DAEMON; wait $DAEMON 2>/dev/null
+daemon
+x=$(send Still)
+until_ closed "$x" 1 && gone Still; ok $? "it survives a restart"
+[ "$(lumen-notify --dnd toggle 2>>"$WORK/log")" = off ]
+r=$?
+x=$(send Back "" 0); until_ shown Back && [ $r = 0 ]; ok $? "and can be switched off"
+shut "$x" Back
+
 timeout 10 lumen-notify >"$WORK/second" 2>&1
 [ $? = 1 ] && [ -s "$WORK/second" ]; ok $? "a second daemon exits 1 and says why"
 
