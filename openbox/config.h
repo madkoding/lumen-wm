@@ -150,6 +150,11 @@ extern gchar   *config_shelf_color_text;
 extern gchar   *config_shelf_color_hover;
 extern gchar   *config_shelf_color_accent;
 extern gchar   *config_shelf_font;
+/*! What the shelf's clock says, as strftime formats */
+extern gchar   *config_shelf_clock;
+extern gchar   *config_shelf_date;
+/*! Run by the shelf's first tile; empty for the root menu */
+extern gchar   *config_shelf_launcher;
 /*! The icon theme (a folder of icon directories) that pin icons given as a
   bare name are looked up in */
 extern gchar   *config_shelf_icon_theme;

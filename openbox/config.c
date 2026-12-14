@@ -88,6 +88,9 @@ gchar          *config_shelf_color_text;
 gchar          *config_shelf_color_hover;
 gchar          *config_shelf_color_accent;
 gchar          *config_shelf_font;
+gchar          *config_shelf_clock;
+gchar          *config_shelf_date;
+gchar          *config_shelf_launcher;
 gchar          *config_shelf_icon_theme;
 GSList         *config_shelf_pins;
 gchar          *config_shelf_pins_file;
@@ -1282,6 +1285,18 @@ static void parse_shelf(xmlNodePtr node, gpointer d)
         g_free(config_shelf_font);
         config_shelf_font = obt_xml_node_string(n);
     }
+    if ((n = obt_xml_find_node(node, "clock"))) {
+        g_free(config_shelf_clock);
+        config_shelf_clock = obt_xml_node_string(n);
+    }
+    if ((n = obt_xml_find_node(node, "date"))) {
+        g_free(config_shelf_date);
+        config_shelf_date = obt_xml_node_string(n);
+    }
+    if ((n = obt_xml_find_node(node, "launcher"))) {
+        g_free(config_shelf_launcher);
+        config_shelf_launcher = obt_xml_node_string(n);
+    }
     if ((n = obt_xml_find_node(node, "iconTheme"))) {
         g_free(config_shelf_icon_theme);
         config_shelf_icon_theme = obt_xml_node_string(n);
@@ -1521,6 +1536,12 @@ void config_startup(ObtXmlInst *i)
     config_shelf_color_accent = g_strdup("");
     g_free(config_shelf_font);
     config_shelf_font = g_strdup("");
+    g_free(config_shelf_clock);
+    config_shelf_clock = NULL;
+    g_free(config_shelf_date);
+    config_shelf_date = NULL;
+    g_free(config_shelf_launcher);
+    config_shelf_launcher = NULL;
     g_free(config_shelf_icon_theme);
     config_shelf_icon_theme = g_strdup("");
     free_shelf_pins();

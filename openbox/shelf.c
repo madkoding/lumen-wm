@@ -52,7 +52,10 @@
 #define EDGE_INSET  16
 #define DIVIDER_H   24
 #define DIVIDER_W   (1 + 2 * 8)
-#define CLOCK_W     78
+#define CLOCK_W     78    /* at least */
+#define CLOCK_PX    21
+#define DATE_PX     11
+#define CLOCK_GAP   10          /* from the clock's digits to the date's */
 #define GLYPH       15
 #define GLYPH_GAP   10
 #define TRAY_W      30    /* a status icon and the room around it */
@@ -380,6 +383,7 @@ static struct {
     gboolean         shown;
     gint             wx, wy, ww, wh;
     gint             dock_x, dock_w, status_x, status_w, island_y;
+    gint             clock_w;
     gint             tray_n;     /* how many status icons are shown */
     gchar           *lan;        /* the wired interface in use, or NULL */
     guint64          lan_rx, lan_tx;      /* its counters at lan_at */
@@ -398,6 +402,9 @@ static struct {
     guint            tick_id;
     guint            snap_id;
     cairo_surface_t *bg;         /* what the wallpaper looks like under us */
+    GHashTable      *icons;      /* what icon_scaled() drew */
+    cairo_surface_t *islands;    /* what islands() drew, and for which sizes */
+    gint             islands_x[4], islands_w[4];
     const Material  *m;
     gboolean         ready;
 } S;
@@ -499,6 +506,20 @@ static PangoLayout *text(cairo_t *cr, const gchar *str, gdouble px,
     return l;
 }
 
+/* How far below the top of its digits the middle of a line is, which is what
+   the functions that draw text take, and how tall the digits are */
+static gdouble digits_offset(cairo_t *cr, gdouble px, PangoWeight weight,
+                             gdouble *height)
+{
+    PangoLayout *l = text(cr, "0", px, weight);
+    PangoRectangle ink, logical;
+
+    pango_layout_get_pixel_extents(l, &ink, &logical);
+    g_object_unref(l);
+    *height = ink.height;
+    return logical.height / 2.0 - ink.y;
+}
+
 static void centred_text(cairo_t *cr, const gchar *str, gdouble px,
                          PangoWeight weight, gdouble cx, gdouble cy,
                          Rgb col, gdouble alpha)
@@ -510,6 +531,46 @@ static void centred_text(cairo_t *cr, const gchar *str, gdouble px,
     cairo_move_to(cr, cx - logical.width / 2.0, cy - logical.height / 2.0);
     pango_cairo_show_layout(cr, l);
     g_object_unref(l);
+}
+
+/* Text whose digits all take the same room, so a clock doesn't shake when
+   they change. Returns its width; draws it centred on cy, in the current
+   colour, when asked to. */
+static gdouble steady_text(cairo_t *cr, const gchar *str, gdouble px,
+                           PangoWeight weight, gdouble x, gdouble cy,
+                           gboolean draw)
+{
+    gdouble x0 = x, cell = 0;
+    const gchar *c;
+    PangoLayout *l = text(cr, "", px, weight);
+    PangoRectangle r;
+
+    for (c = "0123456789"; *c; ++c) {
+        pango_layout_set_text(l, c, 1);
+        pango_layout_get_extents(l, NULL, &r);
+        cell = MAX(cell, (gdouble)r.width / PANGO_SCALE);
+    }
+    cell = ceil(cell);
+    for (c = str; *c; ) {
+        /* what is between digits goes together */
+        gint n = 1;
+        gdouble w;
+        if (!g_ascii_isdigit(*c))
+            while (c[n] && !g_ascii_isdigit(c[n])) ++n;
+        pango_layout_set_text(l, c, n);
+        pango_layout_get_extents(l, NULL, &r);
+        w = (gdouble)r.width / PANGO_SCALE;
+        if (draw) {
+            gdouble off = g_ascii_isdigit(*c) ? (cell - w) / 2.0 : 0;
+            cairo_move_to(cr, x + off,
+                          cy - (gdouble)r.height / PANGO_SCALE / 2.0);
+            pango_cairo_show_layout(cr, l);
+        }
+        x += g_ascii_isdigit(*c) ? cell : w;
+        c += n;
+    }
+    g_object_unref(l);
+    return x - x0;
 }
 
 /* Lucide-style glyphs, 24 unit grid drawn with a 2 unit round stroke. */
@@ -624,14 +685,12 @@ static void glyph_apps(cairo_t *cr, gdouble cx, gdouble cy, Rgb ink)
     }
 }
 
-/* The picture of an icon that suits a size, as a premultiplied cairo surface. */
-static cairo_surface_t *icon_surface(RrImage *image, gint size)
+/* The picture of an icon that suits a size */
+static RrImagePic *icon_pic(RrImage *image, gint size)
 {
     RrImagePic *best = NULL;
     RrImageSet *set;
-    cairo_surface_t *s;
-    guint32 *dst;
-    gint i, n;
+    gint i;
 
     if (!image || !(set = image->set)) return NULL;
     for (i = 0; i < set->n_original; ++i) {
@@ -641,7 +700,18 @@ static cairo_surface_t *icon_surface(RrImage *image, gint size)
             (p->width >= size && p->width < best->width))
             best = p;
     }
-    if (!best || best->width < 1 || best->height < 1) return NULL;
+    return best && best->width > 0 && best->height > 0 ? best : NULL;
+}
+
+/* The same as a premultiplied cairo surface */
+static cairo_surface_t *icon_surface(RrImage *image, gint size)
+{
+    RrImagePic *best = icon_pic(image, size);
+    cairo_surface_t *s;
+    guint32 *dst;
+    gint i, n;
+
+    if (!best) return NULL;
     s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
                                    best->width, best->height);
     dst = (guint32*)cairo_image_surface_get_data(s);
@@ -655,6 +725,58 @@ static cairo_surface_t *icon_surface(RrImage *image, gint size)
                  (b * a / 255);
     }
     cairo_surface_mark_dirty(s);
+    return s;
+}
+
+/* An icon drawn at a size, centred in a square of it or stretched over it.
+   Kept, since every repaint wants the same ones and shrinking a large picture
+   is slow; by what the picture is, as applications change theirs. The surface
+   stays ours. */
+#define ICONS_KEPT 128
+
+static cairo_surface_t *icon_scaled(RrImage *image, gint size, gint from,
+                                    gboolean stretch)
+{
+    RrImagePic *pic = icon_pic(image, from);
+    cairo_surface_t *src, *s;
+    cairo_t *cr;
+    gdouble kx, ky;
+    guint64 hash = G_GUINT64_CONSTANT(14695981039346656037);
+    gsize i, n;
+    gchar *key;
+
+    if (!pic) return NULL;
+    /* pic->sum is the same for the frames of an icon that turns */
+    n = (gsize)pic->width * pic->height;
+    for (i = 0; i < n; ++i)
+        hash = (hash ^ pic->data[i]) * G_GUINT64_CONSTANT(1099511628211);
+    key = g_strdup_printf("%" G_GINT64_MODIFIER "x:%dx%d:%d:%d", hash,
+                          pic->width, pic->height, size, stretch);
+    if (!S.icons)
+        S.icons = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
+                                        (GDestroyNotify)cairo_surface_destroy);
+    if ((s = g_hash_table_lookup(S.icons, key))) {
+        g_free(key);
+        return s;
+    }
+    if (g_hash_table_size(S.icons) >= ICONS_KEPT)
+        g_hash_table_remove_all(S.icons);
+
+    src = icon_surface(image, from);
+    kx = (gdouble)size / pic->width;
+    ky = (gdouble)size / pic->height;
+    if (!stretch) kx = ky = MIN(kx, ky);
+    s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
+    cr = cairo_create(s);
+    cairo_translate(cr, (size - pic->width * kx) / 2.0,
+                    (size - pic->height * ky) / 2.0);
+    cairo_scale(cr, kx, ky);
+    cairo_set_source_surface(cr, src, 0, 0);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    cairo_surface_destroy(src);
+    g_hash_table_insert(S.icons, key, s);
     return s;
 }
 
@@ -672,18 +794,15 @@ static void draw_tile(cairo_t *cr, const Tile *t, gdouble x, gdouble y,
 {
     ObClient *c = t->client;
     gboolean iconic = c && c->iconic;
-    cairo_surface_t *ic = icon_surface(t->pin_icon ? t->pin_icon :
-                                       c ? c->icon_set : NULL, TILE);
+    cairo_surface_t *ic = icon_scaled(t->pin_icon ? t->pin_icon :
+                                      c ? c->icon_set : NULL, TILE, TILE,
+                                      TRUE);
 
     cairo_save(cr);
     rrect(cr, x, y, TILE, TILE, TILE_RADIUS);
     cairo_clip(cr);
     if (ic) {
-        gint w = cairo_image_surface_get_width(ic);
-        gint h = cairo_image_surface_get_height(ic);
-        cairo_scale(cr, (gdouble)TILE / w, (gdouble)TILE / h);
-        cairo_set_source_surface(cr, ic, x * w / TILE, y * h / TILE);
-        cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+        cairo_set_source_surface(cr, ic, x, y);
         cairo_paint_with_alpha(cr, iconic ? 0.5 : 1.0);
     } else {
         gchar init[8] = "?";
@@ -699,7 +818,6 @@ static void draw_tile(cairo_t *cr, const Tile *t, gdouble x, gdouble y,
                      y + TILE / 2.0, m->ink, iconic ? 0.5 : 1);
     }
     cairo_restore(cr);
-    if (ic) cairo_surface_destroy(ic);
 }
 
 /* A status icon, centred in its column; its first letter when the
@@ -708,8 +826,8 @@ static void draw_tray_item(cairo_t *cr, const ObTrayItem *it, gdouble x,
                            gdouble y, gboolean hover, const Material *m)
 {
     gboolean symbolic;
-    cairo_surface_t *ic = icon_surface(tray_item_icon(it, &symbolic),
-                                       2 * TRAY_ICON);
+    cairo_surface_t *ic = icon_scaled(tray_item_icon(it, &symbolic), TRAY_ICON,
+                                      2 * TRAY_ICON, FALSE);
     gdouble ox = x + (TRAY_W - TRAY_ICON) / 2.0, oy = y - TRAY_ICON / 2.0;
 
     if (hover) {
@@ -719,24 +837,13 @@ static void draw_tray_item(cairo_t *cr, const ObTrayItem *it, gdouble x,
     }
     cairo_save(cr);
     if (ic) {
-        gint w = cairo_image_surface_get_width(ic);
-        gint h = cairo_image_surface_get_height(ic);
-        gdouble k = (gdouble)TRAY_ICON / MAX(w, h);
-        cairo_pattern_t *p = cairo_pattern_create_for_surface(ic);
-
-        cairo_pattern_set_filter(p, CAIRO_FILTER_BEST);
-        cairo_translate(cr, ox + (TRAY_ICON - w * k) / 2.0,
-                        oy + (TRAY_ICON - h * k) / 2.0);
-        cairo_scale(cr, k, k);
         if (symbolic) {
             set_rgb(cr, m->ink, 1);
-            cairo_mask(cr, p);
+            cairo_mask_surface(cr, ic, ox, oy);
         } else {
-            cairo_set_source(cr, p);
+            cairo_set_source_surface(cr, ic, ox, oy);
             cairo_paint(cr);
         }
-        cairo_pattern_destroy(p);
-        cairo_surface_destroy(ic);
     } else {
         gchar init[8] = "";
         init[g_unichar_to_utf8(g_unichar_toupper(
@@ -1041,6 +1148,49 @@ static void lan_poll(void)
     S.lan_at = now;
 }
 
+/* What a strftime format says now; the usual when there is none */
+static void time_text(gchar *buf, gsize n, const gchar *format,
+                      const gchar *usual, const struct tm *tm)
+{
+    if (!format || !*format || !strftime(buf, n, format, tm) ||
+        !g_utf8_validate(buf, -1, NULL))
+        strftime(buf, n, usual, tm);
+}
+
+static void clock_text(gchar *buf, gsize n, const struct tm *tm)
+{
+    time_text(buf, n, config_shelf_clock, "%H:%M", tm);
+}
+
+static void date_text(gchar *buf, gsize n, const struct tm *tm)
+{
+    time_text(buf, n, config_shelf_date, "%a %-d %b", tm);
+}
+
+static gint clock_width(void)
+{
+    cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_A8, 1, 1);
+    cairo_t *cr = cairo_create(s);
+    time_t now = time(NULL);
+    gchar buf[64];
+    struct tm tm;
+    PangoLayout *l;
+    gdouble w;
+    gint dw;
+
+    localtime_r(&now, &tm);
+    clock_text(buf, sizeof buf, &tm);
+    w = steady_text(cr, buf, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD, 0, 0, FALSE);
+    date_text(buf, sizeof buf, &tm);
+    l = text(cr, buf, DATE_PX, PANGO_WEIGHT_MEDIUM);
+    pango_layout_get_pixel_size(l, &dw, NULL);
+    g_object_unref(l);
+    cairo_destroy(cr);
+    cairo_surface_destroy(s);
+    /* some air at the sides of a text wider than the usual ones */
+    return MAX(CLOCK_W, (gint)ceil(MAX(w, dw)) + 10);
+}
+
 static gint tray_w(void)
 {
     return S.tray_n * TRAY_W;
@@ -1165,7 +1315,8 @@ static void layout(void)
     net_poll();
     lan_poll();
     S.tray_n = config_shelf_tray ? tray_count() : 0;
-    S.status_w = 2 * PAD + CLOCK_W + DIVIDER_W + tray_w() + battery_w() +
+    S.clock_w = clock_width();
+    S.status_w = 2 * PAD + S.clock_w + DIVIDER_W + tray_w() + battery_w() +
         lan_w() +
         (S.show_net ? 3 : 2) * col_w();
     row_w = S.dock_w + ISLAND_GAP + S.status_w;
@@ -1437,6 +1588,51 @@ static void paint_weather(cairo_t *cr, const Material *m, gint y)
 
 static void update_art(void);
 
+/* The islands without what is on them: shadow, material, stroke. Kept until
+   one of them changes size, since the clock may repaint every second and the
+   shadows are most of the work. */
+static cairo_surface_t *islands(const Material *m, gint y)
+{
+    const gint xs[4] = { S.dock_x, S.media_x, S.weather_x, S.status_x };
+    const gint ws[4] = { S.dock_w, S.media_w, S.weather_w, S.status_w };
+    cairo_t *cr;
+    gint i;
+
+    if (S.islands && !memcmp(xs, S.islands_x, sizeof xs) &&
+        !memcmp(ws, S.islands_w, sizeof ws) &&
+        cairo_image_surface_get_width(S.islands) == S.ww &&
+        cairo_image_surface_get_height(S.islands) == S.wh)
+        return S.islands;
+    if (S.islands) cairo_surface_destroy(S.islands);
+    memcpy(S.islands_x, xs, sizeof xs);
+    memcpy(S.islands_w, ws, sizeof ws);
+    S.islands = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, S.ww, S.wh);
+    cr = cairo_create(S.islands);
+    cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
+
+    for (i = 0; i < 4; ++i) {
+        if (!ws[i]) continue;
+        shadow(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R, 22, 52, -15, m->shadow,
+               m->shadow_mid_a, S.ww, S.wh);
+        shadow(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R, 3, 8, 0, m->shadow,
+               m->shadow_near_a, S.ww, S.wh);
+    }
+    for (i = 0; i < 4; ++i) {
+        if (!ws[i]) continue;
+        rrect(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R);
+        if (m->fill.kind == G_SOLID) set_rgb(cr, m->body, 1);
+        else fill_source(cr, &m->fill, xs[i], y, ws[i], ISLAND_H, 1);
+        cairo_fill(cr);
+        rrect(cr, xs[i] + 0.5, y + 0.5, ws[i] - 1, ISLAND_H - 1,
+              ISLAND_R - 0.5);
+        cairo_set_line_width(cr, 1);
+        set_rgb(cr, m->stroke, m->stroke_a);
+        cairo_stroke(cr);
+    }
+    cairo_destroy(cr);
+    return S.islands;
+}
+
 static void paint(void)
 {
     cairo_surface_t *img;
@@ -1446,7 +1642,7 @@ static void paint(void)
     gint i, y = S.island_y;
     time_t now = time(NULL);
     struct tm tm;
-    gchar tbuf[32], dbuf[32];
+    gchar tbuf[64], dbuf[64];
     gdouble cx;
 
     if (!S.ready || !S.shown) return;
@@ -1464,30 +1660,8 @@ static void paint(void)
         cairo_paint(cr);
     }
 
-    /* islands: shadow, material, stroke */
-    {
-        gint xs[4] = { S.dock_x, S.media_x, S.weather_x, S.status_x };
-        gint ws[4] = { S.dock_w, S.media_w, S.weather_w, S.status_w };
-        for (i = 0; i < 4; ++i) {
-            if (!ws[i]) continue;
-            shadow(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R, 22, 52, -15, m->shadow,
-                   m->shadow_mid_a, S.ww, S.wh);
-            shadow(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R, 3, 8, 0, m->shadow,
-                   m->shadow_near_a, S.ww, S.wh);
-        }
-        for (i = 0; i < 4; ++i) {
-            if (!ws[i]) continue;
-            rrect(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R);
-            if (m->fill.kind == G_SOLID) set_rgb(cr, m->body, 1);
-            else fill_source(cr, &m->fill, xs[i], y, ws[i], ISLAND_H, 1);
-            cairo_fill(cr);
-            rrect(cr, xs[i] + 0.5, y + 0.5, ws[i] - 1, ISLAND_H - 1,
-                  ISLAND_R - 0.5);
-            cairo_set_line_width(cr, 1);
-            set_rgb(cr, m->stroke, m->stroke_a);
-            cairo_stroke(cr);
-        }
-    }
+    cairo_set_source_surface(cr, islands(m, y), 0, 0);
+    cairo_paint(cr);
 
     /* the dock: apps tile, rule, one tile per window */
     {
@@ -1546,16 +1720,27 @@ static void paint(void)
 
     /* the status island: clock, rule, glyphs */
     localtime_r(&now, &tm);
-    strftime(tbuf, sizeof tbuf, "%H:%M", &tm);
-    strftime(dbuf, sizeof dbuf, "%a %-d %b", &tm);
-    cx = S.status_x + PAD + CLOCK_W / 2.0;
-    centred_text(cr, tbuf, 21, PANGO_WEIGHT_SEMIBOLD, cx, y + 17, m->ink, 1);
-    centred_text(cr, dbuf, 11, PANGO_WEIGHT_MEDIUM, cx, y + ISLAND_H - 17,
-                 m->ink, 0.62);
+    clock_text(tbuf, sizeof tbuf, &tm);
+    date_text(dbuf, sizeof dbuf, &tm);
+    cx = S.status_x + PAD + S.clock_w / 2.0;
+    set_rgb(cr, m->ink, 1);
     {
-        gdouble dx = S.status_x + PAD + CLOCK_W + 8;
+        /* by the digits' own height: where they sit in a line depends on the
+           font */
+        gdouble ch, co = digits_offset(cr, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD, &ch);
+        gdouble dh, d0 = digits_offset(cr, DATE_PX, PANGO_WEIGHT_MEDIUM, &dh);
+        gdouble top = y + floor((ISLAND_H - (ch + CLOCK_GAP + dh)) / 2.0 + 0.5);
+
+        steady_text(cr, tbuf, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD,
+                    cx - steady_text(cr, tbuf, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD,
+                                     0, 0, FALSE) / 2.0, top + co, TRUE);
+        centred_text(cr, dbuf, DATE_PX, PANGO_WEIGHT_MEDIUM, cx,
+                     top + ch + CLOCK_GAP + d0, m->ink, 0.62);
+    }
+    {
+        gdouble dx = S.status_x + PAD + S.clock_w + 8;
         gint cw = col_w();
-        gdouble gx = S.status_x + PAD + CLOCK_W + DIVIDER_W;
+        gdouble gx = S.status_x + PAD + S.clock_w + DIVIDER_W;
         gchar *bt = S.batt_pct >= 0 ?
                     g_strdup_printf("%d%%", S.batt_pct) : NULL;
         gchar *nt = net_text(), *vt = vol_text();
@@ -1704,10 +1889,12 @@ static gchar *signature(void)
     GList *it;
     time_t now = time(NULL);
     struct tm tm;
-    gchar buf[16];
+    gchar buf[64];
 
     localtime_r(&now, &tm);
-    strftime(buf, sizeof buf, "%H:%M", &tm);
+    clock_text(buf, sizeof buf, &tm);
+    g_string_append(g, buf);
+    date_text(buf, sizeof buf, &tm);
     g_string_append(g, buf);
     battery_poll();
     g_string_append_printf(g, "|%d|%d|%u|b:%d%d", covered_by_fullscreen(),
@@ -2056,6 +2243,8 @@ void shelf_shutdown(gboolean reconfig)
     if (S.snap_id) g_source_remove(S.snap_id);
     ob_backend->canvas_free(S.win);
     if (S.bg) cairo_surface_destroy(S.bg);
+    if (S.islands) cairo_surface_destroy(S.islands);
+    if (S.icons) g_hash_table_destroy(S.icons);
     if (S.tiles) g_array_free(S.tiles, TRUE);
     if (sys_cmds) { g_ptr_array_free(sys_cmds, TRUE); sys_cmds = NULL; }
     stop_feeds();
@@ -2080,7 +2269,7 @@ static gint hit(gint x, gint y)
     }
     if (y >= S.island_y + PAD && y < S.island_y + PAD + TILE) {
         gint cw = col_w();
-        gint gx = S.status_x + PAD + CLOCK_W + DIVIDER_W;
+        gint gx = S.status_x + PAD + S.clock_w + DIVIDER_W;
         if (x >= gx && x < gx + tray_w())
             return HIT_TRAY - (x - gx) / TRAY_W;
         gx += tray_w();
@@ -2779,7 +2968,17 @@ gboolean shelf_input(const ObInputEvent *e)
         break;
     case OB_INPUT_BUTTON_PRESS:
         h = hit(e->x, e->y);
-        if (h == 0 && e->button == 1) {
+        if (h == 0 && e->button == 1 && config_shelf_launcher &&
+            *config_shelf_launcher) {
+            /* where to open: over the tile, above the shelf */
+            gchar *cmd = g_strdup_printf("export LUMEN_SHELF_X=%d "
+                                         "LUMEN_SHELF_Y=%d; %s",
+                                         S.wx + S.dock_x,
+                                         S.wy + S.island_y - MENU_GAP,
+                                         config_shelf_launcher);
+            launch(cmd);
+            g_free(cmd);
+        } else if (h == 0 && (e->button == 1 || e->button == 3)) {
             show_menu("root-menu", S.wx + S.dock_x,
                       S.wy + S.island_y - MENU_GAP, NULL);
         } else if (h <= HIT_NET && h >= HIT_LAN) {
