@@ -72,6 +72,7 @@
 #define PULSE_US    2000000  /* then its mark fades in and out */
 #define HOP_MS      25       /* between the frames of each */
 #define PULSE_MS    100
+#define GUEST_US    5000000  /* then a missing desktop file is looked for anew */
 #define NOTE_MS     700      /* what the player says about a new track, before
                                 its notification is looked at */
 #define ART         40
@@ -359,6 +360,15 @@ static void dump_material(const Material *m)
                         fill_mean(&m->hover_fill) : m->hover));
 }
 
+/* An application that runs in the windows of another, such as a web
+   application installed from a browser: the window's class is the browser's,
+   its name the one a desktop file of its own gives in StartupWMClass */
+typedef struct {
+    gboolean known;      /* there is such a file; else only since matters */
+    gint64   since;
+    gchar   *name, *command, *icon;
+} Guest;
+
 typedef struct {
     ObShelfPin *pin;     /* the pinned application, or NULL */
     RrImage    *pin_icon;
@@ -419,6 +429,7 @@ static struct {
     guint            tick_id;
     guint            snap_id;
     cairo_surface_t *bg;         /* what the wallpaper looks like under us */
+    GHashTable      *guests;     /* Guest, by the name of the window */
     GSList          *alerts;     /* Alert */
     cairo_surface_t *base;       /* what paint() drew, but for the tiles that
                                     want attention: those move */
@@ -802,12 +813,82 @@ static cairo_surface_t *icon_scaled(RrImage *image, gint size, gint from,
     return s;
 }
 
+static void guest_free(Guest *g)
+{
+    g_free(g->name);
+    g_free(g->command);
+    g_free(g->icon);
+    g_slice_free(Guest, g);
+}
+
+/* A desktop file's command without its field codes (%u...): nothing is opened
+   with it */
+static gchar *plain_command(const gchar *exec)
+{
+    GString *s = g_string_new(NULL);
+
+    for (; exec && *exec; ++exec) {
+        if (*exec != '%') g_string_append_c(s, *exec);
+        else if (!*++exec) break;
+        else if (*exec == '%') g_string_append_c(s, '%');
+    }
+    return g_strstrip(g_string_free(s, FALSE));
+}
+
+/* Whose window it is when it isn't its class's, or NULL */
+static const Guest *guest_of(const ObClient *c)
+{
+    const gint64 now = g_get_monotonic_time();
+    GKeyFile *kf;
+    Guest *g;
+    gchar *file, *wm;
+
+    if (!c->name || !*c->name || !c->class || strchr(c->name, '/') ||
+        !g_ascii_strcasecmp(c->name, c->class))
+        return NULL;
+    if (!S.guests)
+        S.guests = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
+                                         (GDestroyNotify)guest_free);
+    g = g_hash_table_lookup(S.guests, c->name);
+    if (g && (g->known || now - g->since < GUEST_US))
+        return g->known ? g : NULL;
+
+    g = g_slice_new0(Guest);
+    g->since = now;
+    kf = g_key_file_new();
+    file = g_strdup_printf("applications/%s.desktop", c->name);
+    if (g_key_file_load_from_data_dirs(kf, file, NULL, G_KEY_FILE_NONE, NULL))
+    {
+        wm = g_key_file_get_string(kf, "Desktop Entry", "StartupWMClass",
+                                   NULL);
+        if (!g_strcmp0(wm, c->name)) {
+            gchar *exec = g_key_file_get_string(kf, "Desktop Entry", "Exec",
+                                                NULL);
+            g->known = TRUE;
+            g->name = g_key_file_get_locale_string(kf, "Desktop Entry", "Name",
+                                                   NULL, NULL);
+            g->icon = g_key_file_get_string(kf, "Desktop Entry", "Icon", NULL);
+            g->command = plain_command(exec);
+            g_free(exec);
+        }
+        g_free(wm);
+    }
+    g_free(file);
+    g_key_file_free(kf);
+    g_hash_table_replace(S.guests, g_strdup(c->name), g);
+    return g->known ? g : NULL;
+}
+
 /* The label's first letter, for a tile without a picture */
 static const gchar *tile_label(const Tile *t)
 {
     ObClient *c = t->client;
     if (t->pin && t->pin->name && *t->pin->name) return t->pin->name;
-    if (c) return c->class && *c->class ? c->class : c->name;
+    if (c) {
+        const Guest *g = guest_of(c);
+        if (g && g->name && *g->name) return g->name;
+        return c->class && *c->class ? c->class : c->name;
+    }
     return t->pin ? t->pin->command : NULL;
 }
 
@@ -913,7 +994,7 @@ static gboolean pin_matches(const ObShelfPin *p, const ObClient *c)
     gchar *want = pin_class(p);
     gboolean ok;
 
-    ok = (c->class && !g_ascii_strcasecmp(c->class, want)) ||
+    ok = (c->class && !g_ascii_strcasecmp(c->class, want) && !guest_of(c)) ||
          (c->name && !g_ascii_strcasecmp(c->name, want));
     g_free(want);
     return ok;
@@ -1337,7 +1418,11 @@ static gboolean alert_names(const Alert *a, const gchar *name)
 
 static gboolean alert_of_client(const Alert *a, const ObClient *c)
 {
+    const Guest *g;
+
     if (a->client) return a->client == c;
+    if ((g = guest_of(c)))
+        return alert_names(a, c->name) || alert_names(a, g->name);
     return alert_names(a, c->class) || alert_names(a, c->name);
 }
 
@@ -2621,6 +2706,7 @@ void shelf_shutdown(gboolean reconfig)
     if (S.bg) cairo_surface_destroy(S.bg);
     if (S.islands) cairo_surface_destroy(S.islands);
     if (S.icons) g_hash_table_destroy(S.icons);
+    if (S.guests) g_hash_table_destroy(S.guests);
     if (S.tiles) g_array_free(S.tiles, TRUE);
     if (sys_cmds) { g_ptr_array_free(sys_cmds, TRUE); sys_cmds = NULL; }
     stop_feeds();
@@ -2770,14 +2856,17 @@ static void pin_client(ObClient *c)
 {
     ObShelfPin *p;
     gchar *low, *base, *file, *exe = NULL;
+    const Guest *g;
 
     if (!c || pinned(c)) return;
+    g = guest_of(c);
+    if (g && !*g->command) g = NULL;
     p = g_slice_new0(ObShelfPin);
-    p->command = client_command(c, &exe);
-    p->wmclass = g_strdup(c->class ? c->class : c->name);
-    p->name = g_strdup(p->wmclass);
-    low = g_ascii_strdown(p->wmclass, -1);
-    base = g_path_get_basename(exe);
+    p->command = g ? g_strdup(g->command) : client_command(c, &exe);
+    p->wmclass = g_strdup(g || !c->class ? c->name : c->class);
+    p->name = g_strdup(g && g->name ? g->name : p->wmclass);
+    low = g && g->icon ? g_strdup(g->icon) : g_ascii_strdown(p->wmclass, -1);
+    base = g_path_get_basename(exe ? exe : p->wmclass);
     g_free(exe);
     /* the icon is the first of the class and the command that the theme has */
     file = find_icon_file(low);

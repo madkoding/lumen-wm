@@ -61,6 +61,7 @@ focus.cycle.bg.color: #21252b
 ### Pin your apps
 
 Right click any open app in the dock and choose **Pin to dock**. Choose **Unpin from dock** to remove it.
+A web app installed from the browser has a tile of its own, and can be pinned like any other.
 Drag a pinned app onto another to change the order.
 
 To keep your pins after a restart, tell the shelf where to save them:
