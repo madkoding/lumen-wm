@@ -6,7 +6,7 @@ from xml.parsers.expat import ExpatError
 
 NS = "http://openbox.org/3.4/rc"
 # what tells an application rule's window apart; the rest of a rule are children
-MATCH = ("class", "name", "groupname", "groupclass", "role", "title", "type")
+MATCH = ("class", "name", "groupname", "groupclass", "role", "title", "type", "machine")
 
 
 class Stale(Exception):

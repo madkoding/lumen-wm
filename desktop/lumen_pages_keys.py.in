@@ -2,6 +2,7 @@
 from gi.repository import Gdk, Gio, Gtk
 
 import lumen_previews as show
+from lumen_config import MATCH
 from lumen_ui import Card, Page, _, box, label, plain
 
 # the actions offered by name; each with the one value it needs, if any
@@ -437,7 +438,7 @@ def rules(app, page):
                 new[key] = value
             else:
                 new.pop(key, None)
-        if not any(new.get(k) for k in ("class", "name", "title", "role", "type", "groupname", "groupclass")):
+        if not any(new.get(k) for k in MATCH):
             return app.error(_("A rule needs a window class, name or title."))
         all_rules[i:i + 1] = [new]
         cfg.set_rules(all_rules)
@@ -458,7 +459,7 @@ def rules(app, page):
 
     card = Card(page, _("How chosen applications open"))
     for i, rule in enumerate(cfg.rules()):
-        title = rule.get("class") or rule.get("name") or rule.get("title") or "?"
+        title = next((rule[k] for k in MATCH if rule.get(k)), "?")
         does = ", ".join("%s: %s" % (t, rule[k]) for k, t, o in CHOICES if rule.get(k))
         card.row(title, box(app.button("rule:%d" % i, _("Edit…"), lambda i=i: edit(i)),
                             app.button("rdel:%d" % i, "✕", lambda i=i: remove(i)), spacing=4), does or None,

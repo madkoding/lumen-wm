@@ -22,6 +22,10 @@ With more than one monitor, **Displays and wallpaper** can give each its own pic
 **one across all**: the picture is fitted to the whole arrangement and each screen gets its part, cut again when
 you move them. The parts are kept in `~/.local/share/lumen-wm/span/`.
 
+**Work environment** drives the `work` command where it is installed (work applications run apart from your own
+files): turning it on adds its window rules (`<mark>`, its desktop) and its menu, and sets the hours of its
+`work-start.timer` and `work-stop.timer`. What it opens and when is kept in `~/.config/lumen/work.conf`.
+
 ## Make it yours
 
 ### Pick a look

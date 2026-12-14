@@ -1,10 +1,10 @@
 """Every page of Lumen Settings, in the order of the sidebar."""
-import lumen_pages_keys, lumen_pages_look, lumen_pages_screens, lumen_pages_system, lumen_pages_wm
+import lumen_pages_keys, lumen_pages_look, lumen_pages_screens, lumen_pages_system, lumen_pages_wm, lumen_pages_work
 
 from lumen_ui import _
 
 _FOUND = {p.id: p for p in (lumen_pages_look.PAGES + lumen_pages_screens.PAGES + lumen_pages_wm.PAGES
-                            + lumen_pages_keys.PAGES + lumen_pages_system.PAGES)}
+                            + lumen_pages_keys.PAGES + lumen_pages_system.PAGES + lumen_pages_work.PAGES)}
 
 # the sidebar: groups, and in each the pages with one line on what they are for
 SIDEBAR = [
@@ -26,6 +26,7 @@ SIDEBAR = [
         ("power", _("When the screen turns off and the computer sleeps.")),
         ("notifications", _("Whether notifications show up."))]),
     (_("System"), [
+        ("work", _("Work applications apart from yours, on a desktop and hours of their own.")),
         ("startup", _("Programs that start when you log in.")),
         ("defaults", _("Which application opens links, files and pictures.")),
         ("advanced", _("The configuration files themselves, to edit by hand."))]),

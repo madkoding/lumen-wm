@@ -5,7 +5,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf, GLib, Gtk
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
 
 PREFIX = sys.argv[1]
 sys.path.insert(0, PREFIX + "/share/lumen-wm")
@@ -263,6 +264,56 @@ class Case(unittest.TestCase):
         self.assertEqual(said, {"1 · DP-0": (450, 902), "2 · DP-2": (2620, 720)})
         spin(3.5)
         self.assertFalse([w for w in Gtk.Window.list_toplevels() if w.get_name() == "lumen-badge"])
+
+    def work_on(self):
+        app.build("work")
+        spin(0.4)
+        if not app.widgets["work:enabled"].get_active():
+            app.widgets["work:enabled"].set_active(True)
+            spin(1)
+        return app.widgets
+
+    def test_the_work_environment_is_turned_on_and_off(self):
+        import lumen_work
+        w = self.work_on()
+        cfg = lumen_config.Config(RC)
+        self.assertTrue(lumen_work.enabled(cfg))
+        with open(CONF + "/lumen/menu.xml") as f:
+            self.assertIn('id="work-menu"', f.read())
+        w["work:enabled"].set_active(False)
+        spin(1)
+        self.assertFalse(lumen_work.enabled(lumen_config.Config(RC)))
+        with open(CONF + "/lumen/menu.xml") as f:
+            self.assertNotIn('id="work-menu"', f.read())
+        self.assertNotIn("work:open", app.widgets)          # nothing to set while it is off
+
+    def test_what_the_work_environment_opens_and_when(self):
+        import lumen_work
+        w = self.work_on()
+        w["work:app:web"].set_active(True)
+        w["work:app:slack"].set_active(False)
+        spin()
+        open(os.environ["CALLS"], "w").close()
+        w["work:day:6"].set_active(True)
+        w["work:from"].set_active_id("0830")
+        spin()
+        values = lumen_work.read_conf(CONF + "/lumen/work.conf")
+        self.assertEqual(values["APPS"].split(), ["teams", "web"])
+        self.assertEqual((values["DAYS"], values["FROM"]), ("123456", "0830"))
+        self.assertIn("systemctl --user daemon-reload", calls())
+        w["work:open"].clicked()
+        spin()
+        self.assertIn("work open", calls())
+
+    def test_the_mark_colour_reaches_the_rules(self):
+        w = self.work_on()
+        color = Gdk.RGBA()
+        color.parse("#00aa00")
+        w["work:color"].set_rgba(color)
+        w["work:color"].emit("color-set")
+        spin()
+        marks = {r.get("mark") for r in lumen_config.Config(RC).rules() if r.get("mark")}
+        self.assertEqual(marks, {"#00aa00"})
 
     def test_dragging_a_screen_in_the_map(self):
         app.build("displays")

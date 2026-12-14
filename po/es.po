@@ -1920,3 +1920,84 @@ msgstr "Identificar"
 
 msgid "Writes on each screen its number and name"
 msgstr "Escribe en cada pantalla su número y su nombre"
+
+msgid "Work environment"
+msgstr "Entorno de trabajo"
+
+msgid "Work applications apart from yours, on a desktop and hours of their own."
+msgstr "Las aplicaciones del trabajo aparte de las tuyas, con su escritorio y su horario."
+
+msgid "The work environment is not installed: there is no “work” command."
+msgstr "El entorno de trabajo no está instalado: no existe la orden «work»."
+
+msgid "Work applications apart from your own files, marked so they are told apart"
+msgstr "Aplicaciones de trabajo sin acceso a tus archivos, marcadas para reconocerlas"
+
+msgid "Mon"
+msgstr "Lun"
+
+msgid "Tue"
+msgstr "Mar"
+
+msgid "Wed"
+msgstr "Mié"
+
+msgid "Thu"
+msgstr "Jue"
+
+msgid "Fri"
+msgstr "Vie"
+
+msgid "Sat"
+msgstr "Sáb"
+
+msgid "Sun"
+msgstr "Dom"
+
+msgid "Schedule"
+msgstr "Horario"
+
+msgid "Open and close by itself"
+msgstr "Abrir y cerrar solo"
+
+msgid "Days"
+msgstr "Días"
+
+msgid "Opens at"
+msgstr "Abre a las"
+
+msgid "Closes at"
+msgstr "Cierra a las"
+
+msgid "It has to close later than it opens."
+msgstr "La hora de cierre tiene que ser posterior a la de apertura."
+
+msgid "Opens at the start"
+msgstr "Qué se abre al empezar"
+
+msgid "How it is told apart"
+msgstr "Cómo se reconoce"
+
+msgid "Colour of the mark"
+msgstr "Color de la marca"
+
+msgid "A border on its windows and a ring on its icons"
+msgstr "Un borde en sus ventanas y un aro en sus iconos"
+
+msgid "Its desktop"
+msgstr "Su escritorio"
+
+msgid "Running: %s"
+msgstr "Abierto: %s"
+
+msgid "Nothing of it is running"
+msgstr "No hay nada suyo abierto"
+
+msgid "Close everything"
+msgstr "Cerrar todo"
+
+msgid "Close the work environment"
+msgstr "Cerrar el entorno de trabajo"
+
+msgid "Everything of the work environment is closed. Save what you have open there first."
+msgstr "Se cierra todo lo del entorno de trabajo. Guarda antes lo que tengas abierto ahí."

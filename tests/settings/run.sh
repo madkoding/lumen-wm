@@ -13,6 +13,7 @@ PY="/usr/bin/python3 -B -W ignore::ResourceWarning"
 if [ -z "${SETTINGS_TEST_BUS:-}" ]; then
     $PY "$HERE/config_test.py" || exit 1
     $PY "$HERE/system_test.py" || exit 1
+    $PY "$HERE/work_test.py" || exit 1
     SETTINGS_TEST_BUS=1 NO_AT_BRIDGE=1 exec dbus-run-session -- "$0" "$@"
 fi
 export DISPLAY=${DISP:-:91} LC_ALL=C.UTF-8 LANGUAGE=es
@@ -42,6 +43,11 @@ convert -size 320x180 gradient:navy-orange "$XDG_DATA_HOME/lumen-wm/wallpapers/u
 convert -size 320x180 gradient:green-black "$HOME/Pictures/dos.png"
 convert -size 320x180 gradient:red-white "$HOME/Pictures/tres.png"
 stub notify-send 'exit 0'
+# the work environment: its command and its timers
+cp "$HERE/../../data/menu.xml" "$XDG_CONFIG_HOME/lumen/menu.xml"
+stub work 'exit 0'
+stub systemctl 'case "$*" in *is-enabled*) echo enabled ;; esac'
+stub flatpak 'exit 0'
 stub xdpyinfo 'printf "XINERAMA version 1.1\n  head #0: 3440x1440 @ 900,0\n  head #1: 900x1600 @ 0,102\n"'
 
 Xvfb "$DISPLAY" -screen 0 1280x860x24 -nolisten tcp >/dev/null 2>&1 &

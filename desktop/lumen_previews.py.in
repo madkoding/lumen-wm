@@ -450,3 +450,39 @@ def notification(cr, w, h, colours, quiet, title, body, quiet_caption):
     box(cr, 24, h - 34, w - 48, 22, colours.bg, 9, .85)
     if quiet:
         text(cr, "☾  " + quiet_caption, 40, 24, (1, 1, 1), 14, True)
+
+
+# ---- the work environment
+
+def work(cr, w, h, colours, values, apps, day_names):
+    """Its mark on windows and icons, and its week."""
+    backdrop(cr, w, h, colours)
+    mark = rgb(values["COLOR"])
+    dx, dw = 20, w * .48 - 20
+    box(cr, dx, 14, dw, h - 28, (0, 0, 0), 12, .4)
+    for i, (x, y, ww, wh) in enumerate(((.05, .08, .56, .56), (.45, .26, .50, .50))):
+        box(cr, dx + x * dw, 14 + y * (h - 28), ww * dw, wh * (h - 28), mark, 9)
+        box(cr, dx + x * dw + 3, 14 + y * (h - 28) + 3, ww * dw - 6, wh * (h - 28) - 6, colours.bg, 7)
+        text(cr, "(trabajo)", dx + x * dw + 10, 14 + y * (h - 28) + 9, colours.fg, 8, i == 1)
+    shown = (apps or ["—"])[:5]
+    bx = dx + (dw - len(shown) * 34) / 2
+    box(cr, bx - 8, h - 52, len(shown) * 34 + 16, 34, colours.bg, 10, .95)
+    for i, name in enumerate(shown):
+        x = bx + i * 34 + 6
+        box(cr, x - 2, h - 48, 26, 26, mark, 13)
+        box(cr, x, h - 46, 22, 22, colours.title, 11)
+        text(cr, name[:1].upper(), x, h - 43, colours.fg, 9, True, 22, "center")
+
+    lx, lw = w * .53, w * .47 - 20
+    box(cr, lx, 14, lw, h - 28, colours.bg, 12, .9)
+    start, stop = (int(values[k][:2]) + int(values[k][2:]) / 60 for k in ("FROM", "TO"))
+    auto = values["SCHEDULE"] == "yes"
+    text(cr, "%s:%s – %s:%s" % (values["FROM"][:2], values["FROM"][2:], values["TO"][:2], values["TO"][2:])
+         if auto else "—", lx, 22, colours.fg, 12, True, lw, "center")
+    cw, top, tall = (lw - 24) / 7, 48, h - 92
+    for i, name in enumerate(day_names):
+        x = lx + 12 + i * cw
+        box(cr, x + 3, top, cw - 6, tall, colours.fg, 5, .10)
+        if auto and str(i + 1) in values["DAYS"]:
+            box(cr, x + 3, top + tall * start / 24, cw - 6, max(3, tall * (stop - start) / 24), mark, 4)
+        text(cr, name, x, top + tall + 6, colours.fg, 8, width=cw, align="center", alpha=.75)

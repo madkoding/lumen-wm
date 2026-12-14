@@ -547,7 +547,8 @@ pkgdatadir = get_option('datadir') / meson.project_name()
 tools.set('pkgdatadir', prefix / pkgdatadir)
 tools.set('sysconfdir', prefix / get_option('sysconfdir'))
 foreach m : ['lumen_theme', 'lumen_tray', 'lumen_markup', 'lumen_config', 'lumen_system', 'lumen_ui',
-             'lumen_pages', 'lumen_pages_look', 'lumen_pages_wm', 'lumen_pages_keys', 'lumen_pages_system', 'lumen_pages_screens', 'lumen_previews']
+             'lumen_pages', 'lumen_pages_look', 'lumen_pages_wm', 'lumen_pages_keys', 'lumen_pages_system', 'lumen_pages_screens', 'lumen_previews',
+             'lumen_work', 'lumen_pages_work']
   configure_file(input: 'desktop' / m + '.py.in', output: m + '.py',
                  configuration: tools, install_dir: pkgdatadir)
 endforeach
