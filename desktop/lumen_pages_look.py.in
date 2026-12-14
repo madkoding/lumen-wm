@@ -1,0 +1,335 @@
+"""Appearance, wallpaper and displays."""
+import copy, os, re
+
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
+
+import lumen_system as sysm
+from lumen_ui import CONF, Card, Page, _, box, label
+
+HOME = os.path.expanduser("~")
+DATA = os.environ.get("XDG_DATA_HOME") or HOME + "/.local/share"
+THEME_DIRS = [HOME + "/.themes", DATA + "/themes", "@themedir@", "/usr/local/share/themes", "/usr/share/themes"]
+ICON_DIRS = [HOME + "/.icons", DATA + "/icons", "/usr/local/share/icons", "/usr/share/icons"]
+PICOM = CONF + "/picom/picom.conf"
+WALL_DIRS = [HOME + "/Imágenes", HOME + "/Pictures", DATA + "/backgrounds", "/usr/share/backgrounds"]
+
+
+# ---- XFCE's settings daemon, which applies the look of GTK programs
+
+def xf_get(channel, prop, default=""):
+    out = sysm.run(["xfconf-query", "-c", channel, "-p", prop])
+    return default if out is None or not out.strip() else out.strip()
+
+
+def xf_set(channel, prop, kind, value):
+    if isinstance(value, bool):
+        value = "true" if value else "false"
+    sysm.run(["xfconf-query", "-c", channel, "-p", prop, "-n", "-t", kind, "-s", str(value)])
+
+
+def icon_themes(cursor):
+    found = set()
+    for d in ICON_DIRS:
+        if os.path.isdir(d):
+            for name in os.listdir(d):
+                path = os.path.join(d, name)
+                if cursor:
+                    ok = os.path.isdir(path + "/cursors")
+                else:
+                    ok = os.path.isfile(path + "/index.theme") and bool(
+                        re.search(r"^Directories=\S", sysm._read(path + "/index.theme"), re.M))
+                if ok and name != "default":
+                    found.add(name)
+    return sorted(found, key=str.lower)
+
+
+def font_button(app, key, name, size, weight, changed):
+    w = Gtk.FontButton()
+    w.set_font("%s %s%d" % (name, "Bold " if weight == "bold" else "", size))
+    w.set_show_size(True)
+
+    def take(*a):
+        d = w.get_font_desc()
+        bold = int(d.get_weight()) >= int(Pango.Weight.SEMIBOLD)
+        changed(d.get_family(), max(1, d.get_size() // Pango.SCALE), "bold" if bold else "normal")
+
+    w.connect("font-set", take)
+    return app.remember(key, w)
+
+
+def swatch(colours):
+    """A small window in the theme's colours."""
+    area = Gtk.DrawingArea()
+    area.set_size_request(118, 70)
+
+    def draw(w, cr):
+        def fill(colour, x, y, width, height):
+            cr.set_source_rgb(*[int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)])
+            cr.rectangle(x, y, width, height)
+            cr.fill()
+        fill(colours["bg"], 0, 0, 118, 70)
+        fill(colours["title"], 0, 0, 118, 16)
+        fill(colours["accent"], 100, 5, 6, 6)
+        fill(colours["fg"], 10, 28, 70, 4)
+        fill(colours["fg"], 10, 38, 50, 4)
+        fill(colours["accent"], 10, 50, 40, 10)
+
+    area.connect("draw", draw)
+    return area
+
+
+def appearance(app, page):
+    cfg = app.cfg
+    themes = sysm.window_themes(THEME_DIRS)
+    now = cfg.get("theme/name")
+    card = Card(page, _("Window theme"))
+    flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=5, column_spacing=6,
+                       row_spacing=6, homogeneous=True)
+    buttons = {}
+
+    def choose(name):
+        cfg.set("theme/name", name)
+        for n, b in buttons.items():
+            (b.get_style_context().add_class if n == name else b.get_style_context().remove_class)("chosen")
+
+    for name in sorted(themes, key=lambda n: (not n.startswith("Lumen-"), n.lower())):
+        b = app.button("theme:" + name, None, lambda n=name: choose(n))
+        b.add(box(swatch(themes[name]), label(name.replace("Lumen-", "")), vertical=True, spacing=4))
+        if name == now:
+            b.get_style_context().add_class("chosen")
+        buttons[name] = b
+        flow.add(b)
+    card.add_wide(flow)
+
+    card = Card(page, _("Window frames"))
+    picom = sysm.Picom(PICOM)
+    if picom.exists():
+        card.row(_("Rounded corners"), app.slider("picom:corner-radius", int(picom.get("corner-radius", "0") or 0),
+                                                  0, 30, lambda v: picom.set("corner-radius", v)))
+    card.row(_("Frame width"), app.slider("border", sysm.border_width(THEME_DIRS, now), 0, 12, lambda v: (
+        sysm.set_border_width(THEME_DIRS[:2], v), app.changed())), _("Of the Lumen themes"))
+    card.row(_("Keep the frame on undecorated windows"), app.cfg_switch("theme/keepBorder", True))
+    card.row(_("Title bar buttons"), app.cfg_entry("theme/titleLayout", "NLIMC", 10),
+             _("In order: N icon, L title, I minimize, M maximize, C close, S shade, D all desktops"))
+    card.row(_("Animate minimizing"), app.cfg_switch("theme/animateIconify", True))
+
+    card = Card(page, _("Effects"))
+    if picom.exists():
+        for key, text in (("shadow", _("Shadows")),):
+            card.row(text, app.switch("picom:" + key, picom.get(key) == "true",
+                                      lambda v, k=key: picom.set(k, v)))
+        card.row(_("Shadow size"), app.slider("picom:shadow-radius", int(picom.get("shadow-radius", "12") or 12),
+                                              0, 40, lambda v: picom.set("shadow-radius", v)))
+        card.row(_("Blur behind the taskbar"),
+                 app.slider("picom:blur-strength", int(picom.get("blur-strength", "5") or 5), 1, 20,
+                            lambda v: picom.set("blur-strength", v)))
+        card.row(_("Window animations"), app.switch("picom:animations", picom.animations(), picom.set_animations))
+    else:
+        card.row(_("There is no compositor configuration (%s)") % PICOM)
+
+    card = Card(page, _("Menus"))
+    card.row(_("Rounded menus"), app.cfg_number("shelf/menuRadius", 12, 0, 32, slider=True))
+    card.row(_("Space around menu entries"), app.cfg_number("shelf/menuPadding", 8, 0, 24, slider=True))
+
+    card = Card(page, _("Fonts"))
+    for place, text in (("ActiveWindow", _("Window titles")), ("MenuItem", _("Menus")),
+                        ("MenuHeader", _("Menu headings")), ("ActiveOnScreenDisplay", _("Pop-ups"))):
+        def take(name, size, weight, place=place):
+            cfg.set_font(place, name, size, weight)
+            twin = {"ActiveWindow": "InactiveWindow", "ActiveOnScreenDisplay": "InactiveOnScreenDisplay"}.get(place)
+            if twin:
+                cfg.set_font(twin, name, size, weight)
+        card.row(text, font_button(app, "font:" + place, *cfg.font(place), take))
+
+    if not app.need(page, "xfconf-query"):
+        return
+    card = Card(page, _("Applications (GTK)"))
+    for prop, text, names, kind in (
+            ("/Net/ThemeName", _("Application theme"), sysm.themes_with(THEME_DIRS, "gtk-3.0"), "string"),
+            ("/Net/IconThemeName", _("Icons"), icon_themes(False), "string"),
+            ("/Gtk/CursorThemeName", _("Cursor"), icon_themes(True), "string")):
+        card.row(text, app.combo("xs:" + prop, [(n, n) for n in names], xf_get("xsettings", prop),
+                                 lambda v, p=prop, k=kind: xf_set("xsettings", p, k, v)))
+    size = xf_get("xsettings", "/Gtk/CursorThemeSize", "24")
+    card.row(_("Cursor size"), app.number("xs:cursor-size", int(size or 24), 16, 96,
+                                          lambda v: xf_set("xsettings", "/Gtk/CursorThemeSize", "int", v)))
+    for prop, text, default in (("/Gtk/FontName", _("Application font"), "Sans 10"),
+                                ("/Gtk/MonospaceFontName", _("Fixed-width font"), "Monospace 10")):
+        w = Gtk.FontButton()
+        w.set_font(xf_get("xsettings", prop, default))
+        w.connect("font-set", lambda b, p=prop: xf_set("xsettings", p, "string", b.get_font()))
+        card.row(text, app.remember("xs:" + prop, w))
+
+
+# ---- wallpaper
+
+def monitors():
+    display = Gdk.Display.get_default()
+    found = []
+    for i in range(display.get_n_monitors()):
+        m = display.get_monitor(i)
+        g = m.get_geometry()
+        found.append((i, m.get_model() or "", g.width, g.height))
+    return found
+
+
+def saved_wallpapers():
+    """nitrogen's record: monitor number -> picture."""
+    text = sysm._read(CONF + "/nitrogen/bg-saved.cfg")
+    return {int(n): f for n, f in re.findall(r"\[xin_(\d+)\]\s*\nfile=(.*)", text)}
+
+
+def wallpaper(app, page):
+    if not app.need(page, "nitrogen"):
+        return
+    saved = saved_wallpapers()
+
+    def pick(heads):
+        d = Gtk.FileChooserDialog(title=_("Choose a picture"), transient_for=app.window,
+                                  action=Gtk.FileChooserAction.OPEN)
+        d.add_buttons(_("Cancel"), Gtk.ResponseType.CANCEL, _("Use it"), Gtk.ResponseType.OK)
+        only = Gtk.FileFilter()
+        only.set_name(_("Pictures"))
+        only.add_pixbuf_formats()
+        d.add_filter(only)
+        start = next((w for w in WALL_DIRS if os.path.isdir(w)), HOME)
+        d.set_current_folder(start)
+        preview = Gtk.Image()
+        d.set_preview_widget(preview)
+
+        def show(*a):
+            path = d.get_preview_filename()
+            try:
+                preview.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(path, 260, 200))
+                d.set_preview_widget_active(True)
+            except (GLib.Error, TypeError):
+                d.set_preview_widget_active(False)
+
+        d.connect("update-preview", show)
+        path = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
+        d.destroy()
+        if path:
+            for head in heads:
+                sysm.run(["nitrogen", "--set-zoom-fill", "--save", "--head=%d" % head, path])
+            app.refresh()
+
+    mons = monitors()
+    card = Card(page, _("Each monitor"))
+    for i, model, w, h in mons:
+        image = Gtk.Image.new_from_icon_name("image-missing", Gtk.IconSize.DIALOG)
+        if i in saved and os.path.isfile(saved[i]):
+            try:
+                image.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_scale(saved[i], 160, 90, True))
+            except GLib.Error:
+                pass
+        text = _("Monitor %(n)d — %(w)d × %(h)d") % {"n": i + 1, "w": w, "h": h}
+        card.row(text, box(image, app.button("wall:%d" % i, _("Change…"), lambda i=i: pick([i])), spacing=14),
+                 os.path.basename(saved.get(i, "")) or None)
+    card.row(_("The same on all of them"), app.button("wall:all", _("Choose…"), lambda: pick([m[0] for m in mons])))
+
+
+# ---- displays
+
+def displays(app, page):
+    if not app.need(page, "xrandr"):
+        return
+    outputs = sysm.parse_xrandr(sysm.run(["xrandr", "--query"]) or "")
+    before = copy.deepcopy(outputs)
+    order = [o.name for o in sorted(outputs, key=lambda o: (not o.on, o.x, o.y))]
+    moved = [False]
+    rotations = [("normal", _("Landscape")), ("left", _("Portrait, turned left")),
+                 ("right", _("Portrait, turned right")), ("inverted", _("Upside down"))]
+
+    def primary(name, on):
+        if on:
+            for o in outputs:
+                o.primary = o.name == name
+
+    def shift(name, step):
+        i = order.index(name)
+        if 0 <= i + step < len(order):
+            order[i], order[i + step] = order[i + step], order[i]
+            moved[0] = True
+            where.set_text(_("From left to right: %s") % " · ".join(order))
+
+    for out in [next(o for o in outputs if o.name == n) for n in order]:
+        card = Card(page, out.name)
+        rate = Gtk.ComboBoxText()
+
+        def rates(o=out, rate=rate):
+            rate.remove_all()
+            for r in o.modes.get(o.mode, []):
+                rate.append(r, "%s Hz" % r)
+            if o.rate not in o.modes.get(o.mode, []):
+                o.rate = o.modes.get(o.mode, [""])[0]
+            rate.set_active_id(o.rate)
+
+        def mode(value, o=out, rates=rates):
+            o.mode = value
+            rates(o)
+
+        card.row(_("On"), app.switch("on:" + out.name, out.on, lambda v, o=out: setattr(o, "on", v)))
+        card.row(_("Main monitor"), app.switch("primary:" + out.name, out.primary,
+                                               lambda v, o=out: primary(o.name, v)))
+        card.row(_("Resolution"), app.combo("mode:" + out.name, [(m, m) for m in out.modes], out.mode, mode))
+        rates()
+        rate.connect("changed", lambda w, o=out: w.get_active_id() and setattr(o, "rate", w.get_active_id()))
+        card.row(_("Refresh rate"), app.remember("rate:" + out.name, rate))
+        card.row(_("Orientation"), app.combo("turn:" + out.name, rotations, out.rotation,
+                                             lambda v, o=out: (setattr(o, "rotation", v),
+                                                               moved.__setitem__(0, True))))
+        card.row(_("Position"), box(app.button(None, "←", lambda n=out.name: shift(n, -1)),
+                                    app.button(None, "→", lambda n=out.name: shift(n, 1))))
+
+    where = label(_("From left to right: %s") % " · ".join(order), "hint")
+
+    def apply():
+        if moved[0]:
+            sysm.arrange(outputs, order)
+        if not any(o.on for o in outputs):
+            return app.error(_("At least one monitor has to stay on."))
+        cmd = sysm.xrandr_command(outputs)
+        if sysm.run(cmd) is None:
+            sysm.run(sysm.xrandr_command(before))
+            return app.error(_("The monitors did not accept that setting."))
+        if keep_or_revert(app):
+            sysm.keep_layout(cmd, CONF + "/lumen/monitors.sh", CONF + "/lumen/autostart")
+        else:
+            sysm.run(sysm.xrandr_command(before))
+        app.refresh()
+
+    page.pack_start(where, False, False, 0)
+    page.pack_start(box(app.button("displays:apply", _("Apply"), apply, suggested=True)), False, False, 0)
+
+
+def keep_or_revert(app, seconds=15):
+    """True if the user says the screens look right before the time is up."""
+    d = Gtk.MessageDialog(transient_for=app.window, modal=True, text=_("Keep this arrangement?"))
+    d.add_button(_("Go back"), Gtk.ResponseType.CANCEL)
+    d.add_button(_("Keep it"), Gtk.ResponseType.OK)
+    left = [seconds]
+
+    def tick():
+        d.format_secondary_text(_("It goes back by itself in %d s.") % left[0])
+        left[0] -= 1
+        if left[0] < 0:
+            d.response(Gtk.ResponseType.CANCEL)
+            return False
+        return True
+
+    tick()
+    timer = GLib.timeout_add_seconds(1, tick)
+    answer = d.run() == Gtk.ResponseType.OK
+    if left[0] >= 0:
+        GLib.source_remove(timer)
+    d.destroy()
+    return answer
+
+
+PAGES = [
+    Page("appearance", _("Appearance"), "preferences-desktop-theme",
+         _("theme colors font icons cursor corners shadow blur animation frame border"), appearance),
+    Page("wallpaper", _("Wallpaper"), "preferences-desktop-wallpaper", _("background picture image"), wallpaper),
+    Page("displays", _("Displays"), "video-display",
+         _("screen monitor resolution refresh rotation orientation"), displays),
+]

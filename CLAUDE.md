@@ -25,6 +25,8 @@
   `tests/shelf/attention.sh $PREFIX`; the windows over a tile: `tests/shelf/preview.sh $PREFIX` (needs picom);
   the weather's lines against the clock's: `tests/shelf/weather.sh $PREFIX`; the room it keeps on several
   monitors: `tests/shelf/monitors.sh $PREFIX`.
+- The settings window (`desktop/lumen-settings.py.in` and its `lumen_*` modules): `tests/settings/run.sh $PREFIX`
+  (`SHOTS=dir` keeps a picture of each page).
 - The start menu, the wallpaper and the player's script, in `desktop/`: `tests/desktop/run.sh $PREFIX`.
 - Snap layouts and the gap around maximised windows (`openbox/snap.c`): `tests/snap/run.sh $PREFIX` (the zones alone:
   `meson test -C build`).

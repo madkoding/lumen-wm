@@ -1,0 +1,165 @@
+import os, shutil, sys, tempfile, unittest
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import common
+
+ls = common.load("lumen_system")
+
+XRANDR = """Screen 0: minimum 8 x 8, current 5240 x 1706, maximum 32767 x 32767
+DP-0 connected 900x1600+0+102 left (normal left inverted right x axis y axis) 443mm x 249mm
+   1600x900      60.00*+
+   1280x720      60.00    59.94
+DP-1 disconnected (normal left inverted right x axis y axis)
+DP-2 connected primary 3440x1440+900+0 (normal left inverted right x axis y axis) 797mm x 333mm
+   3440x1440     74.98*+  59.97
+   2560x1440     59.95
+HDMI-0 connected (normal left inverted right x axis y axis)
+   1920x1080     60.00 +
+"""
+
+WPCTL = """PipeWire 'pipewire-0' [1.4.2]
+ └─ Clients:
+        33. WirePlumber [1.4.2]
+
+Audio
+ ├─ Devices:
+ │      49. GA106 High Definition Audio Controller [alsa]
+ │
+ ├─ Sinks:
+ │  *   38. Ryzen HD Audio Estéreo                [vol: 0.35]
+ │      48. GA106 Estéreo digital (HDMI)          [vol: 0.40 MUTED]
+ │
+ ├─ Sources:
+ │  *   46. Ryzen HD Audio Estéreo                [vol: 1.00]
+ │
+ └─ Streams:
+
+Video
+ ├─ Sinks:
+ │      70. nothing [vol: 1.00]
+"""
+
+PICOM = """backend = "glx";
+shadow = true;
+shadow-radius = 10;
+corner-radius = 10;
+rules = (
+  { match = "a"; corner-radius = 0; },
+
+  # ---- Animations: ordinary windows.
+  { match = "b";
+    animations = (
+      { triggers = [ "open" ]; }
+    ); }
+);
+"""
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def file(self, name, text):
+        path = self.dir + "/" + name
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+        return path
+
+    def read(self, path):
+        with open(path) as f:
+            return f.read()
+
+    def test_xrandr(self):
+        outs = ls.parse_xrandr(XRANDR)
+        self.assertEqual([o.name for o in outs], ["DP-0", "DP-2", "HDMI-0"])
+        dp0, dp2, hdmi = outs
+        self.assertEqual((dp0.on, dp0.x, dp0.y, dp0.rotation, dp0.mode, dp0.rate, dp0.primary),
+                         (True, 0, 102, "left", "1600x900", "60.00", False))
+        self.assertEqual((dp2.primary, dp2.mode, dp2.rate, dp2.rotation), (True, "3440x1440", "74.98", "normal"))
+        self.assertEqual(dp2.modes["3440x1440"], ["74.98", "59.97"])
+        self.assertEqual((hdmi.on, hdmi.mode), (False, "1920x1080"))
+        self.assertEqual(dp0.size(), (900, 1600))
+        cmd = ls.xrandr_command(outs)
+        self.assertEqual(cmd[:2], ["xrandr", "--output"])
+        text = " ".join(cmd)
+        self.assertIn("--output DP-0 --mode 1600x900 --rate 60.00 --rotate left --pos 0x102", text)
+        self.assertIn("--output DP-2 --mode 3440x1440 --rate 74.98 --rotate normal --pos 900x0 --primary", text)
+        self.assertIn("--output HDMI-0 --off", text)
+
+    def test_screens_in_a_row(self):
+        outs = ls.parse_xrandr(XRANDR)[:2]
+        ls.arrange(outs, ["DP-2", "DP-0"])
+        self.assertEqual([(o.name, o.x, o.y) for o in outs], [("DP-0", 3440, 0), ("DP-2", 0, 80)])
+
+    def test_the_screen_layout_is_kept_for_the_next_session(self):
+        start = self.file("autostart", "lumen-monitors\nnitrogen --restore &\n")
+        script = self.dir + "/monitors.sh"
+        ls.keep_layout(["xrandr", "--output", "DP-2", "--primary"], script, start)
+        ls.keep_layout(["xrandr", "--output", "DP-0", "--off"], script, start)
+        self.assertIn("xrandr --output DP-0 --off", self.read(script))
+        lines = self.read(start).splitlines()
+        self.assertEqual(lines, ["sh %s" % script, "nitrogen --restore &"])
+
+    def test_sound(self):
+        sinks, sources = ls.parse_wpctl(WPCTL)
+        self.assertEqual([(s.id, s.default, s.volume, s.muted) for s in sinks],
+                         [(38, True, 0.35, False), (48, False, 0.40, True)])
+        self.assertEqual(sinks[0].name, "Ryzen HD Audio Estéreo")
+        self.assertEqual([s.id for s in sources], [46])
+
+    def test_bluetooth(self):
+        self.assertEqual(ls.parse_devices("Device AA:BB:CC:DD:EE:FF WH-1000XM4\nnoise\n"),
+                         [("AA:BB:CC:DD:EE:FF", "WH-1000XM4")])
+        self.assertEqual(ls.parse_info("Device X\n\tPaired: yes\n\tConnected: no\n"),
+                         {"Paired": "yes", "Connected": "no"})
+
+    def test_compositor(self):
+        path = self.file("picom.conf", PICOM)
+        p = ls.Picom(path)
+        self.assertEqual((p.get("corner-radius"), p.get("shadow"), p.get("blur-strength", "6")),
+                         ("10", "true", "6"))
+        p.set("corner-radius", 16)
+        p.set("shadow", False)
+        p.set("blur-strength", 3)
+        text = self.read(path)
+        self.assertIn("corner-radius = 16;", text)
+        self.assertIn('{ match = "a"; corner-radius = 0; }', text)
+        self.assertIn("shadow = false;", text)
+        self.assertLess(text.index("blur-strength = 3;"), text.index("rules ="))
+        self.assertTrue(p.animations())
+        p.set_animations(False)
+        self.assertFalse(ls.Picom(path).animations())
+        p.set_animations(True)
+        self.assertTrue(ls.Picom(path).animations())
+        self.assertIn("triggers", self.read(path))
+
+    def test_themes_and_their_frame(self):
+        self.file("t/Lumen-A/openbox-3/themerc",
+                  "border.width: 2\nmenu.items.bg.color: #101010\nmenu.items.active.bg.color: #ff0000\n")
+        self.file("t/Other/gtk-3.0/gtk.css", "")
+        themes = ls.window_themes([self.dir + "/t"])
+        self.assertEqual(list(themes), ["Lumen-A"])
+        self.assertEqual((themes["Lumen-A"]["bg"], themes["Lumen-A"]["accent"]), ("#101010", "#ff0000"))
+        self.assertEqual(ls.themes_with([self.dir + "/t"], "gtk-3.0"), ["Other"])
+        ls.set_border_width([self.dir + "/t"], 5)
+        self.assertEqual(ls.border_width([self.dir + "/t"], "Lumen-A"), 5)
+
+    def test_startup_programs(self):
+        system = self.dir + "/sys"
+        mine = self.dir + "/mine"
+        self.file("sys/a.desktop", "[Desktop Entry]\nName=Agente\nExec=agent\n")
+        self.file("sys/b.desktop", "[Desktop Entry]\nName=Otro\nExec=otro\nHidden=true\n")
+        items = ls.autostart_entries([mine, system])
+        self.assertEqual([(i.file, i.name, i.enabled) for i in items],
+                         [("a.desktop", "Agente", True), ("b.desktop", "Otro", False)])
+        ls.set_autostart(items[0], False, mine)
+        ls.set_autostart(items[1], True, mine)
+        self.assertEqual([i.enabled for i in ls.autostart_entries([mine, system])], [False, True])
+        self.assertIn("Exec=agent", self.read(mine + "/a.desktop"))
+
+    def test_a_missing_tool_is_not_an_error(self):
+        self.assertIsNone(ls.run(["no-such-tool-here"]))
+
+unittest.main()

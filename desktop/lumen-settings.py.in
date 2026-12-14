@@ -1,0 +1,53 @@
+#!/usr/bin/python3 -I
+"""lumen-settings [PAGE]: Lumen's settings, in one window."""
+import os, sys
+
+sys.path.insert(0, "@pkgdatadir@")
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gio, GLib, Gtk
+
+import lumen_config, lumen_pages, lumen_ui
+
+
+def config_path():
+    """The user's rc.xml, copied from the system's if there is none yet."""
+    conf = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    for name in ("lumen", "openbox"):
+        if os.path.isfile("%s/%s/rc.xml" % (conf, name)):
+            return "%s/%s/rc.xml" % (conf, name)
+    dirs = (os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(":") + ["@sysconfdir@/xdg"]
+    for d in dirs:
+        for name in ("lumen", "openbox"):
+            source = "%s/%s/rc.xml" % (d, name)
+            if os.path.isfile(source):
+                os.makedirs(conf + "/lumen", exist_ok=True)
+                with open(source, "rb") as src, open(conf + "/lumen/rc.xml", "wb") as dst:
+                    dst.write(src.read())
+                return conf + "/lumen/rc.xml"
+    sys.exit("lumen-settings: rc.xml?")
+
+
+class Settings(Gtk.Application):
+    def __init__(self):
+        Gtk.Application.__init__(self, application_id="org.lumen.Settings",
+                                 flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.ui = None
+
+    def do_command_line(self, line):
+        """A second start brings the window that is open."""
+        args = line.get_arguments()[1:]
+        if self.ui is None:
+            self.ui = lumen_ui.App(lumen_config.Config(config_path()), lumen_pages.PAGES)
+            self.add_window(self.ui.window)
+            self.ui.window.connect("delete-event", lambda *a: self.ui.flush())
+            self.ui.window.show_all()
+        if args and args[0] in self.ui.pages:
+            self.ui.show(args[0])
+        self.ui.window.present()
+        return 0
+
+
+GLib.set_prgname("lumen-settings")
+sys.exit(Settings().run(sys.argv))

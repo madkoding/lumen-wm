@@ -1,0 +1,388 @@
+"""The window of Lumen Settings and the pieces its pages are made of."""
+import gettext, os, subprocess, traceback, unicodedata
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk, Pango
+
+from lumen_system import have, run
+from lumen_theme import theme
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+CONF = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+LATER = 200     # ms a slider or a number rests before its value is taken
+
+CSS = """
+window.settings, .settings .page, .settings .page viewport { background: %(bg)s; color: %(fg)s; }
+.settings label { color: %(fg)s; text-shadow: none; }
+.settings .side { background: alpha(%(fg)s,.04); border-right: 1px solid %(border)s; }
+.settings list, .settings row { background: none; color: %(fg)s; }
+.settings .side row { border-radius: 10px; margin: 1px 8px; padding: 8px 10px; }
+.settings .side row:hover { background: alpha(%(fg)s,.07); }
+.settings .side row:selected { background: %(accent)s; }
+.settings .side row:selected label, .settings .side row:selected image { color: %(on)s; }
+.settings .heading { font-size: 160%%; font-weight: bold; }
+.settings .section { font-weight: bold; opacity: .75; margin: 12px 4px 0; }
+.settings .card { background: alpha(%(fg)s,.05); border: 1px solid alpha(%(fg)s,.08); border-radius: 14px; padding: 4px 14px; }
+.settings .card separator { background: alpha(%(fg)s,.08); }
+.settings .hint { opacity: .6; font-size: 90%%; }
+.settings entry, .settings spinbutton, .settings textview, .settings textview text {
+  background: alpha(%(fg)s,.07); color: %(fg)s; border-color: alpha(%(fg)s,.12); box-shadow: none; caret-color: %(fg)s; }
+.settings entry, .settings spinbutton { border-radius: 8px; min-height: 30px; }
+.settings entry:focus { border-color: %(accent)s; }
+.settings button { background: alpha(%(fg)s,.08); color: %(fg)s; border: 1px solid alpha(%(fg)s,.1);
+  border-radius: 8px; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; padding: 4px 10px; }
+.settings button:hover { background: alpha(%(fg)s,.15); }
+.settings button.suggested { background: %(accent)s; }
+.settings button.suggested label { color: %(on)s; }
+.settings button.chosen { border: 2px solid %(accent)s; }
+.settings combobox button { padding: 2px 10px; }
+.settings switch { background: alpha(%(fg)s,.14); border: none; border-radius: 14px; box-shadow: none; }
+.settings switch:checked { background: %(accent)s; }
+.settings switch slider { background: #fff; border: none; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.4);
+  min-width: 22px; min-height: 22px; margin: 2px; }
+.settings scale trough { background: alpha(%(fg)s,.14); border: none; min-height: 4px; }
+.settings scale highlight { background: %(accent)s; border: none; }
+.settings scale slider { background: #fff; border: none; box-shadow: 0 1px 3px rgba(0,0,0,.4);
+  min-width: 16px; min-height: 16px; }
+.settings .note { background: alpha(%(accent)s,.16); border-radius: 10px; padding: 8px 12px; }
+"""
+
+
+def plain(text):
+    """To search by: no capitals, no accents."""
+    return "".join(c for c in unicodedata.normalize("NFD", text.casefold()) if not unicodedata.combining(c))
+
+
+def label(text, css=None, wrap=False):
+    w = Gtk.Label(label=text, xalign=0)
+    if css:
+        w.get_style_context().add_class(css)
+    if wrap:
+        w.set_line_wrap(True)
+        w.set_max_width_chars(48)
+    return w
+
+
+def box(*children, vertical=False, spacing=8):
+    b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL, spacing=spacing)
+    for c in children:
+        b.pack_start(c, False, False, 0)
+    return b
+
+
+class Card(Gtk.Box):
+    """A group of rows under a title."""
+
+    def __init__(self, page, title=None):
+        Gtk.Box.__init__(self, orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        if title:
+            self.pack_start(label(title, "section"), False, False, 0)
+        self.rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.rows.get_style_context().add_class("card")
+        self.pack_start(self.rows, False, False, 0)
+        page.pack_start(self, False, False, 0)
+
+    def add_wide(self, widget):
+        if self.rows.get_children():
+            self.rows.pack_start(Gtk.Separator(), False, False, 0)
+        widget.set_margin_top(8)
+        widget.set_margin_bottom(8)
+        self.rows.pack_start(widget, False, False, 0)
+        return widget
+
+    def row(self, text, widget=None, hint=None):
+        line = Gtk.Box(spacing=16)
+        words = box(label(text, wrap=True), vertical=True, spacing=2)
+        if hint:
+            words.pack_start(label(hint, "hint", wrap=True), False, False, 0)
+        words.set_valign(Gtk.Align.CENTER)
+        line.pack_start(words, True, True, 0)
+        if widget is not None:
+            widget.set_valign(Gtk.Align.CENTER)
+            line.pack_end(widget, False, False, 0)
+        self.add_wide(line)
+        return widget
+
+
+class Page:
+    def __init__(self, ident, title, icon, words, build):
+        self.id, self.title, self.icon, self.words, self.build = ident, title, icon, words, build
+
+
+class App:
+    def __init__(self, cfg, pages):
+        self.cfg = cfg
+        cfg.on_change = self.changed
+        self.pages = {p.id: p for p in pages}
+        self.widgets, self.failed, self.current, self.page_id = {}, {}, None, None
+        self.waiting = {}
+        self.reconfigure = None
+
+        self.css = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css, 900)
+        self.style()
+
+        self.window = Gtk.Window(title=_("Lumen Settings"))
+        self.window.set_wmclass("lumen-settings", "Lumen-settings")
+        self.window.set_icon_name("preferences-system")
+        self.window.set_default_size(960, 680)
+        self.window.get_style_context().add_class("settings")
+
+        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        side.get_style_context().add_class("side")
+        side.set_size_request(220, -1)
+        self.search = Gtk.SearchEntry(placeholder_text=_("Search"))
+        self.search.set_margin_top(10)
+        self.search.set_margin_start(10)
+        self.search.set_margin_end(10)
+        side.pack_start(self.search, False, False, 0)
+        self.list = Gtk.ListBox()
+        for p in pages:
+            row = Gtk.ListBoxRow()
+            row.page = p
+            row.add(box(Gtk.Image.new_from_icon_name(p.icon, Gtk.IconSize.BUTTON), label(p.title), spacing=10))
+            self.list.add(row)
+        self.list.set_filter_func(self.matches)
+        self.list.connect("row-selected", self.selected)
+        self.search.connect("search-changed", lambda *a: self.list.invalidate_filter())
+        self.search.connect("activate", self.first_match)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroll.add(self.list)
+        side.pack_start(scroll, True, True, 0)
+        self.undo_button = Gtk.Button(label=_("Undo changes"), sensitive=False)
+        self.undo_button.set_tooltip_text(_("Puts rc.xml back as it was when this window opened"))
+        for edge in ("top", "bottom", "start", "end"):
+            getattr(self.undo_button, "set_margin_" + edge)(10)
+        self.undo_button.connect("clicked", lambda *a: self.undo())
+        side.pack_end(self.undo_button, False, False, 0)
+
+        self.holder = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.holder.get_style_context().add_class("page")
+        main = Gtk.Box()
+        main.pack_start(side, False, False, 0)
+        main.pack_start(self.holder, True, True, 0)
+        self.window.add(main)
+        self.list.select_row(self.list.get_row_at_index(0))
+
+    def style(self):
+        self.css.load_from_data((CSS % theme()).encode())
+
+    # ---- pages
+
+    def matches(self, row):
+        want = plain(self.search.get_text().strip())
+        return not want or want in plain(row.page.title + " " + row.page.words)
+
+    def visible_pages(self):
+        return [r.page.id for r in self.list.get_children() if self.matches(r)]
+
+    def first_match(self, *a):
+        for row in self.list.get_children():
+            if self.matches(row):
+                self.list.select_row(row)
+                return
+
+    def selected(self, lst, row):
+        if row is not None and row.page.id != self.page_id:
+            self.build(row.page.id)
+
+    def show(self, ident):
+        for row in self.list.get_children():
+            if row.page.id == ident:
+                self.list.select_row(row)
+        if self.page_id != ident:
+            self.build(ident)
+
+    def build(self, ident):
+        """Makes a page anew, so that it shows how things are now."""
+        self.flush()
+        page = self.pages[ident]
+        self.page_id, self.widgets, self.current = ident, {}, None
+        for child in self.holder.get_children():
+            child.destroy()
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for edge in ("top", "bottom", "start", "end"):
+            getattr(content, "set_margin_" + edge)(24)
+        content.pack_start(label(page.title, "heading"), False, False, 0)
+        try:
+            self.current = page.build(self, content)
+            self.failed.pop(ident, None)
+        except Exception as e:     # one page that cannot be shown is no reason to lose the rest
+            traceback.print_exc()
+            self.failed[ident] = str(e)
+            content.pack_start(label(_("This page could not be shown: %s") % e, "note", wrap=True),
+                               False, False, 0)
+        self.holder.add(content)
+        self.holder.show_all()
+
+    def refresh(self):
+        GLib.idle_add(lambda: self.build(self.page_id) and False)
+
+    # ---- changes
+
+    def changed(self):
+        self.undo_button.set_sensitive(self.cfg.changed())
+        if self.reconfigure:
+            GLib.source_remove(self.reconfigure)
+        self.reconfigure = GLib.timeout_add(250, self.tell)
+
+    def tell(self):
+        self.reconfigure = None
+        self.spawn(["lumen-wm", "--reconfigure"])
+        self.style()
+        return False
+
+    def undo(self):
+        self.waiting.clear()
+        self.cfg.undo()
+        self.build(self.page_id)
+
+    def later(self, key, function):
+        """Runs function once the value has stopped moving."""
+        old = self.waiting.pop(key, None)
+        if old:
+            GLib.source_remove(old[0])
+
+        def now():
+            self.waiting.pop(key, None)
+            function()
+            return False
+
+        self.waiting[key] = (GLib.timeout_add(LATER, now), function)
+
+    def flush(self):
+        for source, function in list(self.waiting.values()):
+            GLib.source_remove(source)
+            function()
+        self.waiting.clear()
+
+    def spawn(self, cmd):
+        try:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError as e:
+            self.error(str(e))
+
+    def error(self, text):
+        d = Gtk.MessageDialog(transient_for=self.window, modal=True, message_type=Gtk.MessageType.ERROR,
+                              buttons=Gtk.ButtonsType.CLOSE, text=text)
+        d.connect("response", lambda *a: d.destroy())
+        d.show()
+
+    def need(self, content, *tools):
+        """Says which tool is missing; true when all are there."""
+        missing = [t for t in tools if not have(t)]
+        if missing:
+            content.pack_start(label(_("Install %s to change this.") % ", ".join(missing), "note", wrap=True),
+                               False, False, 0)
+        return not missing
+
+    # ---- controls
+
+    def remember(self, key, widget):
+        if key:
+            self.widgets[key] = widget
+        return widget
+
+    def switch(self, key, value, changed):
+        w = Gtk.Switch(active=bool(value))
+        w.connect("notify::active", lambda s, p: changed(s.get_active()))
+        return self.remember(key, w)
+
+    def slider(self, key, value, low, high, changed, step=1):
+        w = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, step)
+        w.set_size_request(220, -1)
+        w.set_value_pos(Gtk.PositionType.LEFT)
+        w.set_digits(0 if step == int(step) else 1)
+        w.set_value(value)
+        take = int if step == int(step) else float
+        w.connect("value-changed", lambda s: self.later(key or id(s), lambda v=take(round(s.get_value(), 2)): changed(v)))
+        w.connect("scroll-event", lambda *a: True)     # scrolling the page must not move it
+        return self.remember(key, w)
+
+    def number(self, key, value, low, high, changed):
+        w = Gtk.SpinButton.new_with_range(low, high, 1)
+        w.set_value(value)
+        w.connect("value-changed", lambda s: self.later(key or id(s), lambda v=s.get_value_as_int(): changed(v)))
+        w.connect("scroll-event", lambda *a: True)
+        return self.remember(key, w)
+
+    def combo(self, key, options, value, changed):
+        """options: (id, label). A value that is not among them is kept."""
+        w = Gtk.ComboBoxText()
+        ids = [i for i, t in options]
+        if value not in ids:
+            options = list(options) + [(value, value)]
+        for ident, text in options:
+            w.append(ident, text)
+        for cell in w.get_cells():
+            cell.set_property("ellipsize", Pango.EllipsizeMode.END)
+            cell.set_property("max-width-chars", 30)
+        w.set_active_id(value)
+        w.connect("changed", lambda s: s.get_active_id() is not None and changed(s.get_active_id()))
+        w.connect("scroll-event", lambda *a: True)
+        return self.remember(key, w)
+
+    def entry(self, key, value, changed, width=22):
+        """Taken on Enter or on leaving it."""
+        w = Gtk.Entry(text=value, width_chars=width)
+        taken = [value]
+
+        def take(*a):
+            if w.get_text() != taken[0]:
+                taken[0] = w.get_text()
+                changed(taken[0])
+            return False
+
+        w.connect("activate", take)
+        w.connect("focus-out-event", take)
+        return self.remember(key, w)
+
+    def button(self, key, text, clicked, suggested=False):
+        w = Gtk.Button(label=text)
+        if suggested:
+            w.get_style_context().add_class("suggested")
+        w.connect("clicked", lambda *a: clicked())
+        return self.remember(key, w)
+
+    # ---- the same, for a value of rc.xml
+
+    def cfg_switch(self, path, default=False, then=None):
+        def take(v):
+            self.cfg.set(path, v)
+            if then:
+                then(v)
+        return self.switch(path, self.cfg.flag(path, default), take)
+
+    def cfg_number(self, path, default, low, high, slider=False):
+        word = self.cfg.get(path)
+        value = int(word) if word.lstrip("-").isdigit() else default
+        make = self.slider if slider else self.number
+        return make(path, value, low, high, lambda v: self.cfg.set(path, v))
+
+    def cfg_combo(self, path, options, default):
+        now = self.cfg.get(path, default) or default
+        match = next((i for i, t in options if i.lower() == now.lower()), now)
+        return self.combo(path, options, match, lambda v: self.cfg.set(path, v))
+
+    def cfg_entry(self, path, default="", width=22):
+        return self.entry(path, self.cfg.get(path, default), lambda v: self.cfg.set(path, v), width)
+
+    # ---- dialogs
+
+    def ask(self, title, content, ok=None):
+        """A small dialog around content; true when accepted."""
+        d = Gtk.Dialog(title=title, transient_for=self.window, modal=True)
+        d.get_style_context().add_class("settings")
+        d.add_button(_("Cancel"), Gtk.ResponseType.CANCEL)
+        d.add_button(ok or _("Accept"), Gtk.ResponseType.OK).get_style_context().add_class("suggested")
+        d.set_default_response(Gtk.ResponseType.OK)
+        area = d.get_content_area()
+        for edge in ("top", "bottom", "start", "end"):
+            getattr(content, "set_margin_" + edge)(14)
+        area.add(content)
+        d.show_all()
+        answer = d.run() == Gtk.ResponseType.OK
+        d.destroy()
+        return answer

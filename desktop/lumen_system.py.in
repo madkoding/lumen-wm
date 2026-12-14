@@ -1,0 +1,296 @@
+"""What Lumen Settings changes outside rc.xml: screens, sound, Bluetooth, the
+compositor, themes and startup programs. No window here."""
+import os, re, shlex, shutil, subprocess
+
+ROTATIONS = ("normal", "left", "inverted", "right")
+
+
+def have(tool):
+    return shutil.which(tool) is not None
+
+
+def run(cmd, timeout=15):
+    """What cmd printed, or None when it is missing or fails."""
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                           env=dict(os.environ, LC_ALL="C.UTF-8"))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def _read(path):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def _write(path, text):
+    real = os.path.realpath(path)
+    os.makedirs(os.path.dirname(real), exist_ok=True)
+    mode = os.stat(real).st_mode & 0o777 if os.path.exists(real) else None
+    with open(real + ".new", "w") as f:
+        f.write(text)
+    if mode is not None:
+        os.chmod(real + ".new", mode)
+    os.replace(real + ".new", real)
+
+
+# ---- screens
+
+class Output:
+    def __init__(self, name):
+        self.name = name
+        self.on = self.primary = False
+        self.x = self.y = 0
+        self.rotation = "normal"
+        self.mode = self.rate = ""
+        self.modes = {}
+
+    def size(self):
+        """As it sits on the desktop."""
+        w, h = (int(n) for n in re.match(r"(\d+)x(\d+)", self.mode).groups())
+        return (h, w) if self.rotation in ("left", "right") else (w, h)
+
+
+def parse_xrandr(text):
+    outputs, out = [], None
+    for line in text.splitlines():
+        head = re.match(r"(\S+) (dis)?connected( primary)?(?: \d+x\d+\+(\d+)\+(\d+))?( \w+)?", line)
+        if head:
+            out = None
+            if head.group(2):
+                continue
+            out = Output(head.group(1))
+            outputs.append(out)
+            out.primary = bool(head.group(3))
+            if head.group(4) is not None:
+                out.on = True
+                out.x, out.y = int(head.group(4)), int(head.group(5))
+                word = (head.group(6) or "").strip()
+                out.rotation = word if word in ROTATIONS else "normal"
+            continue
+        mode = re.match(r"\s+(\d+x\d+\w*)\s+(.*)", line)
+        if out is None or not mode:
+            continue
+        name = mode.group(1)
+        rates = re.findall(r"(\d+\.\d+)([*+ ]*)", mode.group(2))
+        out.modes[name] = [r for r, _ in rates]
+        for rate, marks in rates:
+            if "*" in marks:
+                out.mode, out.rate = name, rate
+            elif "+" in marks and not out.on and not out.mode:
+                out.mode, out.rate = name, rate
+    for out in outputs:
+        if not out.mode and out.modes:
+            out.mode = next(iter(out.modes))
+            out.rate = out.modes[out.mode][0]
+    return outputs
+
+
+def arrange(outputs, order):
+    """Side by side in this order, each one centred on the tallest."""
+    by_name = {o.name: o for o in outputs}
+    row = [by_name[n] for n in order if by_name[n].on]
+    tallest = max((o.size()[1] for o in row), default=0)
+    x = 0
+    for out in row:
+        w, h = out.size()
+        out.x, out.y = x, (tallest - h) // 2
+        x += w
+
+
+def xrandr_command(outputs):
+    cmd = ["xrandr"]
+    for o in outputs:
+        cmd += ["--output", o.name]
+        if not o.on:
+            cmd.append("--off")
+            continue
+        cmd += ["--mode", o.mode, "--rate", o.rate, "--rotate", o.rotation, "--pos", "%dx%d" % (o.x, o.y)]
+        if o.primary:
+            cmd.append("--primary")
+    return cmd
+
+
+def keep_layout(cmd, script, autostart):
+    """Writes the layout as a script and has the session run it, in place of
+    whatever set the screens up before."""
+    _write(script, "#!/bin/sh\n# Written by Lumen Settings (Displays).\n%s\n"
+           % " ".join(shlex.quote(c) for c in cmd))
+    line = "sh %s" % shlex.quote(script)
+    lines = _read(autostart).splitlines()
+    if line in lines:
+        return
+    for i, old in enumerate(lines):
+        if re.match(r"\s*(lumen-monitors|xrandr\s)", old):
+            lines[i] = line
+            break
+    else:
+        lines.insert(0, line)
+    _write(autostart, "\n".join(lines) + "\n")
+
+
+# ---- sound
+
+class Stream:
+    def __init__(self, ident, name, default, volume, muted):
+        self.id, self.name, self.default, self.volume, self.muted = ident, name, default, volume, muted
+
+
+def parse_wpctl(text):
+    """The outputs and inputs of `wpctl status`."""
+    found = {"Sinks": [], "Sources": []}
+    audio, section = False, None
+    for line in text.splitlines():
+        if line and not line[0].isspace():
+            audio, section = line.strip() == "Audio", None
+            continue
+        head = re.match(r"\W*(\w+):\s*$", line)
+        if head:
+            section = head.group(1)
+            continue
+        item = re.match(r"\W*?(\*)?\s*(\d+)\. (.*?)\s*\[vol: ([\d.]+)( MUTED)?\]", line)
+        if audio and section in found and item:
+            found[section].append(Stream(int(item.group(2)), item.group(3), bool(item.group(1)),
+                                         float(item.group(4)), bool(item.group(5))))
+    return found["Sinks"], found["Sources"]
+
+
+# ---- Bluetooth
+
+def parse_devices(text):
+    return re.findall(r"^Device ((?:[0-9A-F]{2}:){5}[0-9A-F]{2}) (.*)$", text, re.M)
+
+
+def parse_info(text):
+    return dict(re.findall(r"^\s+(\w+): (.*)$", text, re.M))
+
+
+# ---- the compositor
+
+ANIMATIONS = re.compile(r"(  # ---- Animations.*?\n)(.*)(\n\);)", re.S)
+OFF = "/* lumen-off\n"
+
+
+class Picom:
+    def __init__(self, path):
+        self.path = path
+
+    def exists(self):
+        return os.path.isfile(self.path)
+
+    def get(self, key, default=""):
+        m = re.search(r'^%s\s*=\s*"?([^";\n]*)"?\s*;' % re.escape(key), _read(self.path), re.M)
+        return m.group(1) if m else default
+
+    def set(self, key, value):
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        text = _read(self.path)
+        line = "%s = %s;" % (key, value)
+        text, n = re.subn(r"^%s\s*=[^;\n]*;" % re.escape(key), line, text, flags=re.M)
+        if not n:
+            at = re.search(r"^rules\s*=", text, re.M)
+            i = at.start() if at else len(text)
+            text = text[:i] + line + "\n" + text[i:]
+        _write(self.path, text)
+
+    def animations(self):
+        m = ANIMATIONS.search(_read(self.path))
+        return bool(m) and not m.group(2).startswith(OFF)
+
+    def set_animations(self, on):
+        """Comments the animation rules out, or back in."""
+        text = _read(self.path)
+        m = ANIMATIONS.search(text)
+        if not m or on == self.animations():
+            return
+        body = m.group(2)[len(OFF):-len("\n*/")] if on else OFF + m.group(2) + "\n*/"
+        _write(self.path, text[:m.start(2)] + body + text[m.end(2):])
+
+
+# ---- themes
+
+def themes_with(dirs, part):
+    """The names of the themes that have this folder."""
+    found = set()
+    for d in dirs:
+        if os.path.isdir(d):
+            found.update(n for n in os.listdir(d) if os.path.isdir(os.path.join(d, n, part)))
+    return sorted(found, key=str.lower)
+
+
+def themerc(dirs, name):
+    for d in dirs:
+        path = os.path.join(d, name, "openbox-3", "themerc")
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def window_themes(dirs):
+    """Each window theme with the colours that show what it looks like."""
+    themes = {}
+    for name in themes_with(dirs, "openbox-3"):
+        path = themerc(dirs, name)
+        if not path:
+            continue
+        text = _read(path)
+        colours = {"bg": "#21252b", "fg": "#e7e9e8", "accent": "#f59e42", "title": "#2c313a"}
+        for key, prop in (("bg", "menu.items.bg.color"), ("fg", "menu.items.text.color"),
+                          ("accent", "menu.items.active.bg.color"), ("title", "window.active.title.bg.color")):
+            m = re.findall(r"^\s*%s:\s*(#[0-9a-fA-F]{6})\b" % re.escape(prop), text, re.M)
+            if m:
+                colours[key] = m[-1]
+        themes[name] = colours
+    return themes
+
+
+def border_width(dirs, name):
+    path = themerc(dirs, name)
+    m = re.search(r"^border\.width:\s*(\d+)", _read(path), re.M) if path else None
+    return int(m.group(1)) if m else 1
+
+
+def set_border_width(dirs, width, names=None):
+    """In every Lumen theme of the user's own folders, or the ones named."""
+    for name in names or [n for n in themes_with(dirs, "openbox-3") if n.startswith("Lumen-")]:
+        path = themerc(dirs, name)
+        if path and os.access(path, os.W_OK):
+            _write(path, re.sub(r"^border\.width:.*$", "border.width: %d" % width, _read(path), flags=re.M))
+
+
+# ---- startup programs
+
+class Entry:
+    def __init__(self, path, keys):
+        self.path, self.file = path, os.path.basename(path)
+        self.name = keys.get("Name", self.file)
+        self.comment = keys.get("Comment", "")
+        self.command = keys.get("Exec", "")
+        self.enabled = keys.get("Hidden", "").lower() != "true"
+
+
+def autostart_entries(dirs):
+    """The .desktop files that start with the session; the first folder wins."""
+    seen = {}
+    for d in dirs:
+        if os.path.isdir(d):
+            for f in os.listdir(d):
+                if f.endswith(".desktop") and f not in seen:
+                    text = _read(os.path.join(d, f))
+                    seen[f] = Entry(os.path.join(d, f), dict(re.findall(r"^([\w-]+)=(.*)$", text, re.M)))
+    return [seen[f] for f in sorted(seen)]
+
+
+def set_autostart(entry, on, mine):
+    """Turns it off or on with a copy of the user's own."""
+    text = re.sub(r"^Hidden=.*\n?", "", _read(entry.path), flags=re.M)
+    if not on:
+        text = text.replace("[Desktop Entry]\n", "[Desktop Entry]\nHidden=true\n", 1)
+    path = os.path.join(mine, entry.file)
+    _write(path, text)
+    entry.path, entry.enabled = path, on

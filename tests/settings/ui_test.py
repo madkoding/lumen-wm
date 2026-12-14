@@ -1,0 +1,142 @@
+"""Builds every page of Lumen Settings and changes settings through its widgets."""
+import os, subprocess, sys, time, unittest
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import GLib, Gtk
+
+PREFIX = sys.argv[1]
+sys.path.insert(0, PREFIX + "/share/lumen-wm")
+import lumen_config, lumen_ui
+import lumen_pages
+
+CONF = os.environ["XDG_CONFIG_HOME"]
+RC = CONF + "/lumen/rc.xml"
+
+def spin(seconds=0.6):
+    end = time.time() + seconds
+    while time.time() < end:
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+        time.sleep(0.01)
+
+def calls():
+    try:
+        with open(os.environ["CALLS"]) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+errors = []
+sys.excepthook = lambda *a: errors.append(a[1])
+app = lumen_ui.App(lumen_config.Config(RC), lumen_pages.PAGES)
+app.window.show_all()
+spin()
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        del errors[:]
+
+    def tearDown(self):
+        self.assertEqual(errors, [])
+
+    def open(self, page):
+        app.show(page)
+        spin(0.3)
+        self.assertEqual(errors, [])
+        return app.widgets
+
+    def value(self, path):
+        spin()
+        return lumen_config.Config(RC).get(path)
+
+    def test_every_page_builds(self):
+        self.assertGreaterEqual(len(lumen_pages.PAGES), 16)
+        for page in lumen_pages.PAGES:
+            with self.subTest(page=page.id):
+                self.open(page.id)
+                self.assertEqual(errors, [], page.id)
+                self.assertEqual(app.failed, {}, page.id)
+                if os.environ.get("SHOTS"):
+                    subprocess.run(["import", "-window", "root", "%s/%s.png" % (os.environ["SHOTS"], page.id)])
+
+    def test_search_finds_a_page(self):
+        app.search.set_text("separ")
+        spin(0.2)
+        self.assertEqual(app.visible_pages(), ["windows"])
+        app.search.set_text("")
+
+    def test_gap_and_snap(self):
+        w = self.open("windows")
+        w["snap/gap"].set_value(14)
+        self.assertEqual(self.value("snap/gap"), "14")
+        w["snap/enabled"].set_active(False)
+        self.assertEqual(self.value("snap/enabled"), "no")
+
+    def test_window_manager_takes_the_desktops(self):
+        w = self.open("desktops")
+        w["desktops/number"].set_value(3)
+        spin(1.5)
+        out = subprocess.run(["xprop", "-root", "_NET_NUMBER_OF_DESKTOPS"], capture_output=True, text=True).stdout
+        self.assertEqual(out.split()[-1], "3")
+        w = app.widgets              # the page was made anew
+        w["names:0"].set_text("web")
+        w["names:0"].emit("activate")
+        spin(1.5)
+        out = subprocess.run(["xprop", "-root", "_NET_DESKTOP_NAMES"], capture_output=True, text=True).stdout
+        self.assertIn('"web"', out)
+
+    def test_window_theme(self):
+        w = self.open("appearance")
+        w["theme:Lumen-Nord"].clicked()
+        self.assertEqual(self.value("theme/name"), "Lumen-Nord")
+
+    def test_taskbar(self):
+        w = self.open("taskbar")
+        w["shelf/opacity"].set_value(40)
+        self.assertEqual(self.value("shelf/opacity"), "40")
+
+    def test_a_shortcut_that_is_taken(self):
+        self.open("shortcuts")
+        page = app.current
+        self.assertIn("A-F4", page.used_by("A-F4").key)
+        self.assertIsNone(page.used_by("W-C-S-F12"))
+
+    def test_shortcuts_read_like_keys(self):
+        w = self.open("shortcuts")
+        import lumen_pages_keys as k
+        self.assertEqual(k.pretty("C-A-Left"), "Ctrl + Alt + ←")
+        self.assertEqual(k.pretty("W-e"), "Super + E")
+        self.assertEqual(k.pretty("A-F4 x"), "Alt + F4, X")
+        self.assertEqual(w["key:0"].get_label(), "Ctrl + Alt + ←")
+        self.assertIn("izquierda", k.describe([("GoToDesktop", {"to": "left"})]))
+
+    def test_sound(self):
+        w = self.open("sound")
+        w["volume:38"].set_value(70)
+        spin()
+        self.assertIn("wpctl set-volume 38 0.70", calls())
+
+    def test_pointer_speed(self):
+        w = self.open("input")
+        w["pointer:speed"].set_value(5)
+        spin()
+        self.assertIn("xfconf-query -c pointers", calls())
+
+    def test_advanced_refuses_a_broken_file(self):
+        w = self.open("advanced")
+        before = open(RC).read()
+        w["raw"].get_buffer().set_text("<openbox_config>")
+        w["raw:save"].clicked()
+        spin(0.3)
+        self.assertEqual(open(RC).read(), before)
+
+    def test_undo(self):
+        w = self.open("windows")
+        w["snap/gap"].set_value(30)
+        spin()
+        app.undo()
+        self.assertEqual(open(RC).read(), app.cfg.opened)
+
+r = unittest.main(argv=["ui"], exit=False).result
+sys.exit(not r.wasSuccessful())

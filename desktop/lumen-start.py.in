@@ -46,7 +46,7 @@ FIRST = [["xfce4-terminal", "org.gnome.Terminal", "org.gnome.Console", "org.kde.
          ["org.xfce.mousepad", "org.gnome.TextEditor", "org.kde.kate", "geany", "featherpad"],
          ["com.valvesoftware.Steam", "steam"],
          ["xfce4-screenshooter", "org.flameshot.Flameshot", "org.gnome.Screenshot"],
-         ["xfce-settings-manager", "lxqt-config", "obconf"]]
+         ["lumen-settings", "xfce-settings-manager", "lxqt-config"]]
 
 
 def lock():

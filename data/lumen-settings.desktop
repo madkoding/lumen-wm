@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Lumen Settings
+Name[es]=Ajustes de Lumen
+Comment=Settings of the Lumen desktop
+Comment[es]=Ajustes del escritorio Lumen
+Exec=lumen-settings
+Icon=preferences-system
+Categories=Settings;DesktopSettings;
+StartupWMClass=Lumen-settings

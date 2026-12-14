@@ -1,0 +1,291 @@
+"""Input devices, sound, Bluetooth, power, notifications, startup, default
+applications and the raw file."""
+import os, threading
+
+from gi.repository import Gio, GLib, Gtk
+
+import lumen_system as sysm
+from lumen_pages_look import xf_get, xf_set
+from lumen_ui import CONF, Card, Page, _, box, label
+
+
+def number(text, default):
+    try:
+        return float(text)
+    except ValueError:
+        return default
+
+
+# ---- keyboard and mouse
+
+def input_devices(app, page):
+    if not app.need(page, "xfconf-query"):
+        return
+    card = Card(page, _("Mouse and touchpad"))
+    speed = number(xf_get("pointers", "/Default/Acceleration", "5"), 5)
+    card.row(_("Pointer speed"), app.slider("pointer:speed", speed, 1, 10, lambda v: (
+        xf_set("pointers", "/Default/Acceleration", "double", v), live_speed(v)), step=0.5))
+    card.row(_("Left-handed"), app.switch("pointer:left", xf_get("pointers", "/Default/RightHanded") == "false",
+                                          lambda v: (xf_set("pointers", "/Default/RightHanded", "bool", not v),
+                                                     sysm.run(["xmodmap", "-e", "pointer = %s 2 %s"
+                                                               % (("3", "1") if v else ("1", "3"))]))))
+    dbl = int(number(xf_get("xsettings", "/Net/DoubleClickTime", "400"), 400))
+    card.row(_("Double click time in applications (ms)"), app.number(
+        "pointer:double", dbl, 100, 2000, lambda v: xf_set("xsettings", "/Net/DoubleClickTime", "int", v)))
+    natural = xf_get("pointers", "/Default/ReverseScrolling") == "true"
+    card.row(_("Natural scrolling"), app.switch(
+        "pointer:natural", natural, lambda v: xf_set("pointers", "/Default/ReverseScrolling", "bool", v)))
+
+    card = Card(page, _("Keyboard"))
+    query = dict(line.split(":", 1) for line in (sysm.run(["setxkbmap", "-query"]) or "").splitlines() if ":" in line)
+
+    def layout(value):
+        xf_set("keyboard-layout", "/Default/XkbDisable", "bool", False)
+        xf_set("keyboard-layout", "/Default/XkbLayout", "string", value)
+        sysm.run(["setxkbmap", "-layout", value])
+
+    card.row(_("Layouts"), app.entry("keyboard:layout", query.get("layout", "").strip(), layout, 16),
+             _("Like es, us or latam; several separated by commas"))
+    delay = int(number(xf_get("keyboards", "/Default/KeyRepeat/Delay", "500"), 500))
+    rate = int(number(xf_get("keyboards", "/Default/KeyRepeat/Rate", "20"), 20))
+
+    def repeat(name, value):
+        xf_set("keyboards", "/Default/KeyRepeat/" + name, "int", value)
+
+    card.row(_("Wait before a key repeats (ms)"), app.number("keyboard:delay", delay, 100, 2000,
+                                                             lambda v: repeat("Delay", v)))
+    card.row(_("Repeats per second"), app.number("keyboard:rate", rate, 1, 100, lambda v: repeat("Rate", v)))
+    card.row(_("Num Lock on at start"), app.switch(
+        "keyboard:numlock", xf_get("keyboards", "/Default/Numlock") == "true",
+        lambda v: xf_set("keyboards", "/Default/Numlock", "bool", v)))
+
+
+def live_speed(value):
+    sysm.run(["xset", "m", "%d/10" % int(value * 10), "4"])
+
+
+# ---- sound
+
+def sound(app, page):
+    if not app.need(page, "wpctl"):
+        return
+    sinks, sources = sysm.parse_wpctl(sysm.run(["wpctl", "status"]) or "")
+
+    def default(ident):
+        sysm.run(["wpctl", "set-default", str(ident)])
+        app.refresh()
+
+    for title, streams, kind in ((_("Output"), sinks, "sink"), (_("Input"), sources, "source")):
+        card = Card(page, title)
+        if not streams:
+            card.row(_("No devices"))
+            continue
+        chosen = next((s.id for s in streams if s.default), streams[0].id)
+        card.row(_("Device"), app.combo(kind, [(str(s.id), s.name) for s in streams], str(chosen), default))
+        for s in streams:
+            volume = app.slider("volume:%d" % s.id, int(round(s.volume * 100)), 0, 150, lambda v, i=s.id: sysm.run(
+                ["wpctl", "set-volume", str(i), "%.2f" % (v / 100)]))
+            mute = app.switch("sound:%d" % s.id, not s.muted, lambda on, i=s.id: sysm.run(
+                ["wpctl", "set-mute", str(i), "0" if on else "1"]))
+            card.row(s.name, box(volume, mute, spacing=12))
+
+
+# ---- Bluetooth
+
+def in_background(work, done):
+    """work() away from the window, then done(result) back in it."""
+    threading.Thread(target=lambda: GLib.idle_add(done, work()), daemon=True).start()
+
+
+def bluetooth(app, page):
+    if not app.need(page, "bluetoothctl"):
+        return
+
+    def bt(*args, timeout=15):
+        return sysm.run(["bluetoothctl", *args], timeout)
+
+    status = label("", "hint", wrap=True)
+
+    def then(message, *commands, timeout=30):
+        status.set_text(message)
+
+        def work():
+            return all(bt(*c, timeout=timeout) is not None for c in commands)
+
+        def done(ok):
+            if app.page_id == "bluetooth":
+                if ok:
+                    app.build("bluetooth")
+                else:
+                    status.set_text(_("It did not work. Is the device on and in pairing mode?"))
+            return False
+
+        in_background(work, done)
+
+    card = Card(page, _("Bluetooth"))
+    powered = sysm.parse_info(bt("show") or "").get("Powered") == "yes"
+    card.row(_("On"), app.switch("bt:power", powered,
+                                 lambda v: then(_("Switching…"), ("power", "on" if v else "off"))))
+    card.row(_("Look for new devices"), app.button(
+        "bt:scan", _("Search (10 s)"),
+        lambda: then(_("Searching…"), ("--timeout", "10", "scan", "on"), timeout=20)))
+    page.pack_start(status, False, False, 0)
+
+    known = sysm.parse_devices(bt("devices") or "")
+    card = Card(page, _("Devices"))
+    if not known:
+        card.row(_("No devices"))
+    for address, name in known:
+        info = sysm.parse_info(bt("info", address) or "")
+        if info.get("Paired") != "yes":
+            buttons = box(app.button("bt:pair:" + address, _("Pair"), lambda a=address: then(
+                _("Pairing…"), ("pair", a), ("trust", a), ("connect", a))))
+            state = _("New")
+        else:
+            on = info.get("Connected") == "yes"
+            buttons = box(
+                app.button("bt:connect:" + address, _("Disconnect") if on else _("Connect"),
+                           lambda a=address, on=on: then(_("One moment…"), ("disconnect" if on else "connect", a))),
+                app.button("bt:forget:" + address, _("Forget"), lambda a=address: then(_("One moment…"), ("remove", a))))
+            state = _("Connected") if on else _("Paired")
+        card.row(name, buttons, state)
+
+
+# ---- power
+
+def power(app, page):
+    if not app.need(page, "xfconf-query"):
+        return
+    base = "/xfce4-power-manager/"
+
+    def minutes(prop, default, text, card):
+        value = int(number(xf_get("xfce4-power-manager", base + prop, str(default)), default))
+        card.row(text, app.number("power:" + prop, value, 0, 240,
+                                  lambda v: xf_set("xfce4-power-manager", base + prop, "int", v)))
+
+    card = Card(page, _("Screen (minutes, 0 = never)"))
+    minutes("blank-on-ac", 10, _("Blank the screen after"), card)
+    minutes("dpms-on-ac-sleep", 15, _("Put the monitors to sleep after"), card)
+    minutes("dpms-on-ac-off", 30, _("Turn the monitors off after"), card)
+
+    card = Card(page, _("Computer"))
+    minutes("inactivity-on-ac", 0, _("Suspend when idle after"), card)
+    button = xf_get("xfce4-power-manager", base + "power-button-action", "3")
+    card.row(_("Power button"), app.combo("power:button", [
+        ("0", _("Do nothing")), ("1", _("Suspend")), ("2", _("Hibernate")), ("3", _("Ask")),
+        ("4", _("Shut down"))], button,
+        lambda v: xf_set("xfce4-power-manager", base + "power-button-action", "uint", v)))
+    card.row(_("Now"), box(app.button("power:lock", _("Lock"), lambda: app.spawn(["dm-tool", "lock"])),
+                           app.button("power:suspend", _("Suspend"), lambda: app.spawn(["systemctl", "suspend"]))))
+
+
+# ---- notifications
+
+def notifications(app, page):
+    if not app.need(page, "lumen-notify"):
+        return
+    state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    quiet = '"dnd": true' in sysm._read(state + "/lumen-notify.json")
+    card = Card(page, _("Notifications"))
+    card.row(_("Do not disturb"), app.switch("notify:dnd", quiet,
+                                             lambda v: sysm.run(["lumen-notify", "--dnd", "on" if v else "off"])),
+             _("Only urgent ones show; the rest wait on the list"))
+    card.row(_("Mark applications with notifications on the taskbar"),
+             app.cfg_switch("shelf/notifications", app.cfg.flag("shelf/enabled")))
+    card.row(_("Try one"), app.button("notify:test", _("Send a test"), lambda: app.spawn(
+        ["notify-send", "-i", "preferences-system", _("Lumen Settings"), _("This is how a notification looks.")])))
+
+
+# ---- what starts with the session
+
+def startup(app, page):
+    mine = CONF + "/autostart"
+    dirs = [mine] + [d + "/autostart" for d in (os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(":")]
+    card = Card(page, _("Programs that start on their own"))
+    for entry in sysm.autostart_entries(dirs):
+        card.row(entry.name, app.switch("start:" + entry.file, entry.enabled,
+                                        lambda v, e=entry: sysm.set_autostart(e, v, mine)), entry.comment or None)
+
+    path = CONF + "/lumen/autostart"
+    card = Card(page, _("Lumen's start script"))
+    view = Gtk.TextView(monospace=True)
+    view.get_buffer().set_text(sysm._read(path))
+    scroll = Gtk.ScrolledWindow(height_request=260)
+    scroll.add(view)
+    card.add_wide(scroll)
+    app.remember("start:script", view)
+
+    def save():
+        buf = view.get_buffer()
+        sysm._write(path, buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False))
+
+    card.row(_("It runs at the next login"), app.button("start:save", _("Save"), save, suggested=True))
+
+
+# ---- default applications
+
+KINDS = [(_("Web browser"), ["x-scheme-handler/http", "x-scheme-handler/https", "text/html"]),
+         (_("Mail"), ["x-scheme-handler/mailto"]), (_("File manager"), ["inode/directory"]),
+         (_("Text editor"), ["text/plain"]), (_("Pictures"), ["image/png", "image/jpeg", "image/webp", "image/gif"]),
+         (_("Videos"), ["video/mp4", "video/x-matroska", "video/webm"]),
+         (_("Music"), ["audio/mpeg", "audio/flac", "audio/ogg"]), (_("PDF"), ["application/pdf"])]
+
+
+def defaults(app, page):
+    card = Card(page, _("Open with"))
+    for i, (text, types) in enumerate(KINDS):
+        apps = {a.get_id(): a for a in Gio.AppInfo.get_all_for_type(types[0]) if a.get_id()}
+        now = Gio.AppInfo.get_default_for_type(types[0], False)
+        current = now.get_id() if now and now.get_id() else ""
+
+        def choose(ident, apps=apps, types=types):
+            for kind in types:
+                if ident in apps:
+                    apps[ident].set_as_default_for_type(kind)
+
+        options = [(k, a.get_display_name()) for k, a in apps.items()]
+        if not current:
+            options.insert(0, ("", "—"))
+        card.row(text, app.combo("default:%d" % i, options, current, choose))
+
+
+# ---- the file itself
+
+def advanced(app, page):
+    page.pack_start(label(_("%s, for what has no control here. It is saved only if it is valid XML; "
+                            "the first change keeps a copy.") % app.cfg.path, "hint", wrap=True), False, False, 0)
+    view = Gtk.TextView(monospace=True)
+    view.get_buffer().set_text(app.cfg.text())
+    scroll = Gtk.ScrolledWindow(height_request=440)
+    scroll.add(view)
+    page.pack_start(scroll, True, True, 0)
+    app.remember("raw", view)
+
+    def save():
+        buf = view.get_buffer()
+        try:
+            app.cfg.set_text(buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False))
+        except ValueError as e:
+            status.set_text(_("Not saved, it is not valid: %s") % e)
+            return
+        status.set_text(_("Saved."))
+
+    status = label("", "hint", wrap=True)
+    page.pack_start(box(app.button("raw:save", _("Save"), save, suggested=True),
+                        app.button("raw:reload", _("Reload Lumen"), lambda: app.spawn(["lumen-wm", "--reconfigure"]))),
+                    False, False, 0)
+    page.pack_start(status, False, False, 0)
+
+
+PAGES = [
+    Page("input", _("Keyboard and mouse"), "input-keyboard",
+         _("pointer speed touchpad layout repeat scrolling numlock"), input_devices),
+    Page("sound", _("Sound"), "audio-volume-high", _("volume speakers microphone audio mute"), sound),
+    Page("bluetooth", _("Bluetooth"), "bluetooth", _("headphones devices pair"), bluetooth),
+    Page("power", _("Power"), "preferences-system-power", _("energy sleep suspend screen off lock"), power),
+    Page("notifications", _("Notifications"), "preferences-system-notifications",
+         _("do not disturb quiet"), notifications),
+    Page("startup", _("Startup programs"), "system-run", _("autostart login session"), startup),
+    Page("defaults", _("Default applications"), "applications-other", _("browser mail open with"), defaults),
+    Page("advanced", _("Advanced"), "text-x-generic", _("xml file rc raw edit"), advanced),
+]

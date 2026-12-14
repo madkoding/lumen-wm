@@ -1,0 +1,5 @@
+"""Every page of Lumen Settings, in the order of the sidebar."""
+import lumen_pages_keys, lumen_pages_look, lumen_pages_system, lumen_pages_wm
+
+PAGES = (lumen_pages_look.PAGES + lumen_pages_wm.PAGES + lumen_pages_keys.PAGES
+         + lumen_pages_system.PAGES)

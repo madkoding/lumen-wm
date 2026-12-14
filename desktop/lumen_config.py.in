@@ -1,0 +1,352 @@
+"""Lumen's rc.xml, read and changed in place: what is not touched, comments
+included, stays as it was written."""
+import os, shutil
+from xml.dom import minidom
+from xml.parsers.expat import ExpatError
+
+NS = "http://openbox.org/3.4/rc"
+# what tells an application rule's window apart; the rest of a rule are children
+MATCH = ("class", "name", "groupname", "groupclass", "role", "title", "type")
+
+
+def _kids(node, tag=None):
+    return [n for n in node.childNodes
+            if n.nodeType == n.ELEMENT_NODE and (tag is None or n.tagName == tag)]
+
+
+def _text(node):
+    return "".join(n.data for n in node.childNodes
+                   if n.nodeType in (n.TEXT_NODE, n.CDATA_SECTION_NODE)).strip()
+
+
+def _word(value):
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    return str(value)
+
+
+class Bind:
+    """A shortcut (key) or a mouse action (context, button, event)."""
+
+    def __init__(self, node, **what):
+        self.node = node
+        self.__dict__.update(what)
+
+    @property
+    def actions(self):
+        return [(a.getAttribute("name"), {p.tagName: _text(p) for p in _kids(a) if not _kids(p)})
+                for a in _kids(self.node, "action")]
+
+
+class Config:
+    def __init__(self, path, on_change=None):
+        self.path = path
+        self.on_change = on_change
+        with open(path, encoding="utf-8") as f:
+            self.opened = self.saved = f.read()
+        self.dom = self._parse(self.saved)
+
+    # ---- the file
+
+    @staticmethod
+    def _parse(text):
+        try:
+            dom = minidom.parseString(text.encode("utf-8"))
+        except ExpatError as e:
+            raise ValueError(str(e))
+        if dom.documentElement.tagName != "openbox_config":
+            raise ValueError("<openbox_config>")
+        return dom
+
+    def _serialise(self):
+        head = '<?xml version="1.0" encoding="UTF-8"?>\n'
+        return head + "".join(n.toxml() + "\n" for n in self.dom.childNodes)
+
+    def _write(self, text):
+        if text == self.saved:
+            return
+        backup = self.path + ".antes-ajustes"
+        if not os.path.exists(backup):
+            shutil.copy2(self.path, backup)
+        real = os.path.realpath(self.path)
+        with open(real + ".new", "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(real + ".new", real)
+        self.saved = text
+        if self.on_change:
+            self.on_change()
+
+    def save(self):
+        self._write(self._serialise())
+
+    def text(self):
+        return self.saved
+
+    def set_text(self, text):
+        dom = self._parse(text)
+        self.dom = dom
+        self._write(text)
+
+    def changed(self):
+        return self.saved != self.opened
+
+    def undo(self):
+        """Back to how the file was when it was opened."""
+        self.set_text(self.opened)
+
+    # ---- nodes
+
+    def _find(self, path, make=False):
+        node = self.dom.documentElement
+        depth = 1
+        for tag in path.split("/"):
+            found = _kids(node, tag)
+            if found:
+                node = found[0]
+            elif make:
+                node = self._add(node, self.dom.createElement(tag), depth)
+            else:
+                return None
+            depth += 1
+        return node
+
+    def _add(self, parent, child, depth):
+        """Appends on a line of its own, indented."""
+        tail = parent.lastChild
+        if tail is not None and tail.nodeType == tail.TEXT_NODE and not tail.data.strip():
+            parent.removeChild(tail)
+        parent.appendChild(self.dom.createTextNode("\n" + "  " * depth))
+        parent.appendChild(child)
+        parent.appendChild(self.dom.createTextNode("\n" + "  " * (depth - 1)))
+        return child
+
+    def _depth(self, node):
+        depth = 0
+        while node.parentNode is not None and node is not self.dom.documentElement:
+            node = node.parentNode
+            depth += 1
+        return depth
+
+    def _put(self, node, value):
+        for n in list(node.childNodes):
+            node.removeChild(n)
+        if value != "":
+            node.appendChild(self.dom.createTextNode(value))
+
+    def _drop(self, node):
+        parent = node.parentNode
+        before = node.previousSibling
+        if before is not None and before.nodeType == before.TEXT_NODE and not before.data.strip():
+            parent.removeChild(before)
+        parent.removeChild(node)
+
+    def _element(self, tag, values, depth):
+        node = self.dom.createElement(tag)
+        for key, value in values.items():
+            child = self.dom.createElement(key)
+            self._put(child, _word(value))
+            self._add(node, child, depth + 1)
+        return node
+
+    # ---- values
+
+    def get(self, path, default=""):
+        node = self._find(path)
+        return default if node is None else _text(node)
+
+    def flag(self, path, default=False):
+        word = self.get(path).lower()
+        return default if not word else word in ("yes", "true", "on", "1")
+
+    def set(self, path, value):
+        value = _word(value)
+        node = self._find(path)
+        if node is None:
+            node = self._find(path, make=True)
+        elif _text(node) == value:
+            return
+        self._put(node, value)
+        self.save()
+
+    def _font_node(self, place):
+        theme = self._find("theme", make=True)
+        for font in _kids(theme, "font"):
+            if font.getAttribute("place") == place:
+                return font
+        font = self.dom.createElement("font")
+        font.setAttribute("place", place)
+        return self._add(theme, font, 2)
+
+    def font(self, place):
+        node = self._font_node(place) if self._find("theme") is not None else None
+        values = {n.tagName: _text(n) for n in _kids(node)} if node is not None else {}
+        size = values.get("size", "")
+        return (values.get("name", "Sans"), int(size) if size.isdigit() else 8,
+                values.get("weight", "normal").lower())
+
+    def set_font(self, place, name, size, weight):
+        node = self._font_node(place)
+        for tag, value in (("name", name), ("size", size), ("weight", weight)):
+            found = _kids(node, tag)
+            child = found[0] if found else self._add(node, self.dom.createElement(tag), 3)
+            self._put(child, _word(value))
+        self.save()
+
+    # ---- lists
+
+    def names(self):
+        node = self._find("desktops/names")
+        return [_text(n) for n in _kids(node, "name")] if node is not None else []
+
+    def set_names(self, names):
+        node = self._find("desktops/names", make=True)
+        for n in _kids(node, "name"):
+            self._drop(n)
+        for name in names:
+            child = self.dom.createElement("name")
+            self._put(child, name)
+            self._add(node, child, 3)
+        self.save()
+
+    def records(self, path, tag):
+        node = self._find(path)
+        if node is None:
+            return []
+        return [{n.tagName: _text(n) for n in _kids(r)} for r in _kids(node, tag)]
+
+    def set_records(self, path, tag, records):
+        node = self._find(path, make=True)
+        depth = self._depth(node) + 1
+        for n in _kids(node, tag):
+            self._drop(n)
+        for record in records:
+            self._add(node, self._element(tag, record, depth), depth)
+        self.save()
+
+    # ---- shortcuts and mouse actions
+
+    def keybinds(self):
+        found = []
+
+        def walk(node, keys):
+            for bind in _kids(node, "keybind"):
+                chain = keys + [bind.getAttribute("key")]
+                if _kids(bind, "keybind"):
+                    walk(bind, chain)
+                else:
+                    found.append(Bind(bind, key=" ".join(chain)))
+
+        keyboard = self._find("keyboard")
+        if keyboard is not None:
+            walk(keyboard, [])
+        return found
+
+    def set_key(self, bind, key):
+        bind.node.setAttribute("key", key)
+        bind.key = key
+        self.save()
+
+    def add_keybind(self, key, actions):
+        node = self.dom.createElement("keybind")
+        node.setAttribute("key", key)
+        self._add(self._find("keyboard", make=True), node, 2)
+        bind = Bind(node, key=key)
+        self.set_actions(bind, actions)
+        return bind
+
+    def mousebinds(self):
+        mouse = self._find("mouse")
+        if mouse is None:
+            return []
+        return [Bind(b, context=c.getAttribute("name"), button=b.getAttribute("button"),
+                     event=b.getAttribute("action"))
+                for c in _kids(mouse, "context") for b in _kids(c, "mousebind")]
+
+    def add_mousebind(self, context, button, event, actions):
+        mouse = self._find("mouse", make=True)
+        for found in _kids(mouse, "context"):
+            if found.getAttribute("name") == context:
+                break
+        else:
+            found = self.dom.createElement("context")
+            found.setAttribute("name", context)
+            self._add(mouse, found, 2)
+        node = self.dom.createElement("mousebind")
+        node.setAttribute("button", button)
+        node.setAttribute("action", event)
+        self._add(found, node, 3)
+        bind = Bind(node, context=context, button=button, event=event)
+        self.set_actions(bind, actions)
+        return bind
+
+    def set_actions(self, bind, actions):
+        depth = self._depth(bind.node) + 1
+        for n in _kids(bind.node, "action"):
+            self._drop(n)
+        for name, params in actions:
+            node = self._element("action", params, depth)
+            node.setAttribute("name", name)
+            self._add(bind.node, node, depth)
+        self.save()
+
+    def actions_xml(self, bind):
+        return "\n".join(a.toxml() for a in _kids(bind.node, "action"))
+
+    def set_actions_xml(self, bind, xml):
+        try:
+            new = minidom.parseString(("<x>%s</x>" % xml).encode("utf-8")).documentElement
+        except ExpatError as e:
+            raise ValueError(str(e))
+        nodes = _kids(new)
+        if any(n.tagName != "action" or not n.getAttribute("name") for n in nodes):
+            raise ValueError('<action name="…">')
+        depth = self._depth(bind.node) + 1
+        for n in _kids(bind.node, "action"):
+            self._drop(n)
+        for n in nodes:
+            self._add(bind.node, self.dom.importNode(n, True), depth)
+        self.save()
+
+    def remove(self, bind):
+        self._drop(bind.node)
+        self.save()
+
+    # ---- application rules
+
+    def rules(self):
+        node = self._find("applications")
+        if node is None:
+            return []
+        rules = []
+        for app in _kids(node, "application"):
+            rule = {k: app.getAttribute(k) for k in MATCH if app.hasAttribute(k)}
+            rule.update({n.tagName: _text(n) for n in _kids(app) if not _kids(n)})
+            rules.append(rule)
+        return rules
+
+    def set_rules(self, rules):
+        """Changes the rules one by one, by position: what a rule holds that
+        is not a plain value stays."""
+        node = self._find("applications", make=True)
+        apps = _kids(node, "application")
+        for app in apps[len(rules):]:
+            self._drop(app)
+        for i, rule in enumerate(rules):
+            if i < len(apps):
+                app = apps[i]
+            else:
+                app = self._add(node, self.dom.createElement("application"), 2)
+            for key in MATCH:
+                if rule.get(key):
+                    app.setAttribute(key, rule[key])
+                elif app.hasAttribute(key):
+                    app.removeAttribute(key)
+            for child in _kids(app):
+                if not _kids(child) and child.tagName not in rule:
+                    self._drop(child)
+            for key, value in rule.items():
+                if key not in MATCH:
+                    found = _kids(app, key)
+                    child = found[0] if found else self._add(app, self.dom.createElement(key), 3)
+                    self._put(child, _word(value))
+        self.save()

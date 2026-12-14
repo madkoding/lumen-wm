@@ -545,11 +545,15 @@ tools.set('localedir', localedir)
 tools.set('themedir', themedir.startswith('/') ? themedir : prefix / themedir)
 pkgdatadir = get_option('datadir') / meson.project_name()
 tools.set('pkgdatadir', prefix / pkgdatadir)
-foreach m : ['lumen_theme', 'lumen_tray', 'lumen_markup']
+tools.set('sysconfdir', prefix / get_option('sysconfdir'))
+foreach m : ['lumen_theme', 'lumen_tray', 'lumen_markup', 'lumen_config', 'lumen_system', 'lumen_ui',
+             'lumen_pages', 'lumen_pages_look', 'lumen_pages_wm', 'lumen_pages_keys', 'lumen_pages_system']
   configure_file(input: 'desktop' / m + '.py.in', output: m + '.py',
                  configuration: tools, install_dir: pkgdatadir)
 endforeach
-foreach t : ['lumen-start', 'lumen-wallpaper', 'lumen-notify']
+install_data('data/lumen-settings.desktop',
+             install_dir: get_option('datadir') / 'applications')
+foreach t : ['lumen-start', 'lumen-wallpaper', 'lumen-notify', 'lumen-settings']
   configure_file(input: 'desktop' / t + '.py.in', output: t,
                  configuration: tools, install_dir: bindir,
                  install_mode: 'rwxr-xr-x')
