@@ -5,7 +5,7 @@
 #   tests/shelf/run.sh [PREFIX]
 #
 # PREFIX is where Lumen is installed (default /usr/local). Needs Xvfb, picom,
-# hsetroot, xdotool, xwininfo and ImageMagick.
+# hsetroot, xdotool and ImageMagick.
 set -u
 PREFIX=${1:-/usr/local}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -53,8 +53,8 @@ config 50
 "$PREFIX/bin/lumen-wm" --config-file "$WORK/rc.xml" 2>/dev/null &
 wait_backs 2; ok $? "a backdrop behind each island"
 set -- $(backs | while read -r w; do
-             xwininfo -id "$w" | awk '/Absolute upper-left X/{x=$4}
-                 /Absolute upper-left Y/{y=$4} /Height/{print x, y, $2}'
+             (eval "$(xdotool getwindowgeometry --shell "$w")"
+              echo "$X $Y $HEIGHT")
          done | sort -n | head -1)
 [ "${3:-0}" = 56 ]; ok $? "as tall as the island"
 x=$((${1:-0} + 30)) y=$((${2:-0} + 3))
