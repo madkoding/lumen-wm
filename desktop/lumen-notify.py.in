@@ -3,12 +3,14 @@
 
 Serves org.freedesktop.Notifications. Needs Python's GObject introspection and
 GTK 3, and X11."""
-import gettext, sys
+import gettext, os, sys
+from urllib.parse import unquote, urlparse
 
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 sys.path.insert(0, "@pkgdatadir@")
 from lumen_theme import theme
@@ -18,7 +20,9 @@ _ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
 NAME = "org.freedesktop.Notifications"
 PATH = "/org/freedesktop/Notifications"
 MARGIN, WIDTH, TIMEOUT = 22, 360, 5000
-GAP, SHOWN, SLIDE, TICK = 10, 4, 180, 50
+GAP, SHOWN, SLIDE, TICK, ICON = 10, 4, 180, 50, 40
+# hints that name a card, so a new notification takes its place
+SYNC = ("x-canonical-private-synchronous", "x-dunst-stack-tag")
 EXPIRED, DISMISSED, CLOSED = 1, 2, 3
 
 IFACE = """<node><interface name="org.freedesktop.Notifications">
@@ -49,6 +53,9 @@ window.notify { background: transparent; }
 .notify button:hover { background: alpha(%(fg)s,.09); }
 .notify .card.critical { border: 2px solid %(accent)s; }
 .notify progressbar { margin-top: 6px; }
+.notify .action { background: alpha(%(fg)s,.07); padding: 5px 8px; margin-top: 6px; }
+.notify .action:hover { background: %(accent)s; }
+.notify .action:hover label { color: %(on)s; }
 .notify progressbar trough { min-height: 3px; background: alpha(%(fg)s,.12); border: none; border-radius: 2px;
   box-shadow: none; }
 .notify progressbar progress { min-height: 3px; background: %(accent)s; border: none; border-radius: 2px;
@@ -73,15 +80,58 @@ def label(css, lines):
     return w
 
 
+def scaled(pixbuf):
+    k = ICON / max(pixbuf.get_width(), pixbuf.get_height())
+    return pixbuf.scale_simple(max(1, round(pixbuf.get_width() * k)), max(1, round(pixbuf.get_height() * k)),
+                               GdkPixbuf.InterpType.BILINEAR)
+
+
+def raw_image(data):
+    """A pixbuf from an image-data hint, or None if its numbers don't add up."""
+    try:
+        w, h, stride, alpha, bits, channels, pixels = data
+        if (bits != 8 or channels != (4 if alpha else 3) or w < 1 or h < 1 or stride < w * channels
+                or len(pixels) < (h - 1) * stride + w * channels):
+            return None
+        return GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(bytes(pixels)), GdkPixbuf.Colorspace.RGB,
+                                               alpha, bits, w, h, stride)
+    except (TypeError, ValueError):
+        return None
+
+
+def picture(app_icon, hints):
+    """The image of a notification: its pixels, its file, its icon's name."""
+    pixels = raw_image(hints.get("image-data") or hints.get("image_data") or hints.get("icon_data"))
+    if pixels:
+        return scaled(pixels)
+    theme_ = Gtk.IconTheme.get_default()
+    for name in (hints.get("image-path"), app_icon, hints.get("desktop-entry"), "dialog-information"):
+        if not isinstance(name, str) or not name:
+            continue
+        if name.startswith("file://"):
+            name = unquote(urlparse(name).path)
+        try:
+            if os.path.isabs(name):
+                return GdkPixbuf.Pixbuf.new_from_file_at_scale(name, ICON, ICON, True)
+            if theme_.has_icon(name):
+                return scaled(theme_.load_icon(name, ICON, Gtk.IconLookupFlags.FORCE_SIZE))
+        except GLib.Error:
+            pass
+    return None
+
+
 class Card(Gtk.Window):
     def __init__(self, server, nid):
         # a popup: the window manager leaves it alone and it never takes the focus
         super().__init__(type=Gtk.WindowType.POPUP)
         self.server, self.nid, self.timer = server, nid, None
+        self.tag, self.default, self.resident = None, False, False
         self.timeout = self.left = 0        # ms; 0 stays until closed
         self.hovered = False
         self.spot, self.slid = None, 1.0    # where it goes, and how far it has slid in
-        self.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        self.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK |
+                        Gdk.EventMask.BUTTON_RELEASE_MASK)
+        self.connect("button-release-event", self.clicked)
         self.connect("enter-notify-event", self.hover, True)
         self.connect("leave-notify-event", self.hover, False)
         self.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
@@ -94,23 +144,33 @@ class Card(Gtk.Window):
         box = self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         box.get_style_context().add_class("card")
         box.set_size_request(WIDTH + 2 * MARGIN, -1)      # CSS margins count in the request
+        top = Gtk.Box(spacing=12)
+        self.icon = Gtk.Image(valign=Gtk.Align.START, no_show_all=True)
+        top.pack_start(self.icon, False, False, 0)
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        top.pack_start(column, True, True, 0)
+        box.pack_start(top, False, False, 0)
         head = Gtk.Box(spacing=8)
         self.app = label("dim", 1)
         head.pack_start(self.app, True, True, 0)
-        now = Gtk.Label(label=_("now"))
+        now = Gtk.Label(label=_("now"), halign=Gtk.Align.END, hexpand=True)
         now.get_style_context().add_class("dim")
         head.pack_start(now, False, False, 0)
         x = Gtk.Button(tooltip_text=_("Close"))
         x.add(Gtk.Image.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU))
         x.connect("clicked", lambda *__: server.close(nid, DISMISSED))
         head.pack_start(x, False, False, 0)
-        box.pack_start(head, False, False, 0)
+        column.pack_start(head, False, False, 0)
         self.summary = label("summary", 2)
-        box.pack_start(self.summary, False, False, 0)
+        column.pack_start(self.summary, False, False, 0)
         self.body = label("body", 4)
-        box.pack_start(self.body, False, False, 0)
-        self.bar = Gtk.ProgressBar(no_show_all=True)
+        column.pack_start(self.body, False, False, 0)
+        self.level = Gtk.ProgressBar(no_show_all=True)      # volume, brightness
+        box.pack_start(self.level, False, False, 0)
+        self.bar = Gtk.ProgressBar(no_show_all=True)        # the time left
         box.pack_start(self.bar, False, False, 0)
+        self.actions = Gtk.Box(spacing=6, homogeneous=True, no_show_all=True)
+        box.pack_start(self.actions, False, False, 0)
         self.add(box)
         box.show_all()
 
@@ -121,6 +181,16 @@ class Card(Gtk.Window):
             w.set_visible(bool(text))
         self.body.set_markup(markup(n["body"]))
         self.body.set_visible(bool(n["body"]))
+        hints = n["hints"]
+        self.resident = bool(hints.get("resident"))
+        image = picture(n["icon"], hints)
+        self.icon.set_from_pixbuf(image)
+        self.icon.set_visible(image is not None)
+        value = hints.get("value")
+        if isinstance(value, int):
+            self.level.set_fraction(min(100, max(0, value)) / 100)
+        self.level.set_visible(isinstance(value, int))
+        self.set_actions(n["actions"])
         style = self.box.get_style_context()
         if n["urgency"] == 2:
             style.add_class("critical")
@@ -132,6 +202,31 @@ class Card(Gtk.Window):
         self.bar.set_visible(self.timeout > 0)
         if self.get_visible() and not self.hovered:
             self.resume()
+
+    def set_actions(self, actions):
+        """actions is key, text, key, text...; "default" is a click on the card."""
+        for child in self.actions.get_children():
+            child.destroy()
+        self.default = False
+        for key, text in zip(actions[::2], actions[1::2]):
+            if key == "default":
+                self.default = True
+                continue
+            button = Gtk.Button()
+            button.add(label("action-text", 1))
+            button.get_child().set_text(text)
+            button.get_child().set_xalign(.5)
+            button.get_child().show()
+            button.get_style_context().add_class("action")
+            button.connect("clicked", lambda __, key=key: self.server.invoke(self.nid, key))
+            button.show()
+            self.actions.pack_start(button, True, True, 0)
+        self.actions.set_visible(bool(self.actions.get_children()))
+
+    def clicked(self, __, event):
+        if event.button == 1 and self.default:
+            self.server.invoke(self.nid, "default")
+        return False
 
     # ---- time
 
@@ -221,15 +316,27 @@ class Server:
         invocation.return_value(out)
 
     def notify(self, app, replaces, icon, summary, body, actions, hints, timeout):
-        self.last += 1
-        nid = self.last
+        tag = next(((app, str(hints[h])) for h in SYNC if h in hints), None)
+        nid = replaces or next((i for i, c in self.cards.items() if tag and c.tag == tag), 0)
+        if not nid:
+            self.last += 1
+            while self.last in self.cards:
+                self.last += 1
+            nid = self.last
         self.css.load_from_data((CSS % theme()).encode())    # the theme of this moment
-        card = self.cards[nid] = Card(self, nid)
-        card.update({"app": app, "summary": summary, "body": body,
-                     "timeout": TIMEOUT if timeout < 0 else timeout,
-                     "urgency": hints.get("urgency", 1)})
+        card = self.cards.get(nid) or Card(self, nid)
+        self.cards[nid] = card
+        card.tag = tag
+        card.update({"app": app, "icon": icon, "summary": summary, "body": body, "actions": actions, "hints": hints,
+                     "timeout": TIMEOUT if timeout < 0 else timeout, "urgency": hints.get("urgency", 1)})
         self.restack()
         return nid
+
+    def invoke(self, nid, key):
+        self.bus.emit_signal(None, PATH, NAME, "ActionInvoked", GLib.Variant("(us)", (nid, key)))
+        card = self.cards.get(nid)
+        if card and not card.resident:
+            self.close(nid, DISMISSED)
 
     def restack(self):
         """The oldest on top; the ones over SHOWN wait their turn."""

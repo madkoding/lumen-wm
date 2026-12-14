@@ -70,7 +70,6 @@ gone() { [ -z "$(win "$1")" ]; }
 # geo SUMMARY X|Y|WIDTH|HEIGHT
 geo() { xdotool getwindowgeometry --shell "$(win "$1")" | sed -n "s/^$2=//p"; }
 closed() { grep -q "NotificationClosed (uint32 $1, uint32 $2)" "$WORK/signals"; }
-close_all() { local i; for i in $(seq 1 ${last:-0}); do call CloseNotification "$i" >/dev/null; done; sleep 0.3; }
 daemon() {
     lumen-notify >>"$WORK/log" 2>&1 &
     DAEMON=$!
@@ -148,6 +147,49 @@ u=$(send Urgent "" 700 "" "{'urgency': <byte 2>}")
 until_ shown Urgent; sleep 1.5
 shown Urgent; ok $? "a critical one does not expire"
 call CloseNotification "$u" >/dev/null; until_ gone Urgent
+
+invoked() { grep -q "ActionInvoked (uint32 $1, '$2')" "$WORK/signals"; }
+shut() { call CloseNotification "$1" >/dev/null; until_ gone "$2"; }
+
+v=$(send Act "" 0 "['open', 'Open']")
+until_ shown Act; sleep 0.5
+xdotool mousemove $(($(geo Act X) + 202)) $(($(geo Act Y) + $(geo Act HEIGHT) - 50)) click 1
+until_ invoked "$v" open && until_ closed "$v" 2; ok $? "a button signals its action and closes"
+
+w=$(send Default "a body" 0 "['default', 'Show']")
+until_ shown Default; sleep 0.5
+xdotool mousemove $(($(geo Default X) + 150)) $(($(geo Default Y) + 75)) click 1
+until_ invoked "$w" default; ok $? "clicking the card signals default"
+until_ gone Default
+
+away
+x=$(send Old "" 0)
+until_ shown Old; id=$(win Old)
+y=$(send New "" 0 "" "" "$x")
+until_ shown New; [ "$y" = "$x" ] && [ "$(win New)" = "$id" ]; ok $? "replaces_id updates the same window"
+shut "$x" New
+z=$(send Unknown "" 0 "" "" 900)
+until_ shown Unknown; [ "$z" = 900 ]; ok $? "an unknown replaces_id makes a card with that id"
+shut 900 Unknown
+
+sync="{'x-canonical-private-synchronous': <'volume'>}"
+x=$(send Quiet "" 0 "" "$sync"); until_ shown Quiet; id=$(win Quiet); low=$(geo Quiet HEIGHT)
+y=$(send Loud "" 0 "" "$sync"); until_ shown Loud
+[ "$y" = "$x" ] && [ "$(win Loud)" = "$id" ]; ok $? "the same synchronous hint reuses the card"
+shut "$x" Loud
+
+x=$(send Level "" 0 "" "{'value': <150>}"); until_ shown Level; sleep 0.3
+[ "$(geo Level HEIGHT)" -gt "$low" ] && kill -0 $DAEMON; ok $? "a value draws a level bar, even out of range"
+shut "$x" Level
+
+x=$(send NoIcon "" 0 "" "" 0 /no/such/icon.png); until_ shown NoIcon; ok $? "a missing icon is no error"
+shut "$x" NoIcon
+x=$(send Pixels "" 0 "" "{'image-data': <(2, 2, 6, false, 8, 3, [byte 255,0,0,0,255,0,0,0,255,9,9,9])>}")
+until_ shown Pixels && kill -0 $DAEMON; ok $? "an image sent as pixels is shown"
+shut "$x" Pixels
+x=$(send Short "" 0 "" "{'image-data': <(64, 64, 192, false, 8, 3, [byte 1])>}")
+until_ shown Short && kill -0 $DAEMON; ok $? "and truncated pixels are no error"
+shut "$x" Short
 
 timeout 10 lumen-notify >"$WORK/second" 2>&1
 [ $? = 1 ] && [ -s "$WORK/second" ]; ok $? "a second daemon exits 1 and says why"
