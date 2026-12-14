@@ -365,6 +365,7 @@ static struct {
     gboolean         shown;
     gint             wx, wy, ww, wh;
     gint             dock_x, dock_w, status_x, status_w, island_y;
+    gboolean         show_net;   /* the wifi glyph has something to tell */
     GArray          *tiles;      /* Tile, the dock's app tiles */
     GHashTable      *pin_icons;  /* ObShelfPin* -> RrImage* (or NULL) */
     gint             hover;      /* -1 nothing, 0 the apps tile, n the nth app */
@@ -845,12 +846,37 @@ static void battery_poll(void)
     if (dir) g_dir_close(dir);
 }
 
+/* Whether the machine has a wireless card. Where the kernel doesn't tell
+   (no sysfs), assume it does. */
+static gboolean have_wifi(void)
+{
+    GDir *dir = g_dir_open("/sys/class/net", 0, NULL);
+    const gchar *name;
+    gboolean found = FALSE;
+
+    if (!dir) return TRUE;
+    while (!found && (name = g_dir_read_name(dir))) {
+        gchar *p = g_build_filename("/sys/class/net", name, "wireless", NULL);
+        found = g_file_test(p, G_FILE_TEST_IS_DIR);
+        g_free(p);
+    }
+    g_dir_close(dir);
+    return found;
+}
+
+/* A network list from rc.xml always shows; the default one needs a card */
+static void net_poll(void)
+{
+    S.show_net = config_shelf_network && config_shelf_network->list &&
+        (!config_shelf_network->fallback || have_wifi());
+}
+
 /* A column of the status island: the glyph, and under it a value when the
    config can tell one. Wider when there are values to show. */
 static gint col_w(void)
 {
     return config_shelf_battery ||
-           (config_shelf_network && config_shelf_network->list) ||
+           S.show_net ||
            (config_shelf_volume && config_shelf_volume->level) ?
            34 : GLYPH + GLYPH_GAP;
 }
@@ -931,7 +957,9 @@ static void layout(void)
     if (n) S.dock_w += DIVIDER_W + n * TILE + (n - 1) * TILE_GAP;
     layout_islands();
     battery_poll();
-    S.status_w = 2 * PAD + CLOCK_W + DIVIDER_W + battery_w() + 3 * col_w();
+    net_poll();
+    S.status_w = 2 * PAD + CLOCK_W + DIVIDER_W + battery_w() +
+        (S.show_net ? 3 : 2) * col_w();
     row_w = S.dock_w + ISLAND_GAP + S.status_w;
     if (S.media_w) row_w += ISLAND_GAP + S.media_w;
     if (S.weather_w) row_w += ISLAND_GAP + S.weather_w;
@@ -1336,11 +1364,14 @@ static void paint(void)
                          0.7);
             gx += cw;
         }
-        glyph_wifi(cr, gx + (cw - GLYPH) / 2.0, nt ? gy_text : gy_bare, m->ink);
-        if (nt)
-            centred_text(cr, nt, 10, PANGO_WEIGHT_MEDIUM, gx + cw / 2.0, y + 38,
-                         m->ink, 0.7);
-        gx += cw;
+        if (S.show_net) {
+            glyph_wifi(cr, gx + (cw - GLYPH) / 2.0, nt ? gy_text : gy_bare,
+                       m->ink);
+            if (nt)
+                centred_text(cr, nt, 10, PANGO_WEIGHT_MEDIUM, gx + cw / 2.0,
+                             y + 38, m->ink, 0.7);
+            gx += cw;
+        }
         glyph_volume(cr, gx + (cw - GLYPH) / 2.0, vt ? gy_text : gy_bare,
                      m->ink);
         if (vt)
@@ -1813,8 +1844,8 @@ static gint hit(gint x, gint y)
             if (x >= gx && x < gx + cw) return HIT_BATT;
             gx += cw;
         }
-        for (i = 0; i < 3; ++i)
-            if (x >= gx + i * cw && x < gx + (i + 1) * cw)
+        for (i = S.show_net ? 0 : 1; i < 3; ++i, gx += cw)
+            if (x >= gx && x < gx + cw)
                 return HIT_NET - i;
     }
     if (y < S.island_y + PAD || y >= S.island_y + PAD + TILE) return -1;

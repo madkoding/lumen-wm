@@ -1129,6 +1129,7 @@ static void parse_shelf_system(xmlNodePtr node)
         ObShelfNetwork *w = g_slice_new0(ObShelfNetwork);
         w->list = g_strdup(SHELF_NETWORK_LIST);
         w->connect = g_strdup("nmcli dev wifi connect %s");
+        w->fallback = TRUE;
         config_shelf_network = w;
     }
     if ((n = obt_xml_find_node(node, "volume"))) {
