@@ -1,0 +1,180 @@
+#!/usr/bin/python3 -I
+"""lumen-notify: Lumen's notifications, in the start menu's look.
+
+Serves org.freedesktop.Notifications. Needs Python's GObject introspection and
+GTK 3, and X11."""
+import gettext, sys
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango
+
+sys.path.insert(0, "@pkgdatadir@")
+from lumen_theme import theme
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+
+NAME = "org.freedesktop.Notifications"
+PATH = "/org/freedesktop/Notifications"
+MARGIN, WIDTH, TIMEOUT = 22, 360, 5000
+EXPIRED, DISMISSED, CLOSED = 1, 2, 3
+
+IFACE = """<node><interface name="org.freedesktop.Notifications">
+<method name="Notify">
+  <arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="in"/>
+  <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="as" direction="in"/>
+  <arg type="a{sv}" direction="in"/><arg type="i" direction="in"/><arg type="u" direction="out"/>
+</method>
+<method name="CloseNotification"><arg type="u" direction="in"/></method>
+<method name="GetCapabilities"><arg type="as" direction="out"/></method>
+<method name="GetServerInformation">
+  <arg type="s" direction="out"/><arg type="s" direction="out"/>
+  <arg type="s" direction="out"/><arg type="s" direction="out"/>
+</method>
+<signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
+<signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
+</interface></node>"""
+
+CSS = """
+window.notify { background: transparent; }
+.notify .card { background: %(bg)s; color: %(fg)s; border: 1px solid %(border)s; border-radius: 16px;
+  box-shadow: 0 8px 20px rgba(0,0,0,.45); margin: 22px; padding: 12px 14px 14px; }
+.notify label { color: %(fg)s; text-shadow: none; }
+.notify .dim { opacity: .6; font-size: 90%%; }
+.notify .summary { font-weight: bold; }
+.notify button { background: none; border: none; box-shadow: none; color: %(fg)s; border-radius: 10px;
+  padding: 2px 4px; min-width: 0; min-height: 0; -gtk-icon-shadow: none; outline: none; }
+.notify button:hover { background: alpha(%(fg)s,.09); }
+"""
+
+
+def markup(text):
+    """The text as Pango markup: as it came if it is well formed, else literally."""
+    try:
+        Pango.parse_markup(text, -1, "\0")
+        return text
+    except GLib.Error:
+        return GLib.markup_escape_text(text)
+
+
+def label(css, lines):
+    """A label that wraps inside the card's width and ends in an ellipsis."""
+    w = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, lines=lines,
+                  ellipsize=Pango.EllipsizeMode.END, max_width_chars=1, hexpand=True, no_show_all=True)
+    w.get_style_context().add_class(css)
+    return w
+
+
+class Card(Gtk.Window):
+    def __init__(self, server, nid):
+        # a popup: the window manager leaves it alone and it never takes the focus
+        super().__init__(type=Gtk.WindowType.POPUP)
+        self.server, self.nid, self.timer = server, nid, None
+        self.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
+        visual = self.get_screen().get_rgba_visual()
+        if visual:
+            self.set_visual(visual)
+        self.set_app_paintable(True)
+        self.get_style_context().add_class("notify")
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.get_style_context().add_class("card")
+        box.set_size_request(WIDTH + 2 * MARGIN, -1)      # CSS margins count in the request
+        head = Gtk.Box(spacing=8)
+        self.app = label("dim", 1)
+        head.pack_start(self.app, True, True, 0)
+        now = Gtk.Label(label=_("now"))
+        now.get_style_context().add_class("dim")
+        head.pack_start(now, False, False, 0)
+        x = Gtk.Button(tooltip_text=_("Close"))
+        x.add(Gtk.Image.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU))
+        x.connect("clicked", lambda *__: server.close(nid, DISMISSED))
+        head.pack_start(x, False, False, 0)
+        box.pack_start(head, False, False, 0)
+        self.summary = label("summary", 2)
+        box.pack_start(self.summary, False, False, 0)
+        self.body = label("body", 4)
+        box.pack_start(self.body, False, False, 0)
+        self.add(box)
+        box.show_all()
+
+    def update(self, n):
+        self.set_title("lumen-notify: " + n["summary"])
+        for w, text in ((self.app, n["app"]), (self.summary, n["summary"])):
+            w.set_text(text)
+            w.set_visible(bool(text))
+        self.body.set_markup(markup(n["body"]))
+        self.body.set_visible(bool(n["body"]))
+        self.expire_after(n["timeout"])
+
+    def expire_after(self, ms):
+        if self.timer:
+            GLib.source_remove(self.timer)
+        self.timer = GLib.timeout_add(ms, self.expire) if ms > 0 else None
+
+    def expire(self):
+        self.timer = None
+        self.server.close(self.nid, EXPIRED)
+        return False
+
+    def place(self):
+        disp = Gdk.Display.get_default()
+        area = (disp.get_primary_monitor() or disp.get_monitor(0)).get_workarea()
+        __, size = self.get_preferred_size()        # with the margin of its shadow
+        self.resize(size.width, size.height)
+        self.move(area.x + area.width - size.width, area.y)
+
+
+class Server:
+    def __init__(self, bus):
+        self.bus, self.cards, self.last = bus, {}, 0
+        self.css = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css, 900)
+        node = Gio.DBusNodeInfo.new_for_xml(IFACE)
+        bus.register_object(PATH, node.interfaces[0], self.call, None, None)
+
+    def call(self, bus, sender, path, iface, method, params, invocation):
+        out = None
+        if method == "Notify":
+            out = GLib.Variant("(u)", (self.notify(*params.unpack()),))
+        elif method == "CloseNotification":
+            self.close(params.unpack()[0], CLOSED)
+        elif method == "GetCapabilities":
+            out = GLib.Variant("(as)", (["body", "body-markup", "actions", "icon-static"],))
+        elif method == "GetServerInformation":
+            out = GLib.Variant("(ssss)", ("lumen-notify", "Lumen", "1.0", "1.2"))
+        invocation.return_value(out)
+
+    def notify(self, app, replaces, icon, summary, body, actions, hints, timeout):
+        self.last += 1
+        nid = self.last
+        self.css.load_from_data((CSS % theme()).encode())    # the theme of this moment
+        card = self.cards[nid] = Card(self, nid)
+        card.update({"app": app, "summary": summary, "body": body,
+                     "timeout": TIMEOUT if timeout < 0 else timeout})
+        card.place()
+        card.show()
+        return nid
+
+    def close(self, nid, reason):
+        card = self.cards.pop(nid, None)
+        if not card:
+            return
+        card.expire_after(0)
+        card.destroy()
+        self.bus.emit_signal(None, PATH, NAME, "NotificationClosed", GLib.Variant("(uu)", (nid, reason)))
+
+
+def main():
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    server = Server(bus)                 # exported before the name, so no call is lost
+    reply = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+                          GLib.Variant("(su)", (NAME, 4)), None, Gio.DBusCallFlags.NONE, -1, None)   # 4: do not queue
+    if reply.unpack()[0] != 1:
+        sys.exit("lumen-notify: another program already shows the notifications")
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()
