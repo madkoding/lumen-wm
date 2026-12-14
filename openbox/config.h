@@ -41,6 +41,7 @@ struct _ObAppSettings
     GPatternSpec *group_class;
     GPatternSpec *group_name;
     GPatternSpec *title;
+    GPatternSpec *machine;
     ObClientType  type;
 
     GravityPoint position;
@@ -66,6 +67,9 @@ struct _ObAppSettings
     gint fullscreen;
 
     gint layer;
+
+    /*! 0xFFrrggbb, a colour that tells these windows apart; 0 for none */
+    guint32 mark;
 };
 
 /*! Should new windows be focused */

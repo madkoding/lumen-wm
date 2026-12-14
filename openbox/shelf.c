@@ -2085,6 +2085,15 @@ static void draw_app(cairo_t *cr, const Tile *t, gdouble tx, gdouble ty,
         cairo_fill(cr);
     }
     draw_tile(cr, t, tx, ty, m);
+    if (t->client && t->client->mark) {
+        const guint32 c = t->client->mark;
+        const Rgb ring = { ((c >> 16) & 0xff) / 255.0,
+                           ((c >> 8) & 0xff) / 255.0, (c & 0xff) / 255.0 };
+        rrect(cr, tx + 1, ty + 1, TILE - 2, TILE - 2, TILE_RADIUS);
+        set_rgb(cr, ring, 1.0);
+        cairo_set_line_width(cr, 2);
+        cairo_stroke(cr);
+    }
     if (!t->client && !t->alert) return;
 
     cairo_new_path(cr);

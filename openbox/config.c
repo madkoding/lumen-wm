@@ -185,6 +185,7 @@ void config_app_settings_copy_non_defaults(const ObAppSettings *src,
     copy_if(fullscreen, -1);
     copy_if(max_horz, -1);
     copy_if(max_vert, -1);
+    copy_if(mark, 0);
 
     if (src->pos_given) {
         dst->pos_given = TRUE;
@@ -248,6 +249,17 @@ static void parse_single_per_app_settings(xmlNodePtr app,
 {
     xmlNodePtr n, c;
     gboolean x_pos_given = FALSE;
+
+    if ((n = obt_xml_find_node(app->children, "mark"))) {
+        gchar *s = obt_xml_node_string(n), *end = NULL;
+        if (s[0] == '#' && strlen(s) == 7) {
+            const guint64 rgb = g_ascii_strtoull(s + 1, &end, 16);
+            if (!*end) settings->mark = 0xff000000u | (guint32)rgb;
+        }
+        if (!settings->mark)
+            g_message("<mark> wants a colour like #ff8800, not \"%s\"", s);
+        g_free(s);
+    }
 
     if ((n = obt_xml_find_node(app->children, "decor")))
         if (!obt_xml_node_contains(n, "default"))
@@ -400,9 +412,10 @@ static void parse_per_app_settings(xmlNodePtr node, gpointer d)
         ObAppSettings *settings;
 
         gboolean name_set, class_set, role_set, title_set,
-            type_set, group_name_set, group_class_set;
+            type_set, group_name_set, group_class_set, machine_set;
         gchar *name = NULL, *class = NULL, *role = NULL, *title = NULL,
-            *type_str = NULL, *group_name = NULL, *group_class = NULL;
+            *type_str = NULL, *group_name = NULL, *group_class = NULL,
+            *machine = NULL;
         ObClientType type;
 
         class_set = obt_xml_attr_string(app, "class", &class);
@@ -412,6 +425,7 @@ static void parse_per_app_settings(xmlNodePtr node, gpointer d)
         type_set = obt_xml_attr_string(app, "type", &type_str);
         role_set = obt_xml_attr_string(app, "role", &role);
         title_set = obt_xml_attr_string(app, "title", &title);
+        machine_set = obt_xml_attr_string(app, "machine", &machine);
 
         /* validate the type tho */
         if (type_set) {
@@ -436,7 +450,7 @@ static void parse_per_app_settings(xmlNodePtr node, gpointer d)
         }
 
         if (!(class_set || name_set || role_set || title_set ||
-              type_set || group_class_set || group_name_set))
+              type_set || group_class_set || group_name_set || machine_set))
             continue;
 
         settings = config_create_app_settings();
@@ -453,6 +467,8 @@ static void parse_per_app_settings(xmlNodePtr node, gpointer d)
             settings->role = g_pattern_spec_new(role);
         if (title_set)
             settings->title = g_pattern_spec_new(title);
+        if (machine_set)
+            settings->machine = g_pattern_spec_new(machine);
         if (type_set)
             settings->type = type;
 
@@ -462,6 +478,7 @@ static void parse_per_app_settings(xmlNodePtr node, gpointer d)
         g_free(group_class);
         g_free(role);
         g_free(title);
+        g_free(machine);
         g_free(type_str);
 
         parse_single_per_app_settings(app, settings);
@@ -1668,6 +1685,7 @@ void config_shutdown(void)
         if (itd->name) g_pattern_spec_free(itd->name);
         if (itd->role) g_pattern_spec_free(itd->role);
         if (itd->title) g_pattern_spec_free(itd->title);
+        if (itd->machine) g_pattern_spec_free(itd->machine);
         if (itd->class) g_pattern_spec_free(itd->class);
         if (itd->group_name) g_pattern_spec_free(itd->group_name);
         if (itd->group_class) g_pattern_spec_free(itd->group_class);

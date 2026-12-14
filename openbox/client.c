@@ -888,6 +888,7 @@ static ObAppSettings *client_get_settings_state(ObClient *self)
 
         g_assert(app->name != NULL || app->class != NULL ||
                  app->role != NULL || app->title != NULL ||
+                 app->machine != NULL ||
                  app->group_name != NULL || app->group_class != NULL ||
                  (signed)app->type >= 0);
 
@@ -918,6 +919,11 @@ static ObAppSettings *client_get_settings_state(ObClient *self)
         else if ((signed)app->type >= 0 && app->type != self->type) {
             match = FALSE;
         }
+        /* the machine the window says it runs on, if it is not this one */
+        if (match && app->machine &&
+            !(self->client_machine &&
+              g_pattern_match_string(app->machine, self->client_machine)))
+            match = FALSE;
 
         if (match) {
             ob_debug("Window matching: %s", app->name);
@@ -930,6 +936,7 @@ static ObAppSettings *client_get_settings_state(ObClient *self)
 
     if (settings->shade != -1)
         self->shaded = !!settings->shade;
+    self->mark = settings->mark;
     if (settings->decor != -1)
         self->undecorated = !settings->decor;
     if (settings->iconic != -1)

@@ -34,6 +34,7 @@
 #define FRAME_ANIMATE_ICONIFY_TIME 150000 /* .15 seconds */
 #define FRAME_ANIMATE_ICONIFY_STEP_TIME (1000 / 60) /* 60 Hz */
 
+#define FRAME_MARK_WIDTH 3
 #define FRAME_HANDLE_Y(f) (f->size.top + f->client->area.height + f->cbwidth_b)
 
 static void flash_done(gpointer data);
@@ -234,11 +235,21 @@ void frame_adjust_area(ObFrame *self, gboolean moved,
         self->max_vert = self->client->max_vert && !config_snap_gap;
         self->shaded = self->client->shaded;
 
+        /* a marked window shows its colour: it has a border whatever it
+           asked for, also maximized, but not in fullscreen */
+        const gboolean marked = self->client->mark && !self->client->fullscreen;
+        if (marked) {
+            self->decorations |= OB_FRAME_DECOR_BORDER;
+            self->max_horz = self->max_vert = FALSE;
+        }
+
         if (self->decorations & OB_FRAME_DECOR_BORDER)
             self->bwidth = self->client->undecorated ?
                 ob_rr_theme->ubwidth : ob_rr_theme->fbwidth;
         else
             self->bwidth = 0;
+        if (marked)
+            self->bwidth = MAX(self->bwidth, FRAME_MARK_WIDTH);
 
         if (self->decorations & OB_FRAME_DECOR_BORDER &&
             !self->client->undecorated)
