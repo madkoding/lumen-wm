@@ -342,6 +342,7 @@ executable('lumen-wm',
   'openbox/popup.c',
   'openbox/resist.c',
   'openbox/screen.c',
+  'openbox/snap-geometry.c',
   'openbox/session.c',
   'openbox/stacking.c',
   'openbox/startupnotify.c',
@@ -399,6 +400,11 @@ obt_unittests = executable('obt_unittests',
   dependencies: [obt, glib],
   export_dynamic: true)
 test('obt', obt_unittests)
+
+test('snap-geometry', executable('snap-geometry',
+  'tests/snap/geometry.c', 'openbox/snap-geometry.c',
+  include_directories: include_directories('.', 'openbox'),
+  dependencies: [glib]))
 
 contract_x11 = executable('contract-x11',
   'tests/contract/contract.c',
