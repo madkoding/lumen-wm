@@ -16,7 +16,7 @@ CONF = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 LATER = 200     # ms a slider or a number rests before its value is taken
 
 CSS = """
-window.settings, .settings .page, .settings .page viewport { background: %(bg)s; color: %(fg)s; }
+window.settings, dialog.settings, .settings .page, .settings .page viewport { background: %(bg)s; color: %(fg)s; }
 .settings label { color: %(fg)s; text-shadow: none; }
 .settings .side { background: alpha(%(fg)s,.04); border-right: 1px solid %(border)s; }
 .settings list, .settings row { background: none; color: %(fg)s; }
@@ -334,7 +334,9 @@ class App:
 
     def error(self, text):
         d = Gtk.MessageDialog(transient_for=self.window, modal=True, message_type=Gtk.MessageType.ERROR,
-                              buttons=Gtk.ButtonsType.CLOSE, text=text)
+                              text=text)
+        d.get_style_context().add_class("settings")
+        d.add_button(_("Close"), Gtk.ResponseType.CLOSE)
         d.connect("response", lambda *a: d.destroy())
         d.show()
 

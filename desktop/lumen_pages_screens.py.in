@@ -188,6 +188,7 @@ class Map(Gtk.DrawingArea):
 def keep_or_revert(app, seconds=15):
     """True if the user says the screens look right before the time is up."""
     d = Gtk.MessageDialog(transient_for=app.window, modal=True, text=_("Keep this arrangement?"))
+    d.get_style_context().add_class("settings")
     d.add_button(_("Go back"), Gtk.ResponseType.CANCEL)
     d.add_button(_("Keep it"), Gtk.ResponseType.OK)
     left = [seconds]

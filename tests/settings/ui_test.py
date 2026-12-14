@@ -178,6 +178,11 @@ class Case(unittest.TestCase):
         w["pic-remove:0"].clicked()
         spin()
         self.assertTrue(os.path.isfile(WALLS + "/uno.png"))
+        told = [d for d in Gtk.Window.list_toplevels() if isinstance(d, Gtk.MessageDialog) and d.get_visible()]
+        self.assertEqual(len(told), 1)
+        self.assertTrue(told[0].get_style_context().has_class("settings"), "it wears the app's theme")
+        told[0].response(Gtk.ResponseType.CLOSE)
+        spin()
 
     def test_dragging_a_screen_in_the_map(self):
         app.build("displays")
