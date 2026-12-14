@@ -104,6 +104,17 @@ rc "s|<gap>8<|<gap>20<|; $SHELF"; start $ONE
 window 100 100; key super+m
 check "a wider gap is wider above the shelf too" 20 20 1160 688
 
+# the sides and bottom of a frame: "left right bottom"
+borders() { xprop -id "$W" _NET_FRAME_EXTENTS | sed 's/.*= //; s/,//g' | awk '{ print $1, $2, $4 }'; }
+rc; start $ONE
+window 100 100; framed_=$(borders); key super+m
+# the bottom one without the resize handle, which a maximised window has not
+[ "$(borders)" = "$(echo "$framed_" | awk '{ print $1, $2, $1 }')" ] && [ "${framed_%% *}" != 0 ]
+ok $? "maximised with a gap, it keeps all its borders (is $(borders), was $framed_)"
+rc "s|<gap>8<|<gap>0<|"; start $ONE
+window 100 100; key super+m
+[ "$(borders | cut -d' ' -f1,2)" = "0 0" ]; ok $? "against the edges it drops the side ones, as before"
+
 # ---- the bar of layouts
 # gtk ARGS...: the window of tests/snap/window.py
 gtk() {
