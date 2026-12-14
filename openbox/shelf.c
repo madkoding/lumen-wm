@@ -259,6 +259,11 @@ static const Material *theme_material(void)
     hover = fill_mean(&m->hover_fill);
     m->accent_fill = rr_fill(t->a_focused_title);
     accent = fill_mean(&m->accent_fill);
+    /* a titlebar like the island marks nothing: then the selected item */
+    if (contrast(accent, body) < 3.0 && contrast(hover, body) >= 3.0) {
+        m->accent_fill = m->hover_fill;
+        accent = hover;
+    }
 
     m->body = body;
     m->light = luminance(body) > 0.4;
