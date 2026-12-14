@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Thunar's custom actions to set the wallpaper, for ~/.config/Thunar/uca.xml.
+     Its own "Set as wallpaper" only works in XFCE and GNOME. If you have that
+     file already, copy the two actions into it. -->
+<actions>
+<action>
+	<icon>preferences-desktop-wallpaper</icon>
+	<name>Use as wallpaper</name>
+	<name xml:lang="es">Poner como fondo de pantalla</name>
+	<unique-id>lumen-wallpaper-1</unique-id>
+	<command>lumen-wallpaper %f</command>
+	<description>On every monitor</description>
+	<description xml:lang="es">En todos los monitores</description>
+	<range>1</range>
+	<patterns>*</patterns>
+	<image-files/>
+</action>
+<action>
+	<icon>preferences-desktop-wallpaper</icon>
+	<name>Use as wallpaper on this monitor only</name>
+	<name xml:lang="es">Poner como fondo solo en este monitor</name>
+	<unique-id>lumen-wallpaper-2</unique-id>
+	<command>lumen-wallpaper --here %f</command>
+	<description>On the monitor with the pointer</description>
+	<description xml:lang="es">En el monitor donde está el ratón</description>
+	<range>1</range>
+	<patterns>*</patterns>
+	<image-files/>
+</action>
+</actions>

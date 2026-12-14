@@ -129,6 +129,7 @@ jobs:
             tests/tray/run.sh "$PREFIX"
             tests/shelf/run.sh "$PREFIX"
             tests/shelf/attention.sh "$PREFIX"
+            tests/desktop/run.sh "$PREFIX"
           else
             tests/contract/run-wayland.sh "$PREFIX"
           fi

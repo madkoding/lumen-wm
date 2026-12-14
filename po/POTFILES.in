@@ -16,3 +16,5 @@ openbox/screen.c
 openbox/startupnotify.c
 openbox/translate.c
 openbox/prompt.c
+desktop/lumen-start.py.in
+desktop/lumen-wallpaper.py.in

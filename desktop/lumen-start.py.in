@@ -1,0 +1,657 @@
+#!/usr/bin/python3 -I
+"""lumen-start [--daemon]: Lumen's start menu. Each call opens or closes it.
+
+--daemon only gets it ready, so that it opens at once. Typing searches, the
+arrows move, Enter opens and Esc closes; the right button on an application
+pins it to Home. Needs Python's GObject introspection and GTK 3, and X11."""
+import gettext, json, os, re, shutil, sys, unicodedata
+import xml.etree.ElementTree as ET
+from urllib.parse import quote_plus
+
+os.environ.setdefault("GTK_OVERLAY_SCROLLING", "1")
+NO_DESKTOP = "XDG_CURRENT_DESKTOP" not in os.environ
+if NO_DESKTOP:                       # so the settings marked "only in XFCE" are listed
+    os.environ["XDG_CURRENT_DESKTOP"] = "XFCE"
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+
+
+def N_(s):
+    return s
+
+
+HOME = os.path.expanduser("~")
+CONF = os.environ.get("XDG_CONFIG_HOME", HOME + "/.config")
+STATE = os.environ.get("XDG_STATE_HOME", HOME + "/.local/state") + "/lumen-start.json"
+COLS, MARGIN, WIDTH, HEIGHT = 5, 22, 740, 620
+CATS = [(N_("Games"), "applications-games", {"Game"}),
+        (N_("Internet"), "applications-internet", {"Network"}),
+        (N_("Multimedia"), "applications-multimedia", {"AudioVideo", "Audio", "Video"}),
+        (N_("Graphics"), "applications-graphics", {"Graphics"}),
+        (N_("Office"), "applications-office", {"Office"}),
+        (N_("Development"), "applications-development", {"Development"}),
+        (N_("Accessories"), "applications-accessories", {"Utility"}),
+        (N_("System"), "applications-system", {"System"}),
+        (N_("Settings"), "preferences-system", {"Settings"})]
+# pinned to begin with: what opens these, then the first of each of these
+OPENS = ["x-scheme-handler/https", "inode/directory"]
+FIRST = [["xfce4-terminal", "org.gnome.Terminal", "org.gnome.Console", "org.kde.konsole", "Alacritty", "kitty", "foot",
+          "debian-xterm"],
+         ["org.xfce.mousepad", "org.gnome.TextEditor", "org.kde.kate", "geany", "featherpad"],
+         ["com.valvesoftware.Steam", "steam"],
+         ["xfce4-screenshooter", "org.flameshot.Flameshot", "org.gnome.Screenshot"],
+         ["xfce-settings-manager", "lxqt-config", "obconf"]]
+
+
+def lock():
+    """LightDM's own lock when it runs the session, else whatever screen saver there is."""
+    if "XDG_SEAT_PATH" in os.environ and shutil.which("dm-tool"):
+        return ["dm-tool", "lock"]
+    return ["xdg-screensaver", "lock"]
+
+
+# label, icon, command, asks first
+SESSION = [(N_("Lock"), "system-lock-screen-symbolic", lock(), False),
+           (N_("Log out"), "system-log-out-symbolic", ["lumen-wm", "--exit"], True),
+           (N_("Restart"), "system-reboot-symbolic", ["systemctl", "reboot"], True),
+           (N_("Shut down"), "system-shutdown-symbolic", ["systemctl", "poweroff"], True)]
+
+
+def plain(s):
+    s = unicodedata.normalize("NFD", (s or "").casefold())
+    return "".join(c for c in s if not unicodedata.combining(c))
+
+
+def theme():
+    """The colours of Lumen's theme, from its themerc."""
+    c = {"bg": "#21252b", "fg": "#e7e9e8", "accent": "#f59e42", "on": "#1b1410", "border": "#3a3f47"}
+    dirs = os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg"
+    confs = [d + n for d in [CONF] + dirs.split(":") for n in ("/lumen/rc.xml", "/openbox/rc.xml")]
+    try:
+        root = ET.parse(next(f for f in confs if os.path.isfile(f))).getroot()
+        name = next(n.text.strip() for e in root if e.tag.split("}")[-1] == "theme"
+                    for n in e if n.tag.split("}")[-1] == "name")
+        for d in (HOME + "/.themes", HOME + "/.local/share/themes", "@themedir@", "/usr/local/share/themes",
+                  "/usr/share/themes"):
+            path = "%s/%s/openbox-3/themerc" % (d, name)
+            if os.path.isfile(path):
+                text = open(path, errors="replace").read()
+                for key, prop in (("bg", "menu.items.bg.color"), ("fg", "menu.items.text.color"),
+                                  ("accent", "menu.items.active.bg.color"),
+                                  ("on", "menu.items.active.text.color"), ("border", "menu.border.color")):
+                    m = re.findall(r"^\s*%s:\s*(#[0-9a-fA-F]{6})\b" % re.escape(prop), text, re.M)
+                    if m:
+                        c[key] = m[-1]
+                break
+    except Exception as e:
+        print("lumen-start: theme:", e, file=sys.stderr)
+    return c
+
+
+CSS = """
+window.start { background: transparent; }
+.start .box { background: %(bg)s; color: %(fg)s; border: 1px solid %(border)s; border-radius: 16px;
+  box-shadow: 0 8px 20px rgba(0,0,0,.45); margin: 22px; }
+.start label { color: %(fg)s; text-shadow: none; }
+.start entry { background: alpha(%(fg)s,.07); color: %(fg)s; caret-color: %(accent)s; border: 1px solid transparent;
+  border-radius: 12px; padding: 9px 12px; font-size: 115%%; box-shadow: none; }
+.start entry:focus { border-color: %(accent)s; }
+.start entry image { color: alpha(%(fg)s,.6); }
+.start entry selection { background: %(accent)s; color: %(on)s; }
+.start button { background: none; border: none; box-shadow: none; color: %(fg)s; border-radius: 10px; padding: 7px 10px;
+  -gtk-icon-shadow: none; outline: none; }
+.start button:hover { background: alpha(%(fg)s,.09); }
+.start button.on, .start button.ask { background: %(accent)s; }
+.start button.on label, .start button.ask label, .start button.on image, .start button.ask image { color: %(on)s; }
+.start .head { font-weight: bold; opacity: .6; padding: 2px 8px; }
+.start .hint { opacity: .5; }
+.start .dim { opacity: .6; font-size: 90%%; }
+.start .foot { border-top: 1px solid alpha(%(fg)s,.1); padding: 8px 12px; }
+.start scrolledwindow, .start viewport, .start flowbox, .start list { background: none; border: none; }
+.start scrollbar { background: none; border: none; }
+.start scrollbar slider { background: alpha(%(fg)s,.3); min-width: 5px; border: none; }
+.start flowboxchild, .start row { background: none; border-radius: 12px; padding: 8px 4px; outline: none; }
+.start row { padding: 7px 12px; }
+.start flowboxchild:hover, .start row:hover { background: alpha(%(fg)s,.09); }
+.start flowboxchild:selected, .start row:selected { background: %(accent)s; }
+.start flowboxchild:selected label, .start row:selected label { color: %(on)s; }
+"""
+
+
+class Item:
+    def __init__(self, info):
+        self.info, self.id, self.name = info, info.get_id(), info.get_display_name()
+        self.desc = info.get_description() or info.get_generic_name() or ""
+        self.icon = info.get_icon() or Gio.ThemedIcon.new("application-x-executable")
+        self.cats = set((info.get_categories() or "").split(";"))
+        self.keys = plain(self.name)
+        self.more = plain(" ".join([self.desc, info.get_generic_name() or "", " ".join(info.get_keywords() or []),
+                                    info.get_executable() or "", self.id]))
+
+    def score(self, words):
+        total = 0
+        for w in words:
+            if self.keys.startswith(w):
+                total += 100
+            elif re.search(r"\b" + re.escape(w), self.keys):
+                total += 60
+            elif w in self.keys:
+                total += 40
+            elif re.search(r"\b" + re.escape(w), self.more):
+                total += 15
+            else:
+                return 0
+        return total
+
+
+class Start(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.lumen.Start", flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE |
+                         Gio.ApplicationFlags.SEND_ENVIRONMENT)
+        self.win = None
+        self.place = None
+        self.opened = 0
+
+    # ---- state
+
+    def load(self):
+        self.state = {"fixed": None, "uses": {}}
+        try:
+            got = json.load(open(STATE))
+            if isinstance(got.get("uses"), dict):
+                self.state["uses"] = {k: v for k, v in got["uses"].items() if isinstance(v, int)}
+            if isinstance(got.get("fixed"), list):
+                self.state["fixed"] = [str(i) for i in got["fixed"]]
+        except (OSError, ValueError, AttributeError):
+            pass
+
+    def save(self):
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        with open(STATE + ".new", "w") as f:
+            json.dump(self.state, f, indent=1)
+        os.replace(STATE + ".new", STATE)
+
+    def read_apps(self, *__):
+        self.apps = {}
+        for info in Gio.AppInfo.get_all():
+            if isinstance(info, Gio.DesktopAppInfo) and info.should_show() and info.get_id():
+                self.apps[info.get_id()] = Item(info)
+        if self.state["fixed"] is None:
+            self.state["fixed"] = self.usual()
+        if self.win and self.win.get_visible():
+            self.show_view()
+
+    def usual(self):
+        ids = []
+        for kind in OPENS:
+            info = Gio.AppInfo.get_default_for_type(kind, False)
+            ids.append(info.get_id() if info else None)
+        for some in FIRST:
+            ids.append(next((i + ".desktop" for i in some if i + ".desktop" in self.apps), None))
+        return [i for n, i in enumerate(ids) if i in self.apps and i not in ids[:n]]
+
+    # ---- window
+
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        self.hold()                              # stays ready, so it opens at once
+        os.chdir(HOME)
+        self.load()
+        self.css = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css, 900)
+        self.build()
+        self.read_apps()
+        self.monitor = Gio.AppInfoMonitor.get()
+        self.monitor.connect("changed", self.read_apps)
+
+    def do_command_line(self, line):
+        args = line.get_arguments()[1:]
+        env = {k: line.getenv(k) for k in ("LUMEN_SHELF_X", "LUMEN_SHELF_Y")}
+        if "--daemon" in args:
+            return 0
+        try:
+            self.place = int(env["LUMEN_SHELF_X"]), int(env["LUMEN_SHELF_Y"])
+        except (TypeError, ValueError):
+            self.place = None
+        if self.win.get_visible():
+            self.close()
+        else:
+            self.open()
+        return 0
+
+    def build(self):
+        w = self.win = Gtk.ApplicationWindow(application=self, title=_("Start menu"), decorated=False, resizable=False,
+                                             skip_taskbar_hint=True, skip_pager_hint=True)
+        w.set_role("lumen-start")
+        w.set_type_hint(Gdk.WindowTypeHint.UTILITY)
+        w.set_keep_above(True)
+        w.stick()
+        visual = w.get_screen().get_rgba_visual()
+        if visual:
+            w.set_visual(visual)
+        w.set_app_paintable(True)
+        w.get_style_context().add_class("start")
+        w.connect("key-press-event", self.key)
+        w.connect("button-press-event", self.outside)
+        w.connect("delete-event", lambda *__: self.close() or True)
+        w.connect("notify::is-active", self.active)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.get_style_context().add_class("box")
+        # the window is larger than the box, for its shadow: only outside it closes
+        self.frame = Gtk.EventBox(visible_window=False)
+        self.frame.add(box)
+        box.set_size_request(WIDTH, HEIGHT)
+        w.add(self.frame)
+        self.box = box
+
+        self.entry = Gtk.Entry(margin=14)
+        self.entry.set_icon_from_icon_name(Gtk.EntryIconPosition.PRIMARY, "system-search-symbolic")
+        self.entry.connect("changed", self.typed)
+        # GTK hides its own placeholder while the entry has the focus, that is, always
+        over = Gtk.Overlay()
+        over.add(self.entry)
+        self.hint = Gtk.Label(label=_("Type to search applications and settings…"), xalign=0, margin_start=56)
+        self.hint.get_style_context().add_class("hint")
+        over.add_overlay(self.hint)
+        over.set_overlay_pass_through(self.hint, True)
+        box.pack_start(over, False, False, 0)
+
+        mid = Gtk.Box(spacing=6, margin_start=10, margin_end=10)
+        self.side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.side.set_size_request(150, -1)
+        mid.pack_start(self.side, False, False, 0)
+        self.scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        mid.pack_start(self.scroll, True, True, 0)
+        box.pack_start(mid, True, True, 0)
+
+        foot = Gtk.Box(spacing=4)
+        foot.get_style_context().add_class("foot")
+        try:
+            face = next(p for p in (HOME + "/.face", "/var/lib/AccountsService/icons/" +
+                                    GLib.get_user_name()) if os.path.isfile(p))
+            foot.pack_start(Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_scale(face, 28, 28, True)),
+                            False, False, 4)
+        except (StopIteration, GLib.Error):
+            pass
+        name = GLib.get_real_name()
+        foot.pack_start(Gtk.Label(label=name if name and name != "Unknown" else GLib.get_user_name()), False, False, 4)
+        self.ask = None
+        for label, icon, cmd, sure in reversed(SESSION):
+            foot.pack_end(self.session_button(label, icon, cmd, sure), False, False, 0)
+        box.pack_end(foot, False, False, 0)
+        self.view = "Home"
+        self.frame.show_all()
+
+    def session_button(self, label, icon, cmd, sure):
+        b = Gtk.Button(tooltip_text=_(label))
+        row = Gtk.Box(spacing=6)
+        row.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON), False, False, 0)
+        text = Gtk.Label(label=_("%s?") % _(label), no_show_all=True)
+        row.pack_start(text, False, False, 0)
+        b.add(row)
+
+        def click(__):
+            if sure and self.ask is not b:
+                self.unask()
+                self.ask, self.ask_text = b, text
+                b.get_style_context().add_class("ask")
+                text.show()
+                return
+            self.close()
+            self.run(cmd)
+        b.connect("clicked", click)
+        return b
+
+    def unask(self):
+        if self.ask:
+            self.ask.get_style_context().remove_class("ask")
+            self.ask_text.hide()
+            self.ask = None
+
+    def open(self):
+        self.css.load_from_data((CSS % theme()).encode())
+        self.view = "Home"
+        self.entry.set_text("")
+        self.unask()
+        self.show_view()
+        disp = Gdk.Display.get_default()
+        mon = disp.get_primary_monitor() or disp.get_monitor(0)
+        g = mon.get_geometry()
+        __, size = self.win.get_preferred_size()     # with the margin of its shadow
+        w, h = size.width, size.height
+        if self.place:
+            x, y = self.place[0] - MARGIN, self.place[1] + MARGIN - h
+        else:
+            x, y = g.x + (g.width - w) // 2, g.y + g.height - 90 - h + MARGIN
+        x = max(g.x - MARGIN, min(x, g.x + g.width - w + MARGIN))
+        y = max(g.y - MARGIN, y)
+        self.win.move(x, y)
+        self.win.show()
+        self.win.move(x, y)
+        self.focus()
+        self.entry.grab_focus()
+        self.opened = GLib.get_monotonic_time()
+
+    def focus(self):
+        stamp = Gtk.get_current_event_time() or 0
+        try:
+            from gi.repository import GdkX11
+            stamp = stamp or GdkX11.x11_get_server_time(self.win.get_window())
+        except (ImportError, TypeError):
+            pass
+        self.win.present_with_time(stamp)
+
+    def close(self):
+        self.win.hide()
+
+    def active(self, win, __):
+        """Another window took the focus: close, unless it is our own menu's."""
+        def later():
+            if win.get_visible() and not win.is_active() and not getattr(self, "popup", None):
+                # the focus may still be settling when it has just opened
+                if GLib.get_monotonic_time() - self.opened < 400000:
+                    self.opened = 0
+                    self.focus()
+                else:
+                    self.close()
+            return False
+        if not win.is_active():
+            GLib.timeout_add(120, later)
+
+    def outside(self, __, ev):
+        __, ox, oy = self.win.get_window().get_origin()
+        x, y, a = ev.x_root - ox, ev.y_root - oy, self.win.get_allocation()
+        if not (MARGIN <= x < a.width - MARGIN and MARGIN <= y < a.height - MARGIN):
+            self.close()
+        return False
+
+    # ---- what it shows
+
+    def in_cat(self, cat):
+        wanted = next((c for n, __, c in CATS if n == cat), None)
+        known = set().union(*(c for __, __, c in CATS))
+        for a in sorted(self.apps.values(), key=lambda a: a.keys):
+            if cat == "All" or (wanted and a.cats & wanted) or (cat == "Other" and not a.cats & known):
+                yield a
+
+    def show_view(self):
+        self.hint.set_visible(not self.entry.get_text())
+        for c in self.side.get_children():
+            c.destroy()
+        rows = [(N_("Home"), "go-home"), (N_("All"), "view-app-grid")] + [(n, i) for n, i, __ in CATS] + \
+            [(N_("Other"), "applications-other")]
+        query = self.entry.get_text().strip()
+        for name, icon in rows:
+            if name not in ("Home", "All") and not any(self.in_cat(name)):
+                continue
+            b = Gtk.Button()
+            r = Gtk.Box(spacing=8)
+            icon_name = icon + "-symbolic"
+            r.pack_start(Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.BUTTON), False, False, 0)
+            r.pack_start(Gtk.Label(label=_(name), xalign=0), True, True, 0)
+            b.add(r)
+            if name == self.view and not query:
+                b.get_style_context().add_class("on")
+            b.connect("clicked", self.go, name)
+            self.side.pack_start(b, False, False, 0)
+        self.side.show_all()
+
+        old = self.scroll.get_child()
+        if old:
+            old.destroy()
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_end=8)
+        self.cells = []                     # (widget, its box, what to do), in order
+        if query:
+            self.step = 1
+            self.results(page, query)
+        else:
+            self.step = COLS
+            if self.view == "Home":
+                fixed = [self.apps[i] for i in self.state["fixed"] if i in self.apps]
+                self.grid(page, _("Pinned"), fixed)
+                uses = self.state["uses"]
+                often = sorted((a for i, a in self.apps.items() if uses.get(i) and i not in self.state["fixed"]),
+                               key=lambda a: -uses[a.id])[:COLS]
+                if often:
+                    self.grid(page, _("Most used"), often)
+                if not fixed and not often:
+                    page.pack_start(Gtk.Label(label=_("Right click an application to pin it here.")), False, False,
+                                    40)
+            else:
+                self.grid(page, _(self.view), list(self.in_cat(self.view)))
+        page.show_all()
+        self.scroll.add(page)
+        self.scroll.show_all()
+        self.scroll.get_vadjustment().set_value(0)
+        self.sel = -1
+        if query:
+            self.select(0)
+
+    def head(self, page, text):
+        h = Gtk.Label(label=text, xalign=0)
+        h.get_style_context().add_class("head")
+        page.pack_start(h, False, False, 0)
+
+    def grid(self, page, title, apps):
+        if not apps:
+            return
+        self.head(page, title)
+        f = Gtk.FlowBox(homogeneous=True, min_children_per_line=COLS, max_children_per_line=COLS,
+                        selection_mode=Gtk.SelectionMode.SINGLE, activate_on_single_click=True,
+                        valign=Gtk.Align.START)
+        for n, a in enumerate(apps):
+            v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            img = Gtk.Image.new_from_gicon(a.icon, Gtk.IconSize.DIALOG)
+            img.set_pixel_size(44)
+            v.pack_start(img, False, False, 0)
+            v.pack_start(Gtk.Label(label=a.name, wrap=True, lines=2, ellipsize=Pango.EllipsizeMode.END, width_chars=11,
+                                   max_width_chars=11, justify=Gtk.Justification.CENTER), False, False, 0)
+            c = self.cell(Gtk.FlowBoxChild(), v, a)
+            f.add(c)
+            self.cells.append((c, f, lambda a=a: self.launch(a), n % COLS))
+        f.connect("child-activated", lambda __, c: self.act(c))
+        page.pack_start(f, False, False, 0)
+
+    def results(self, page, query):
+        words = plain(query).split()
+        found = [(a.score(words) + min(self.state["uses"].get(a.id, 0), 20), a)
+                 for a in self.apps.values() if a.score(words)]
+        found.sort(key=lambda t: (-t[0], t[1].keys))
+        lst = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE, activate_on_single_click=True)
+        self.head(page, _("Results") if found else _("No application matches"))
+        for __, a in found[:30]:
+            self.row(lst, a.icon, a.name, a.desc, lambda a=a: self.launch(a), a)
+        self.row(lst, Gio.ThemedIcon.new("system-search"), _("Search Google for “%s”") % query,
+                 _("Opens the browser"),
+                 lambda: self.run(["xdg-open", "https://www.google.com/search?q=" + quote_plus(query)]), None)
+        lst.connect("row-activated", lambda __, c: self.act(c))
+        page.pack_start(lst, False, False, 0)
+
+    def row(self, lst, icon, name, desc, do, app):
+        h = Gtk.Box(spacing=12)
+        img = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.DND)
+        img.set_pixel_size(32)
+        h.pack_start(img, False, False, 0)
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        v.pack_start(Gtk.Label(label=name, xalign=0, ellipsize=Pango.EllipsizeMode.END), False, False, 0)
+        if desc:
+            d = Gtk.Label(label=desc, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            d.get_style_context().add_class("dim")
+            v.pack_start(d, False, False, 0)
+        h.pack_start(v, True, True, 0)
+        c = self.cell(Gtk.ListBoxRow(), h, app)
+        lst.add(c)
+        self.cells.append((c, lst, do, 0))
+
+    def cell(self, c, child, app):
+        e = Gtk.EventBox(visible_window=False)
+        e.add(child)
+        c.add(e)
+        c.set_can_focus(False)
+        if app:
+            e.connect("button-press-event", self.context, app)
+        return c
+
+    # ---- what it does
+
+    def go(self, __, name):
+        self.unask()
+        self.view = name
+        if self.entry.get_text():
+            self.entry.set_text("")         # shows the view too
+        else:
+            self.show_view()
+        self.entry.grab_focus_without_selecting()
+
+    def typed(self, __):
+        if self.win.get_visible():
+            self.unask()
+            self.show_view()
+
+    def select(self, n):
+        for __, box, __, __ in self.cells:
+            box.unselect_all()
+        if not self.cells:
+            self.sel = -1
+            return
+        self.sel = max(0, min(n, len(self.cells) - 1))
+        c, box, __, __ = self.cells[self.sel]
+        box.select_child(c) if isinstance(box, Gtk.FlowBox) else box.select_row(c)
+
+        def see():
+            if c.get_parent() and self.scroll.get_child():
+                at = c.translate_coordinates(self.scroll.get_child().get_child(), 0, 0)
+                if at:
+                    self.scroll.get_vadjustment().clamp_page(at[1], at[1] + c.get_allocated_height())
+            return False
+        GLib.idle_add(see)
+
+    def act(self, c):
+        for cell, __, do, __ in self.cells:
+            if cell is c:
+                self.close()
+                do()
+                return
+
+    def vertical(self, d):
+        """The cell above or below, in the same column, across the two grids."""
+        if self.sel < 0:
+            return 0
+        if self.step == 1:
+            return self.sel + d
+        col = self.cells[self.sel][3]
+        n = self.sel + d
+        while 0 <= n < len(self.cells):
+            here, nxt = self.cells[n][3], self.cells[n + d][3] if 0 <= n + d < len(self.cells) else None
+            if here == col or (here < col and (nxt is None or nxt == 0 and d > 0 or nxt < here and d > 0)):
+                return n
+            if d < 0 and here < col and self.cells[n + 1][3] == 0:
+                return n                     # the last of a shorter row
+            n += d
+        return self.sel
+
+    def key(self, __, ev):
+        k = ev.keyval
+        ctrl = ev.state & Gdk.ModifierType.CONTROL_MASK
+        searching = bool(self.entry.get_text())
+        if k == Gdk.KEY_Escape:
+            if searching:
+                self.entry.set_text("")
+            else:
+                self.close()
+        elif k in (Gdk.KEY_Down, Gdk.KEY_KP_Down):
+            self.select(self.vertical(1))
+        elif k in (Gdk.KEY_Up, Gdk.KEY_KP_Up):
+            self.select(self.vertical(-1))
+        elif k == Gdk.KEY_Right and not searching and not ctrl:
+            self.select(self.sel + 1)
+        elif k == Gdk.KEY_Left and not searching and not ctrl:
+            self.select(self.sel - 1)
+        elif k in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and self.win.get_focus() is self.entry:
+            if 0 <= self.sel < len(self.cells):
+                self.act(self.cells[self.sel][0])
+        else:
+            if ev.string and ev.string.isprintable() and not ctrl and self.win.get_focus() is not self.entry \
+                    and k != Gdk.KEY_space:
+                self.entry.grab_focus_without_selecting()
+            return False
+        return True
+
+    def context(self, widget, ev, app):
+        if ev.button != 3:
+            return False
+        fixed = self.state["fixed"]
+        menu = self.popup = Gtk.Menu(attach_widget=widget)
+
+        def toggle(__):
+            fixed.remove(app.id) if app.id in fixed else fixed.append(app.id)
+            self.save()
+            GLib.idle_add(lambda: self.show_view() and False)
+
+        def first(__):
+            fixed.remove(app.id)
+            fixed.insert(0, app.id)
+            self.save()
+            GLib.idle_add(lambda: self.show_view() and False)
+
+        def add(label, do):
+            m = Gtk.MenuItem(label=label)
+            m.connect("activate", do)
+            menu.append(m)
+        add(_("Open"), lambda __: (self.close(), self.launch(app)))
+        for act in app.info.list_actions():
+            add(app.info.get_action_name(act),
+                lambda *a, act=act: (self.close(), app.info.launch_action(act, self.context_for_launch())))
+        menu.append(Gtk.SeparatorMenuItem())
+        add(_("Unpin from Home") if app.id in fixed else _("Pin to Home"), toggle)
+        if app.id in fixed and fixed[0] != app.id:
+            add(_("Put it first"), first)
+
+        def gone(*__):
+            def later():
+                self.popup = None
+                return False
+            GLib.timeout_add(200, later)
+        menu.connect("deactivate", gone)
+        menu.show_all()
+        menu.popup_at_pointer(ev)
+        return True
+
+    def context_for_launch(self):
+        ctx = Gdk.Display.get_default().get_app_launch_context()
+        ctx.set_timestamp(Gtk.get_current_event_time())
+        if NO_DESKTOP:
+            ctx.unsetenv("XDG_CURRENT_DESKTOP")
+        for v in ("LUMEN_SHELF_X", "LUMEN_SHELF_Y", "GTK_OVERLAY_SCROLLING"):
+            ctx.unsetenv(v)
+        return ctx
+
+    def launch(self, app):
+        try:
+            app.info.launch([], self.context_for_launch())
+        except GLib.Error as e:
+            self.complain(app.name, e.message)
+            return
+        self.state["uses"][app.id] = self.state["uses"].get(app.id, 0) + 1
+        self.save()
+
+    def run(self, cmd):
+        try:
+            GLib.spawn_async(cmd, flags=GLib.SpawnFlags.SEARCH_PATH)
+        except GLib.Error as e:
+            self.complain(cmd[0], e.message)
+
+    def complain(self, name, why):
+        try:
+            GLib.spawn_async(["notify-send", "-i", "dialog-error", _("Could not open %s") % name, why],
+                             flags=GLib.SpawnFlags.SEARCH_PATH)
+        except GLib.Error:
+            print(name, why, file=sys.stderr)
+
+
+sys.exit(Gtk.Application.run(Start(), sys.argv))

@@ -23,6 +23,7 @@
 - Status icons (`openbox/tray.c`): `tests/tray/run.sh $PREFIX`, on a session bus of its own.
 - The shelf's transparency: `tests/shelf/run.sh $PREFIX` (needs picom); its marks for attention and notifications:
   `tests/shelf/attention.sh $PREFIX`.
+- The start menu, the wallpaper and the player's script, in `desktop/`: `tests/desktop/run.sh $PREFIX`.
 - Shelf and menus: `tools/shelf-themes.sh $PREFIX` shoots every bundled theme and checks contrast;
   `COMPOSITOR=1` runs picom so the menus take the cairo path. CI runs it
   (`.github/workflows/shelf-themes.yml`).

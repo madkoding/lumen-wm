@@ -22,6 +22,7 @@ Papirus. The same setup runs on X11.*
 - 🎵 **Music player** and ⛅ **weather**, fed by small scripts; each hides while it has nothing to show.
 - 🕒 **Status area**: clock, date, and wifi, volume, power and battery menus.
 - 🎨 **Follows your theme**: the shelf and the rounded menus take the colours of your Openbox theme.
+- 🧭 **Start menu** and **wallpaper** for X11, with six themes of its own (Amber, Forest, Mocha, Nord, Paper, Tokyo).
 - 🪟 **X11 and Wayland**: one binary, one `rc.xml`; layer-shell, foreign-toplevel and XWayland on Wayland.
 - 🧩 **Openbox compatible**: installs `lumen-wm` with an `openbox` command, and reads `~/.config/openbox` when
   `~/.config/lumen` is missing. The shelf is off by default, so Lumen starts out as plain Openbox.
