@@ -1,0 +1,41 @@
+#!/usr/bin/python3 -I
+"""lumen-wallpaper [--here] IMAGE: show IMAGE on every monitor, or with --here
+only on the one with the pointer, and remember it (nitrogen --restore).
+Needs nitrogen and xrandr, --here xdotool too, and X11."""
+import gettext, os, re, shutil, subprocess, sys
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+
+def fail(msg):
+    print("lumen-wallpaper: " + msg, file=sys.stderr)
+    if shutil.which("notify-send"):
+        subprocess.run(["notify-send", "-i", "dialog-error", _("Wallpaper"), msg], stderr=subprocess.DEVNULL)
+    sys.exit(1)
+
+def out(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True).stdout
+
+args = sys.argv[1:]
+here = "--here" in args
+files = [a for a in args if a != "--here"]
+if len(files) != 1:
+    sys.exit(__doc__)
+for tool in ["nitrogen", "xrandr"] + ["xdotool"] * ("--here" in args):
+    if not shutil.which(tool):
+        fail(_("%s is not installed") % tool)
+image = os.path.abspath(files[0])
+if not os.path.isfile(image):
+    fail(_("There is no image %s") % image)
+
+# the monitors, in the order nitrogen numbers them
+mons = [tuple(map(int, m)) for m in
+        re.findall(r"(\d+)/\d+x(\d+)/\d+\+(\d+)\+(\d+)", out("xrandr", "--listmonitors"))]
+heads = range(len(mons))
+if here:
+    px, py = (int(v) for v in re.findall(r"[XY]=(\d+)", out("xdotool", "getmouselocation", "--shell")))
+    heads = [i for i, (w, h, x, y) in enumerate(mons) if x <= px < x + w and y <= py < y + h] or [0]
+for head in heads:
+    r = subprocess.run(["nitrogen", "--set-zoom-fill", "--save", "--head=%d" % head, image],
+                       capture_output=True, text=True)
+    if r.returncode:
+        fail(_("Could not show the image: %s") % (r.stderr.strip().splitlines() or ["error"])[-1])

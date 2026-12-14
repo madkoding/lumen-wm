@@ -492,3 +492,149 @@ msgstr "La tecla solicitada \"%s\" no existe en la pantalla"
 #: openbox/prompt.c:154
 msgid "OK"
 msgstr "OK"
+
+#: desktop/lumen-start.py.in
+msgid "Games"
+msgstr "Juegos"
+
+#: desktop/lumen-start.py.in
+msgid "Internet"
+msgstr "Internet"
+
+#: desktop/lumen-start.py.in
+msgid "Multimedia"
+msgstr "Multimedia"
+
+#: desktop/lumen-start.py.in
+msgid "Graphics"
+msgstr "Gráficos"
+
+#: desktop/lumen-start.py.in
+msgid "Office"
+msgstr "Oficina"
+
+#: desktop/lumen-start.py.in
+msgid "Development"
+msgstr "Desarrollo"
+
+#: desktop/lumen-start.py.in
+msgid "Accessories"
+msgstr "Accesorios"
+
+#: desktop/lumen-start.py.in
+msgid "System"
+msgstr "Sistema"
+
+#: desktop/lumen-start.py.in
+msgid "Settings"
+msgstr "Ajustes"
+
+#: desktop/lumen-start.py.in
+msgid "Lock"
+msgstr "Bloquear"
+
+#: desktop/lumen-start.py.in
+msgid "Log out"
+msgstr "Cerrar sesión"
+
+#: desktop/lumen-start.py.in
+msgid "Restart"
+msgstr "Reiniciar"
+
+#: desktop/lumen-start.py.in
+msgid "Shut down"
+msgstr "Apagar"
+
+#: desktop/lumen-start.py.in
+msgid "Start menu"
+msgstr "Menú de inicio"
+
+#: desktop/lumen-start.py.in
+msgid "Type to search applications and settings…"
+msgstr "Escribe para buscar aplicaciones y ajustes…"
+
+#: desktop/lumen-start.py.in
+#, python-format
+msgid "%s?"
+msgstr "¿%s?"
+
+#: desktop/lumen-start.py.in
+msgid "Home"
+msgstr "Inicio"
+
+#: desktop/lumen-start.py.in
+msgid "All"
+msgstr "Todas"
+
+#: desktop/lumen-start.py.in
+msgid "Other"
+msgstr "Otras"
+
+#: desktop/lumen-start.py.in
+msgid "Pinned"
+msgstr "Fijadas"
+
+#: desktop/lumen-start.py.in
+msgid "Most used"
+msgstr "Las más usadas"
+
+#: desktop/lumen-start.py.in
+msgid "Right click an application to pin it here."
+msgstr "Clic derecho en una aplicación para fijarla aquí."
+
+#: desktop/lumen-start.py.in
+msgid "Results"
+msgstr "Resultados"
+
+#: desktop/lumen-start.py.in
+msgid "No application matches"
+msgstr "Ninguna aplicación coincide"
+
+#: desktop/lumen-start.py.in
+#, python-format
+msgid "Search Google for “%s”"
+msgstr "Buscar «%s» en Google"
+
+#: desktop/lumen-start.py.in
+msgid "Opens the browser"
+msgstr "Abre el navegador"
+
+#: desktop/lumen-start.py.in
+msgid "Open"
+msgstr "Abrir"
+
+#: desktop/lumen-start.py.in
+msgid "Unpin from Home"
+msgstr "Quitar de Inicio"
+
+#: desktop/lumen-start.py.in
+msgid "Pin to Home"
+msgstr "Fijar en Inicio"
+
+#: desktop/lumen-start.py.in
+msgid "Put it first"
+msgstr "Poner la primera"
+
+#: desktop/lumen-start.py.in
+#, python-format
+msgid "Could not open %s"
+msgstr "No se pudo abrir %s"
+
+#: desktop/lumen-wallpaper.py.in
+msgid "Wallpaper"
+msgstr "Fondo de pantalla"
+
+#: desktop/lumen-wallpaper.py.in
+#, python-format
+msgid "%s is not installed"
+msgstr "%s no está instalado"
+
+#: desktop/lumen-wallpaper.py.in
+#, python-format
+msgid "There is no image %s"
+msgstr "No existe la imagen %s"
+
+#: desktop/lumen-wallpaper.py.in
+#, python-format
+msgid "Could not show the image: %s"
+msgstr "No se pudo poner la imagen: %s"

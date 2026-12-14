@@ -168,65 +168,48 @@ Click for a menu, scroll to change the volume, middle click to mute. The default
 ### Music player
 
 The player shows what your music app is playing, whichever it is (it has to support MPRIS; most do, browsers too).
-Save this script as `~/.local/bin/shelf-media` and make it executable (`chmod +x`). It needs `playerctl`, `curl` and
-ImageMagick:
-
-```sh
-#!/bin/bash
-# What the shelf's player shows, and its buttons:
-#   shelf-media                        prints status, title, artist, cover
-#   shelf-media previous|play-pause|next
-# It is about the player that is playing or, when none is, the last one that was.
-cache=${XDG_CACHE_HOME:-$HOME/.cache}/shelf-media
-mkdir -p "$cache"
-
-player=$(playerctl -a status -f '{{status}} {{playerInstance}}' 2>/dev/null |
-         awk '$1 == "Playing" { print $2; exit }')
-if [ -n "$player" ]; then
-    [ "$player" = "$(cat "$cache/last" 2>/dev/null)" ] || echo "$player" >"$cache/last"
-else
-    player=$(cat "$cache/last" 2>/dev/null)
-fi
-[ -n "$player" ] || exit 0
-[ $# -gt 0 ] && exec playerctl -p "$player" "$1"
-
-meta() { playerctl -p "$player" metadata -f "{{$1}}" 2>/dev/null | head -1; }
-status=$(playerctl -p "$player" status 2>/dev/null) || exit 0
-printf '%s\n%s\n%s\n' "$status" "$(meta title)" "$(meta artist)"
-
-# the cover, small, kept in a file; a new one shows the next time
-url=$(meta mpris:artUrl)
-[ -n "$url" ] || exit 0
-file=$cache/$(printf %s "$url" | md5sum | cut -d' ' -f1).png
-if [ -s "$file" ]; then
-    echo "$file"
-elif mkdir "$file.part" 2>/dev/null; then
-    (
-        case $url in
-        https://*) curl -fsSL --proto =https --max-time 10 --max-filesize 10M -o "$file.part/a" -- "$url" ;;
-        file://*) path=${url#file://}
-            printf -v path '%b' "${path//%/\\x}"
-            head -c 10M -- "$path" >"$file.part/a" ;;
-        esac && convert "$file.part/a[0]" -resize 96x96^ -gravity center -extent 96x96 "png:$file.part/b" &&
-            mv "$file.part/b" "$file"
-        rm -rf "$file.part"
-        # the last hundred are enough
-        ls -t "$cache"/*.png 2>/dev/null | tail -n +101 | xargs -r -d '\n' rm -f
-    ) >/dev/null 2>&1 &
-fi
-```
-
-Then add:
+Lumen installs `lumen-media` for it, which needs `playerctl`, and `curl` and ImageMagick for the covers. Any other
+program will do: it prints the status, the title, the artist and the cover's file, one a line.
 
 ```xml
 <media>
-  <command>~/.local/bin/shelf-media</command>
-  <previous>~/.local/bin/shelf-media previous</previous>
-  <toggle>~/.local/bin/shelf-media play-pause</toggle>
-  <next>~/.local/bin/shelf-media next</next>
+  <command>lumen-media</command>
+  <previous>lumen-media previous</previous>
+  <toggle>lumen-media play-pause</toggle>
+  <next>lumen-media next</next>
   <interval>2</interval>
 </media>
 ```
+
+### Start menu
+
+`lumen-start` is a start menu with a search, categories, pinned applications and the session's buttons, in the
+colours of your theme. Each call opens or closes it. It is for X11, and needs `python3-gi` and `gir1.2-gtk-3.0`.
+
+```xml
+<launcher>lumen-start</launcher>   <!-- inside <shelf>; the right button still opens the old menu -->
+```
+
+```xml
+<keybind key="C-A-space">          <!-- inside <keyboard> -->
+  <action name="Execute"><command>lumen-start</command></action>
+</keybind>
+```
+
+Run `lumen-start --daemon &` from your autostart so that it opens at once. With `xcape` a tap on the Super key opens
+it too: see the [example](../desktop/examples/autostart). The right button on an application pins it to Home.
+
+### Wallpaper
+
+`lumen-wallpaper photo.jpg` shows a picture on every monitor, and with `--here` only on the one with the pointer. It
+is for X11 and needs `nitrogen`, `xrandr` and, for `--here`, `xdotool`; `nitrogen --restore &` in your autostart
+brings it back. Thunar's own "Set as wallpaper" only works in XFCE and GNOME: the
+[example actions](../desktop/examples/uca.xml) add Lumen's to its menu.
+
+### Shadows, round corners and blur
+
+They are the compositor's on X11: there is a [configuration for picom](../desktop/examples/picom.conf) that leaves
+out full-screen windows, games and VR. These examples are installed in `share/doc/lumen-wm/examples`.
 
 ### Attention
 
@@ -333,10 +316,10 @@ Sun|67°|cloud
   <menuPadding>8</menuPadding>        <!-- 8 with the shelf on, 0 with it off -->
 
   <media>
-    <command>~/.local/bin/shelf-media</command>
-    <previous>~/.local/bin/shelf-media previous</previous>
-    <toggle>~/.local/bin/shelf-media play-pause</toggle>
-    <next>~/.local/bin/shelf-media next</next>
+    <command>lumen-media</command>
+    <previous>lumen-media previous</previous>
+    <toggle>lumen-media play-pause</toggle>
+    <next>lumen-media next</next>
     <interval>3</interval>            <!-- seconds -->
   </media>
   <weather>

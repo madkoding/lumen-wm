@@ -1,0 +1,17 @@
+# What to start with a Lumen session on X11, for ~/.config/lumen/autostart.
+# Leave out what you don't have.
+
+# The wallpaper lumen-wallpaper set
+nitrogen --restore &
+
+# Shadows, rounded windows and blur (see picom.conf beside this file)
+picom -b
+
+# Themes, fonts, keyboard, mouse and displays; notifications
+xfsettingsd &
+/usr/lib/$(uname -m)-linux-gnu/xfce4/notifyd/xfce4-notifyd &
+
+# The start menu, kept ready. A tap on the Super key opens it: xcape turns it
+# into Control+Alt+space; bind that to lumen-start in rc.xml
+lumen-start --daemon &
+xcape -e 'Super_L=Control_L|Alt_L|space' &

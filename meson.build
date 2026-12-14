@@ -531,6 +531,21 @@ foreach m : ['openbox', 'openbox-session', 'openbox-gnome-session',
                  install_dir: get_option('mandir') / 'man1')
 endforeach
 
+# the programs that make a desktop of it; each says what it needs when run
+tools = configuration_data()
+tools.set('domain', meson.project_name())
+tools.set('localedir', localedir)
+tools.set('themedir', themedir.startswith('/') ? themedir : prefix / themedir)
+foreach t : ['lumen-start', 'lumen-wallpaper']
+  configure_file(input: 'desktop' / t + '.py.in', output: t,
+                 configuration: tools, install_dir: bindir,
+                 install_mode: 'rwxr-xr-x')
+endforeach
+install_data('desktop/lumen-media', install_dir: bindir,
+             install_mode: 'rwxr-xr-x')
+install_data('desktop/examples/autostart', 'desktop/examples/picom.conf',
+             'desktop/examples/uca.xml', install_dir: docdir / 'examples')
+
 install_subdir('themes', install_dir: themedir, strip_directory: true,
                exclude_files: 'Makefile')
 
