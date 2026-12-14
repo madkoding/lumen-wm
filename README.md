@@ -37,6 +37,7 @@ dock, a music player, the weather and a status area with wifi, volume and power 
 - 🎵 **Music player** and ⛅ **weather**, fed by small scripts; each hides while it has nothing to show.
 - 🕒 **Status area**: clock, date, tray icons, network speed, and wifi, volume, power and battery menus.
 - 🎨 **Follows your theme**: the shelf and the rounded menus take the colours of your Openbox theme.
+- 💬 **Notifications** (X11): cards in your theme's colours that rise from the taskbar.
 - 🧭 **Start menu** and **wallpaper** for X11, with six themes of its own (Amber, Forest, Mocha, Nord, Paper, Tokyo).
   [See every theme](docs/screenshots/shelf-themes.png).
 - ✨ **Effects** (X11, with picom 12): blur behind the shelf, shadows, round corners and window animations.

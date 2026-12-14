@@ -28,6 +28,7 @@ EOC
     exit $r
 fi
 PREFIX=${1:-/usr/local}
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 export DISPLAY=${DISP:-:93} LC_ALL=C.UTF-8 LANGUAGE=en
 WORK=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
@@ -123,7 +124,10 @@ over() { xdotool mousemove $(($(geo "$1" X) + 200)) $(($(geo "$1" Y) + $(geo "$1
 away
 p=$(send One "" 0); q=$(send Two "a body" 0)
 until_ shown Two; sleep 0.5
-[ $(($(geo Two Y) - $(geo One Y) - $(geo One HEIGHT) + 44)) = 10 ]; ok $? "cards stack 10 px apart without overlapping"
+[ $(($(geo One Y) - $(geo Two Y) - $(geo Two HEIGHT) + 32)) = 10 ]; ok $? "newer cards stack upwards, 10 px apart"
+# no shelf here: centred, above where a taskbar would be
+[ $(($(geo One X) + 202)) = 640 ] && [ $(($(geo One Y) + $(geo One HEIGHT) - 10)) = 818 ]
+ok $? "without a shelf they are at the bottom centre"
 r=$(send Three "" 0); s=$(send Four "" 0); t=$(send Five "" 1500)
 until_ shown Four; sleep 0.5
 gone Five; ok $? "a fifth waits"
@@ -153,7 +157,7 @@ shut() { call CloseNotification "$1" >/dev/null; until_ gone "$2"; }
 
 v=$(send Act "" 0 "['open', 'Open']")
 until_ shown Act; sleep 0.5
-xdotool mousemove $(($(geo Act X) + 202)) $(($(geo Act Y) + $(geo Act HEIGHT) - 50)) click 1
+xdotool mousemove $(($(geo Act X) + 202)) $(($(geo Act Y) + $(geo Act HEIGHT) - 38)) click 1
 until_ invoked "$v" open && until_ closed "$v" 2; ok $? "a button signals its action and closes"
 
 w=$(send Default "a body" 0 "['default', 'Show']")
@@ -182,6 +186,12 @@ x=$(send Level "" 0 "" "{'value': <150>}"); until_ shown Level; sleep 0.3
 [ "$(geo Level HEIGHT)" -gt "$low" ] && kill -0 $DAEMON; ok $? "a value draws a level bar, even out of range"
 shut "$x" Level
 
+away
+x=$(send Plain "" 60000); until_ shown Plain; sleep 0.3; plain=$(geo Plain HEIGHT); shut "$x" Plain
+x=$(send Vol "" 60000 "" "{'value': <40>}"); until_ shown Vol; sleep 0.3
+[ "$(geo Vol HEIGHT)" = "$plain" ]; ok $? "a level card has only one bar"
+shut "$x" Vol
+
 x=$(send NoIcon "" 0 "" "" 0 /no/such/icon.png); until_ shown NoIcon; ok $? "a missing icon is no error"
 shut "$x" NoIcon
 x=$(send Pixels "" 0 "" "{'image-data': <(2, 2, 6, false, 8, 3, [byte 255,0,0,0,255,0,0,0,255,9,9,9])>}")
@@ -207,10 +217,32 @@ r=$?
 x=$(send Back "" 0); until_ shown Back && [ $r = 0 ]; ok $? "and can be switched off"
 shut "$x" Back
 
+# with the shelf: over the clock, its last island (the backdrops say where)
+if command -v picom >/dev/null; then
+    picom --config /dev/null --backend xrender >/dev/null 2>&1 &
+    sleep 1
+    sed "0,/<enabled>no</s//<enabled>yes</
+         s|<name>Clearlooks</name>|<name>Lumen-Mocha</name>|
+         s|<opacity>100<|<opacity>65<|" "$ROOT/data/rc.xml" >"$XDG_CONFIG_HOME/lumen/rc.xml"
+    "$PREFIX/bin/lumen-wm" --reconfigure
+    island() {
+        xwininfo -root -tree | sed -n 's/.*"lumen-backdrop")  \([0-9]*\)x[0-9]*+[0-9-]*+[0-9-]*  +\([0-9-]*\)+\([0-9-]*\)$/\1 \2 \3/p' |
+            awk '{ if ($2 + $1 > r) { r = $2 + $1; y = $3 } } END { if (r) print r, y }'
+    }
+    until_ sh -c 'xwininfo -root -tree | grep -q lumen-backdrop'; sleep 2
+    set -- $(island)
+    x=$(send Clock "" 0); until_ shown Clock; sleep 0.6
+    [ $(($(geo Clock X) + 404 - 22)) = "${1:-0}" ] && [ $(($(geo Clock Y) + $(geo Clock HEIGHT))) = "${2:-0}" ]
+    ok $? "with the shelf they sit over the clock"
+    shut "$x" Clock
+else
+    echo "# no picom: the position over the shelf is not tested"
+fi
+
 timeout 10 lumen-notify >"$WORK/second" 2>&1
 [ $? = 1 ] && [ -s "$WORK/second" ]; ok $? "a second daemon exits 1 and says why"
 
-! grep -E 'Traceback|Error|theme:' "$WORK/log"; ok $? "with nothing to complain about"
+! grep -E 'Traceback|Error|Warning|theme:' "$WORK/log"; ok $? "with nothing to complain about"
 
 echo "1..$n"
 [ "$fails" = 0 ]

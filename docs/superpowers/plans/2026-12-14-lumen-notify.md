@@ -16,7 +16,7 @@ The theme reader moves out of lumen-start into a module both use.
 - Scripts start with `#!/usr/bin/python3 -I`; X11 only; no new dependencies.
 - No history, per-application settings or settings window.
 - Cards never take keyboard focus. Theme colours, 16 px corners, own shadow (margin 22).
-- Card width 360, gap 10, at most 4 on screen, top right of the primary monitor's work area.
+- Card width 360, gap 10, at most 4 on screen, over the taskbar's clock island (changed while building, at the user's request).
 - `openbox/notify.c` is not touched. Semantic commit messages.
 
 ## Review Focus

@@ -25,6 +25,7 @@
   `tests/shelf/attention.sh $PREFIX`; the windows over a tile: `tests/shelf/preview.sh $PREFIX` (needs picom);
   the weather's lines against the clock's: `tests/shelf/weather.sh $PREFIX`.
 - The start menu, the wallpaper and the player's script, in `desktop/`: `tests/desktop/run.sh $PREFIX`.
+- Notifications (`desktop/lumen-notify.py.in`): `tests/notify/run.sh $PREFIX` (its position over the shelf needs picom).
 - Shelf and menus: `tools/shelf-themes.sh $PREFIX` shoots every bundled theme and checks contrast;
   `COMPOSITOR=1` runs picom so the menus take the cairo path. CI runs it
   (`.github/workflows/shelf-themes.yml`).

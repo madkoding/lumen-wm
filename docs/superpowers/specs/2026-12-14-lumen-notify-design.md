@@ -6,9 +6,10 @@ same style as the start menu, following the active Lumen theme.
 
 ## Goals
 - A `desktop/lumen-notify` daemon (Python, GTK 3) serving `org.freedesktop.Notifications`, replacing xfce4-notifyd.
-- Cards at the top right of the primary monitor: theme colours, 16 px corners, own shadow, icon, app name, summary,
+- Cards rise from the taskbar, over its clock and status island, so they are seen on a very wide monitor; newer
+  ones stack upwards. Without a shelf to find (off, or opaque): bottom centre of the primary monitor. Look: theme colours, 16 px corners, own shadow, icon, app name, summary,
   body, close button, bar with the remaining time.
-- Slide in; at most 4 on screen, the rest wait.
+- Slide up; at most 4 on screen, the rest wait.
 - Hovering pauses the timeout. Critical ones have an accent border and stay until dismissed.
 - Buttons for the actions an application offers.
 - Replacing (`replaces_id`, synchronous hints) updates the card in place, with a level bar for volume or brightness.

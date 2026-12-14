@@ -4,7 +4,7 @@
 Serves org.freedesktop.Notifications. Needs Python's GObject introspection and
 GTK 3, and X11. --dnd switches "do not disturb", when only critical ones show,
 and prints how it was left."""
-import gettext, json, os, sys
+import gettext, json, os, re, subprocess, sys
 from urllib.parse import unquote, urlparse
 
 import gi
@@ -23,6 +23,8 @@ PATH = "/org/freedesktop/Notifications"
 STATE = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
 STATE += "/lumen-notify.json"
 MARGIN, WIDTH, TIMEOUT = 22, 360, 5000
+BELOW = 10          # the shadow's room under a card: it must not cover the taskbar
+BAR, RISE = 82, 40  # where a taskbar ends, when there is none to find; how far cards slide up
 GAP, SHOWN, SLIDE, TICK, ICON = 10, 4, 180, 50, 40
 # hints that name a card, so a new notification takes its place
 SYNC = ("x-canonical-private-synchronous", "x-dunst-stack-tag")
@@ -47,7 +49,7 @@ IFACE = """<node><interface name="org.freedesktop.Notifications">
 CSS = """
 window.notify { background: transparent; }
 .notify .card { background: %(bg)s; color: %(fg)s; border: 1px solid %(border)s; border-radius: 16px;
-  box-shadow: 0 8px 20px rgba(0,0,0,.45); margin: 22px; padding: 12px 14px 14px; }
+  box-shadow: 0 2px 8px rgba(0,0,0,.45); margin: 22px 22px 10px; padding: 12px 14px 14px; }
 .notify label { color: %(fg)s; text-shadow: none; }
 .notify .dim { opacity: .6; font-size: 90%%; }
 .notify .summary { font-weight: bold; }
@@ -137,6 +139,30 @@ def picture(app_icon, hints):
     return None
 
 
+def clock_island():
+    """x, y and width of the taskbar's last island, the clock and the status
+    icons: the rightmost of the windows Lumen puts behind the islands."""
+    try:
+        tree = subprocess.run(["xwininfo", "-root", "-tree"], capture_output=True, text=True, errors="replace",
+                              timeout=2).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = re.findall(r'"lumen-backdrop"\)\s+(\d+)x\d+\S+\s+\+(-?\d+)\+(-?\d+)', tree)
+    return max(((int(x), int(y), int(w)) for w, x, y in found), key=lambda i: i[0] + i[2], default=None)
+
+
+def anchor():
+    """The right edge of the cards' windows and the bottom of the lowest card."""
+    island = clock_island()
+    if island:
+        x, y, w = island
+        return x + w + MARGIN, y - GAP
+    # no taskbar, or an opaque one: the middle of the screen, where it is seen
+    disp = Gdk.Display.get_default()
+    mon = (disp.get_primary_monitor() or disp.get_monitor(0)).get_geometry()
+    return mon.x + mon.width // 2 + WIDTH // 2 + MARGIN, mon.y + mon.height - BAR
+
+
 class Card(Gtk.Window):
     def __init__(self, server, nid):
         # a popup: the window manager leaves it alone and it never takes the focus
@@ -170,7 +196,7 @@ class Card(Gtk.Window):
         head = Gtk.Box(spacing=8)
         self.app = label("dim", 1)
         head.pack_start(self.app, True, True, 0)
-        now = Gtk.Label(label=_("now"), halign=Gtk.Align.END, hexpand=True)
+        now = Gtk.Label(label=_("now"))
         now.get_style_context().add_class("dim")
         head.pack_start(now, False, False, 0)
         x = Gtk.Button(tooltip_text=_("Close"))
@@ -216,7 +242,7 @@ class Card(Gtk.Window):
         self.stop()
         self.timeout = self.left = 0 if n["urgency"] == 2 else n["timeout"]
         self.bar.set_fraction(1)
-        self.bar.set_visible(self.timeout > 0)
+        self.bar.set_visible(self.timeout > 0 and not self.level.get_visible())
         if self.get_visible() and not self.hovered:
             self.resume()
 
@@ -289,7 +315,7 @@ class Card(Gtk.Window):
     # ---- place
 
     def show_at(self, x, y):
-        """Moves to x, y; the first time, slides in from the right and starts counting."""
+        """Moves to x, y; the first time, slides up and starts counting."""
         self.spot = x, y
         if self.get_visible():
             self.step()
@@ -308,8 +334,8 @@ class Card(Gtk.Window):
 
     def step(self):
         x, y = self.spot
-        self.set_opacity(self.slid)
-        self.move(x + round((1 - self.slid) * WIDTH / 4), y)
+        Gtk.Widget.set_opacity(self, self.slid)        # the window's own is deprecated
+        self.move(x, y + round((1 - self.slid) * RISE))
 
 
 class Server:
@@ -360,15 +386,17 @@ class Server:
             self.close(nid, DISMISSED)
 
     def restack(self):
-        """The oldest on top; the ones over SHOWN wait their turn."""
-        disp = Gdk.Display.get_default()
-        area = (disp.get_primary_monitor() or disp.get_monitor(0)).get_workarea()
-        y = area.y
-        for card in list(self.cards.values())[:SHOWN]:
+        """Upwards from the taskbar, the oldest lowest; the ones over SHOWN wait their turn."""
+        cards = list(self.cards.values())[:SHOWN]
+        if not cards:
+            return
+        right, bottom = anchor()
+        for card in cards:
             __, size = card.get_preferred_size()         # with the margin of its shadow
             card.resize(size.width, size.height)
-            card.show_at(area.x + area.width - size.width, y)
-            y += size.height - 2 * MARGIN + GAP
+            y = bottom - size.height + BELOW
+            card.show_at(right - size.width, y)
+            bottom = y + MARGIN - GAP
 
     def close(self, nid, reason):
         card = self.cards.pop(nid, None)
