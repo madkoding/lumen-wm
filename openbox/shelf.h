@@ -53,6 +53,11 @@ void shelf_menu_open(struct _ObMenu *menu, gint x);
 /*! Registers the menu of the dock tiles (Pin, Unpin). Called by menu_startup */
 void shelf_menu_startup(void);
 
+/*! An application sent a notification: app is the name it gave, entry its
+  desktop file's (or NULL), title the notification's. Its tile says so until
+  the application gets the focus. */
+void shelf_notified(const gchar *app, const gchar *entry, const gchar *title);
+
 /*! Gives the shelf a chance to take an input event. Returns TRUE when it
   was over the shelf and must not be processed any further. */
 gboolean shelf_input(const ObInputEvent *e);

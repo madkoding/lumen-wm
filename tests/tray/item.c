@@ -1,11 +1,14 @@
 /* An application with a status icon, for tests/tray/run.sh: registers with
    the watcher and prints what it is told, one line each.
 
-     item NAME [menu|indicator|hung]
+     item NAME [menu|indicator|hung|huge]
 
    menu: ItemIsMenu, so a left click opens the menu.
    indicator: like libappindicator, registers a path and has no Activate.
    hung: registers, then never answers.
+   huge: its icon is 786 pixels wide.
+   Just "item server" owns the name of the notification server, for
+   tests/shelf/attention.sh.
    Its icon is a magenta square. Entry 9 of its menu hides it (Passive). */
 
 #include <gio/gio.h>
@@ -120,6 +123,18 @@ static GVariant *get(GDBusConnection *c, const gchar *sender, const gchar *p,
         guchar px[22 * 22 * 4];
         GVariantBuilder b;
         guint i;
+        if (!strcmp(mode, "huge")) {
+            const gsize n = 786 * 786 * 4;
+            guchar *big = g_malloc(n);
+            gsize k;
+            for (k = 0; k < n; ++k) big[k] = k % 4 == 2 ? 0 : 0xff;
+            g_variant_builder_init(&b, G_VARIANT_TYPE("a(iiay)"));
+            g_variant_builder_add(&b, "(ii@ay)", 786, 786,
+                                  g_variant_new_from_data(
+                                      G_VARIANT_TYPE_BYTESTRING, big, n, TRUE,
+                                      g_free, big));
+            return g_variant_builder_end(&b);
+        }
         for (i = 0; i < sizeof px; i += 4) {
             px[i] = px[i + 1] = px[i + 3] = 0xff;
             px[i + 2] = 0;
@@ -160,6 +175,12 @@ int main(int argc, char **argv)
     if (argc < 2 || !c) return 2;
     name = argv[1];
     if (argc > 2) mode = argv[2];
+    if (!strcmp(name, "server")) {
+        g_bus_own_name_on_connection(c, "org.freedesktop.Notifications",
+                                     G_BUS_NAME_OWNER_FLAGS_NONE, NULL, NULL,
+                                     NULL, NULL);
+        g_main_loop_run(g_main_loop_new(NULL, FALSE));
+    }
     if (!strcmp(mode, "indicator")) path = "/org/ayatana/NotificationItem/test";
     if (!strcmp(mode, "hung")) {
         /* asked from GDBus's own thread, answered by nobody */

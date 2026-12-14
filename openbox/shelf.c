@@ -25,6 +25,7 @@
 #include "screen.h"
 #include "paint.h"
 #include "tray.h"
+#include "notify.h"
 #include "obrender/render.h"
 #include "obrender/font.h"
 #include "obrender/theme.h"
@@ -66,6 +67,13 @@
 #define SIDE        24
 #define LIP         2
 #define TICK_MS     250
+#define HOP_US      550000   /* a hop of a tile that wants attention */
+#define HOPS        3
+#define PULSE_US    2000000  /* then its mark fades in and out */
+#define HOP_MS      25       /* between the frames of each */
+#define PULSE_MS    100
+#define NOTE_MS     700      /* what the player says about a new track, before
+                                its notification is looked at */
 #define ART         40
 #define BTN         32
 #define BTN_GAP     6
@@ -356,7 +364,16 @@ typedef struct {
     RrImage    *pin_icon;
     ObClient   *client;  /* its window; NULL for a pin that is not running */
     gint        x;       /* in window coordinates */
+    gint64      alert;   /* since when it wants attention, or 0 */
 } Tile;
+
+/* Something to look at: a window that asks for attention, or an application
+   that sent a notification (then client is NULL) */
+typedef struct {
+    ObClient *client;
+    gchar    *app, *entry;   /* as app_key() makes them */
+    gint64    since;
+} Alert;
 
 /* What a command prints, kept and refreshed on a timer. */
 typedef struct {
@@ -402,6 +419,10 @@ static struct {
     guint            tick_id;
     guint            snap_id;
     cairo_surface_t *bg;         /* what the wallpaper looks like under us */
+    GSList          *alerts;     /* Alert */
+    cairo_surface_t *base;       /* what paint() drew, but for the tiles that
+                                    want attention: those move */
+    guint            anim_id;
     GHashTable      *icons;      /* what icon_scaled() drew */
     ObWindowId       backs[4];   /* behind each island, when it lets see */
     cairo_surface_t *islands;    /* what islands() drew, and for which sizes */
@@ -875,23 +896,26 @@ static gboolean covered_by_fullscreen(void)
 }
 
 /* The pin's window class: named in rc.xml, else the command's first word */
+/* The class of a pin's windows: what it says, or its command's first word */
+static gchar *pin_class(const ObShelfPin *p)
+{
+    gchar *first, *word;
+
+    if (p->wmclass && *p->wmclass) return g_strdup(p->wmclass);
+    first = g_strndup(p->command, strcspn(p->command, " \t"));
+    word = g_path_get_basename(first);
+    g_free(first);
+    return word;
+}
+
 static gboolean pin_matches(const ObShelfPin *p, const ObClient *c)
 {
-    gchar *word = NULL;
-    const gchar *want = p->wmclass;
+    gchar *want = pin_class(p);
     gboolean ok;
 
-    if (!want || !*want) {
-        const gchar *sp = strpbrk(p->command, " \t");
-        gchar *first = sp ? g_strndup(p->command, sp - p->command) :
-                       g_strdup(p->command);
-        word = g_path_get_basename(first);
-        g_free(first);
-        want = word;
-    }
     ok = (c->class && !g_ascii_strcasecmp(c->class, want)) ||
          (c->name && !g_ascii_strcasecmp(c->name, want));
-    g_free(word);
+    g_free(want);
     return ok;
 }
 
@@ -1278,6 +1302,130 @@ static gchar *vol_text(void)
     return t;
 }
 
+/* ---- what wants attention ------------------------------------------------- */
+
+/* The letters and digits of a name, in lower case: "Google Chrome",
+   "google-chrome" and "Google-chrome" are one application */
+static gchar *app_key(const gchar *s)
+{
+    GString *k = g_string_new(NULL);
+
+    for (; s && *s; ++s)
+        if (g_ascii_isalnum(*s)) g_string_append_c(k, g_ascii_tolower(*s));
+    return g_string_free(k, FALSE);
+}
+
+/* key and the name mean the same application; one may have a domain before it,
+   as in org.telegram.desktop */
+static gboolean key_is(const gchar *key, const gchar *name)
+{
+    gchar *other = app_key(name);
+    const gsize a = strlen(key), b = strlen(other);
+    gboolean r = a && b &&
+        (!strcmp(key, other) ||
+         (b >= 5 && a > b && g_str_has_suffix(key, other)) ||
+         (a >= 5 && b > a && g_str_has_suffix(other, key)));
+
+    g_free(other);
+    return r;
+}
+
+static gboolean alert_names(const Alert *a, const gchar *name)
+{
+    return name && *name && (key_is(a->entry, name) || key_is(a->app, name));
+}
+
+static gboolean alert_of_client(const Alert *a, const ObClient *c)
+{
+    if (a->client) return a->client == c;
+    return alert_names(a, c->class) || alert_names(a, c->name);
+}
+
+static gboolean alert_of_pin(const Alert *a, const ObShelfPin *p)
+{
+    gchar *class;
+    gboolean r;
+
+    if (a->client) return pin_matches(p, a->client);
+    class = pin_class(p);
+    r = alert_names(a, class) || alert_names(a, p->name);
+    g_free(class);
+    return r;
+}
+
+static gint64 client_alert(const ObClient *c)
+{
+    gint64 since = 0;
+    GSList *it;
+
+    for (it = S.alerts; it; it = g_slist_next(it))
+        if (alert_of_client(it->data, c))
+            since = MAX(since, ((Alert*)it->data)->since);
+    return since;
+}
+
+static gint64 pin_alert(const ObShelfPin *p)
+{
+    gint64 since = 0;
+    GSList *it;
+
+    for (it = S.alerts; it; it = g_slist_next(it))
+        if (alert_of_pin(it->data, p))
+            since = MAX(since, ((Alert*)it->data)->since);
+    return since;
+}
+
+static void alert_free(Alert *a)
+{
+    g_free(a->app);
+    g_free(a->entry);
+    g_slice_free(Alert, a);
+}
+
+/* The application of a notification is the one in use */
+static gboolean note_in_use(const Alert *a)
+{
+    GSList *it;
+
+    if (!focus_client) return FALSE;
+    if (alert_of_client(a, focus_client)) return TRUE;
+    for (it = config_shelf_pins; it; it = g_slist_next(it))
+        if (pin_matches(it->data, focus_client) && alert_of_pin(a, it->data))
+            return TRUE;
+    return FALSE;
+}
+
+/* Forget what was seen to, and find the windows that ask for it now */
+static void alerts_sync(void)
+{
+    GSList *it, *next;
+    GList *l;
+
+    for (it = S.alerts; it; it = next) {
+        Alert *a = it->data;
+        next = g_slist_next(it);
+        if (a->client ? !g_list_find(client_list, a->client) ||
+                        !a->client->demands_attention : note_in_use(a))
+        {
+            S.alerts = g_slist_delete_link(S.alerts, it);
+            alert_free(a);
+        }
+    }
+    if (!config_shelf_attention) return;
+    for (l = client_list; l; l = g_list_next(l)) {
+        ObClient *c = l->data;
+        Alert *a;
+        if (!c->demands_attention || c->skip_taskbar) continue;
+        for (it = S.alerts; it; it = g_slist_next(it))
+            if (((Alert*)it->data)->client == c) break;
+        if (it) continue;
+        a = g_slice_new0(Alert);
+        a->client = c;
+        a->since = g_get_monotonic_time();
+        S.alerts = g_slist_prepend(S.alerts, a);
+    }
+}
+
 static void layout(void)
 {
     const Rect *mon = screen_physical_area_monitor(screen_monitor_primary(FALSE));
@@ -1285,15 +1433,34 @@ static void layout(void)
     GSList *is;
     gint n = 0, row_w, row_x, bottom, x;
 
+    alerts_sync();
     if (S.tiles) g_array_set_size(S.tiles, 0);
     else S.tiles = g_array_new(FALSE, TRUE, sizeof(Tile));
 
     /* the pins, each with its most recently focused window if it has one */
     for (is = config_shelf_pins; is; is = g_slist_next(is)) {
         Tile t = { is->data, g_hash_table_lookup(S.pin_icons, is->data),
-                   NULL, 0 };
-        for (it = focus_order; it; it = g_list_next(it))
+                   NULL, 0, pin_alert(is->data) };
+        /* or the one that wants attention, wherever it is */
+        for (it = t.alert ? client_list : NULL; it; it = g_list_next(it)) {
+            ObClient *c = it->data;
+            if (c->demands_attention && !c->skip_taskbar &&
+                pin_matches(t.pin, c))
+            {
+                t.client = c;
+                break;
+            }
+        }
+        for (it = t.client ? NULL : focus_order; it; it = g_list_next(it))
             if (listed(it->data) && pin_matches(t.pin, it->data)) {
+                t.client = it->data;
+                break;
+            }
+        for (it = t.client || !t.alert ? NULL : client_list; it;
+             it = g_list_next(it))
+            if (!((ObClient*)it->data)->skip_taskbar &&
+                pin_matches(t.pin, it->data))
+            {
                 t.client = it->data;
                 break;
             }
@@ -1302,8 +1469,10 @@ static void layout(void)
     }
     /* then the windows no pin claims */
     for (it = client_list; it; it = g_list_next(it)) {
-        Tile t = { NULL, NULL, it->data, 0 };
-        if (listed(t.client) && !pinned(t.client)) {
+        Tile t = { NULL, NULL, it->data, 0, client_alert(it->data) };
+        if ((listed(t.client) || (t.alert && !t.client->skip_taskbar)) &&
+            !pinned(t.client))
+        {
             g_array_append_val(S.tiles, t);
             ++n;
         }
@@ -1487,26 +1656,20 @@ static void paint_media(cairo_t *cr, const Material *m, gint y)
     PangoRectangle ink, lg;
     gint i;
     gboolean playing = media_playing();
-    cairo_surface_t *ic = icon_surface(S.art, TILE);
+    cairo_surface_t *ic = icon_scaled(S.art, ART, ART, TRUE);
 
     /* the cover, or a note on a tinted square */
     cairo_save(cr);
     rrect(cr, x, y + PAD, ART, ART, 9);
     cairo_clip(cr);
     if (ic) {
-        gint w = cairo_image_surface_get_width(ic);
-        gint h = cairo_image_surface_get_height(ic);
-        cairo_translate(cr, x, y + PAD);
-        cairo_scale(cr, (gdouble)ART / w, (gdouble)ART / h);
-        cairo_set_source_surface(cr, ic, 0, 0);
-        cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+        cairo_set_source_surface(cr, ic, x, y + PAD);
         cairo_paint(cr);
     } else {
         set_rgb(cr, m->ink, 0.14);
         cairo_paint(cr);
     }
     cairo_restore(cr);
-    if (ic) cairo_surface_destroy(ic);
 
     /* title over artist */
     x += ART + 12;
@@ -1641,11 +1804,130 @@ static cairo_surface_t *islands(const Material *m, gint y)
     return S.islands;
 }
 
+/* A tile with what goes on it: the icon and the running mark, 18x3 on the
+   island's lower edge; a pin that is not running has none. One that wants
+   attention hops for a moment, and its mark, longer and in a colour of its
+   own, comes and goes until it is seen to. */
+static void draw_app(cairo_t *cr, const Tile *t, gdouble tx, gdouble ty,
+                     const Material *m)
+{
+    const gdouble cx = tx + TILE / 2.0, low = ty - PAD + ISLAND_H;
+    const gboolean focused = t->client && t->client == focus_client;
+    const Rgb call_dark = { 1.0, 0.69, 0.25 }, call_light = { 0.76, 0.3, 0.0 };
+    const Rgb call = m->light ? call_light : call_dark;
+    gdouble half = 9, glow = 0;
+
+    if (t->alert) {
+        const gint64 d = MAX(0, g_get_monotonic_time() - t->alert);
+        half = 13;
+        if (d < HOPS * HOP_US) {
+            const gdouble p = (gdouble)(d % HOP_US) / HOP_US;
+            /* each lower than the one before; there are PAD + LIP pixels */
+            ty -= (9 - 2.5 * (d / HOP_US)) * 4 * p * (1 - p);
+            glow = 1;
+        } else {
+            glow = 0.5 + 0.5 * cos(2 * G_PI * ((d - HOPS * HOP_US) %
+                                               PULSE_US) / PULSE_US);
+        }
+        rrect(cr, tx, low - PAD - TILE, TILE, TILE, TILE_RADIUS);
+        set_rgb(cr, call, 0.06 + 0.16 * glow);
+        cairo_fill(cr);
+    }
+    draw_tile(cr, t, tx, ty, m);
+    if (!t->client && !t->alert) return;
+
+    cairo_new_path(cr);
+    cairo_move_to(cr, cx - half, low);
+    cairo_line_to(cr, cx - half, low - 1);
+    cairo_arc(cr, cx - half + 2, low - 1, 2, G_PI, 1.5 * G_PI);
+    cairo_line_to(cr, cx + half - 2, low - 3);
+    cairo_arc(cr, cx + half - 2, low - 1, 2, 1.5 * G_PI, 2 * G_PI);
+    cairo_line_to(cr, cx + half, low);
+    cairo_close_path(cr);
+    if (t->alert)
+        set_rgb(cr, call, 0.45 + 0.55 * glow);
+    else if (!focused)
+        set_rgb(cr, m->ink, 0.45);
+    else if (m->accent_fill.kind != G_SOLID)
+        fill_source(cr, &m->accent_fill, cx - half, low - 3, 2 * half, 3, 1.0);
+    else
+        set_rgb(cr, m->accent, 1.0);
+    cairo_fill(cr);
+}
+
+/* A tile's window is gone since the last layout */
+static gboolean stale(void)
+{
+    guint i;
+
+    for (i = 0; S.tiles && i < S.tiles->len; ++i) {
+        const Tile *t = &g_array_index(S.tiles, Tile, i);
+        if (t->client && !g_list_find(client_list, t->client)) return TRUE;
+    }
+    return FALSE;
+}
+
+static void paint(void);
+static void paint_frame(void);
+
+static gboolean anim_cb(gpointer data)
+{
+    S.anim_id = 0;
+    if (stale()) paint();
+    else paint_frame();
+    return FALSE;
+}
+
+/* Show what paint() drew, with the tiles that want attention as they are at
+   this moment, and come back for the next frame while there are any. */
+static void paint_frame(void)
+{
+    const gint64 now = g_get_monotonic_time();
+    cairo_surface_t *img;
+    ObImage pic;
+    cairo_t *cr = NULL;
+    gboolean hops = FALSE;
+    guint i;
+
+    if (!S.ready || !S.shown || !S.base) return;
+    img = cairo_surface_reference(S.base);
+    for (i = 0; i < S.tiles->len; ++i) {
+        const Tile *t = &g_array_index(S.tiles, Tile, i);
+        if (!t->alert) continue;
+        if (!cr) {
+            cairo_surface_destroy(img);
+            img = cairo_image_surface_create(
+                CAIRO_FORMAT_ARGB32, cairo_image_surface_get_width(S.base),
+                cairo_image_surface_get_height(S.base));
+            cr = cairo_create(img);
+            cairo_set_source_surface(cr, S.base, 0, 0);
+            cairo_paint(cr);
+        }
+        draw_app(cr, t, t->x, S.island_y + PAD, S.m);
+        if (now - t->alert < HOPS * HOP_US) hops = TRUE;
+    }
+    if (cr) {
+        cairo_destroy(cr);
+        if (S.anim_id) g_source_remove(S.anim_id);
+        S.anim_id = g_timeout_add(hops ? HOP_MS : PULSE_MS, anim_cb, NULL);
+    }
+
+    cairo_surface_flush(img);
+    pic.data = (const guint32*)cairo_image_surface_get_data(img);
+    pic.width = cairo_image_surface_get_width(img);
+    pic.height = cairo_image_surface_get_height(img);
+    pic.stride = cairo_image_surface_get_stride(img);
+    ob_backend->canvas_present(S.win, &pic, NULL);
+    cairo_surface_destroy(img);
+    ob_backend->flush(FALSE);
+}
+
+static void place(void);
+
 static void paint(void)
 {
     cairo_surface_t *img;
     cairo_t *cr;
-    ObImage pic;
     const Material *m = S.m;
     gint i, y = S.island_y;
     time_t now = time(NULL);
@@ -1654,6 +1936,8 @@ static void paint(void)
     gdouble cx;
 
     if (!S.ready || !S.shown) return;
+    if (stale()) place();
+    y = S.island_y;
     update_art();
 
     img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, S.ww, S.wh);
@@ -1691,35 +1975,13 @@ static void paint(void)
         for (i = 0; i < (gint)S.tiles->len; ++i) {
             Tile *t = &g_array_index(S.tiles, Tile, i);
             gdouble tx = t->x, ty = y + PAD;
-            gboolean focused = (t->client && t->client == focus_client);
 
             if (S.hover == i + 1) {
                 rrect(cr, tx, ty, TILE, TILE, TILE_RADIUS);
                 hover_source(cr, m, tx, ty);
                 cairo_fill(cr);
             }
-            draw_tile(cr, t, tx, ty, m);
-            /* the running mark: 18x3 on the island's lower edge; a pin that
-               is not running has none */
-            if (!t->client) continue;
-            cairo_new_path(cr);
-            cairo_move_to(cr, tx + TILE / 2.0 - 9, y + ISLAND_H);
-            cairo_line_to(cr, tx + TILE / 2.0 - 9, y + ISLAND_H - 1);
-            cairo_arc(cr, tx + TILE / 2.0 - 7, y + ISLAND_H - 1, 2,
-                      G_PI, 1.5 * G_PI);
-            cairo_line_to(cr, tx + TILE / 2.0 + 7, y + ISLAND_H - 3);
-            cairo_arc(cr, tx + TILE / 2.0 + 7, y + ISLAND_H - 1, 2,
-                      1.5 * G_PI, 2 * G_PI);
-            cairo_line_to(cr, tx + TILE / 2.0 + 9, y + ISLAND_H);
-            cairo_close_path(cr);
-            if (!focused)
-                set_rgb(cr, m->ink, 0.45);
-            else if (m->accent_fill.kind != G_SOLID)
-                fill_source(cr, &m->accent_fill, tx + TILE / 2.0 - 9,
-                            y + ISLAND_H - 3, 18, 3, 1.0);
-            else
-                set_rgb(cr, m->accent, 1.0);
-            cairo_fill(cr);
+            if (!t->alert) draw_app(cr, t, tx, ty, m);
         }
     }
 
@@ -1807,14 +2069,9 @@ static void paint(void)
     }
     cairo_destroy(cr);
 
-    cairo_surface_flush(img);
-    pic.data = (const guint32*)cairo_image_surface_get_data(img);
-    pic.width = S.ww;
-    pic.height = S.wh;
-    pic.stride = cairo_image_surface_get_stride(img);
-    ob_backend->canvas_present(S.win, &pic, NULL);
-    cairo_surface_destroy(img);
-    ob_backend->flush(FALSE);
+    if (S.base) cairo_surface_destroy(S.base);
+    S.base = img;
+    paint_frame();
 }
 
 /* ---- window --------------------------------------------------------------- */
@@ -1929,6 +2186,12 @@ static gchar *signature(void)
     g_string_append_printf(g, "|%d|%d|%u|b:%d%d", covered_by_fullscreen(),
                            S.hover, S.pins_rev, S.batt_pct, S.batt_charging);
     g_string_append_printf(g, "|t:%u", tray_revision());
+    {
+        GSList *a;
+        for (a = S.alerts; a; a = g_slist_next(a))
+            g_string_append_printf(g, "|a:%" G_GINT64_FORMAT,
+                                   ((Alert*)a->data)->since);
+    }
     lan_poll();
     if (S.lan)
         g_string_append_printf(g, "|l:%s %s %s", S.lan, S.lan_down, S.lan_up);
@@ -1953,6 +2216,7 @@ static gboolean tick(gpointer data)
     gboolean fs;
 
     if (!S.ready) return TRUE;
+    alerts_sync();
     sig = signature();
     if (S.sig && !strcmp(sig, S.sig)) { g_free(sig); return TRUE; }
     g_free(S.sig);
@@ -2204,6 +2468,65 @@ static gboolean refresh_status_later(gpointer data)
     return FALSE;
 }
 
+typedef struct {
+    Alert *alert;
+    gchar *title;
+} Note;
+
+static gboolean note_due(gpointer data)
+{
+    Note *note = data;
+    Alert *a = note->alert;
+    gchar *track = S.win && media_shown() ? feed_line(&S.media, 1) : NULL;
+    GSList *it, *next;
+    GList *l;
+    gboolean known = FALSE;
+
+    /* it has a tile, or would on its own desktop */
+    for (it = config_shelf_pins; it && !known; it = g_slist_next(it))
+        known = alert_of_pin(a, it->data);
+    for (l = client_list; l && !known; l = g_list_next(l))
+        known = !((ObClient*)l->data)->skip_taskbar &&
+            alert_of_client(a, l->data);
+
+    /* a player that tells the new track is not calling for anybody */
+    if (S.win && config_shelf_attention && known && !note_in_use(a) &&
+        (!track || !*track || g_strcmp0(track, note->title)))
+    {
+        for (it = S.alerts; it; it = next) {
+            Alert *b = it->data;
+            next = g_slist_next(it);
+            if (b->client || strcmp(a->app, b->app) ||
+                strcmp(a->entry, b->entry)) continue;
+            S.alerts = g_slist_delete_link(S.alerts, it);
+            alert_free(b);
+        }
+        a->since = g_get_monotonic_time();
+        S.alerts = g_slist_prepend(S.alerts, a);
+        if (S.ready && S.shown) { place(); paint(); }
+    } else {
+        alert_free(a);
+    }
+    g_free(track);
+    g_free(note->title);
+    g_slice_free(Note, note);
+    return FALSE;
+}
+
+void shelf_notified(const gchar *app, const gchar *entry, const gchar *title)
+{
+    Note *note;
+
+    if (!S.win) return;
+    if (S.has_media) refresh_feed(&S.media);
+    note = g_slice_new0(Note);
+    note->title = g_strstrip(g_strdup(title ? title : ""));
+    note->alert = g_slice_new0(Alert);
+    note->alert->app = app_key(app);
+    note->alert->entry = app_key(entry);
+    g_timeout_add(NOTE_MS, note_due, note);
+}
+
 static gboolean refresh_media_later(gpointer data)
 {
     if (S.has_media) refresh_feed(&S.media);
@@ -2229,7 +2552,11 @@ void shelf_startup(gboolean reconfig)
     memset(&S, 0, sizeof S);
     S.hover = -1;
     STRUT_PARTIAL_SET(shelf_strut, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-    if (!config_shelf_enabled) { tray_shutdown(); return; }
+    if (!config_shelf_enabled) {
+        tray_shutdown();
+        notify_shutdown();
+        return;
+    }
 
     if (config_shelf_material &&
         !g_ascii_strcasecmp(config_shelf_material, "light"))
@@ -2264,6 +2591,8 @@ void shelf_startup(gboolean reconfig)
     start_feeds();
     if (config_shelf_tray) tray_startup();
     else tray_shutdown();
+    if (config_shelf_attention && config_shelf_notifications) notify_startup();
+    else notify_shutdown();
     layout();
     paint_place(S.win, S.wx, S.wy, S.ww, S.wh);
     shape_input();
@@ -2280,9 +2609,12 @@ void shelf_shutdown(gboolean reconfig)
     if (!S.win) return;
     /* kept when only the configuration is read again: the applications
        would have to register once more */
-    if (!reconfig) tray_shutdown();
+    if (!reconfig) { tray_shutdown(); notify_shutdown(); }
     if (S.tick_id) g_source_remove(S.tick_id);
     if (S.snap_id) g_source_remove(S.snap_id);
+    if (S.anim_id) g_source_remove(S.anim_id);
+    if (S.base) cairo_surface_destroy(S.base);
+    g_slist_free_full(S.alerts, (GDestroyNotify)alert_free);
     ob_backend->canvas_free(S.win);
     for (i = 0; i < 4; ++i)
         if (S.backs[i]) ob_backend->canvas_free(S.backs[i]);
@@ -2957,14 +3289,25 @@ static void tile_click(Tile *t)
     ObClient *c = t->client;
 
     if (!c) {
-        if (t->pin) launch(t->pin->command);
+        if (t->pin) {
+            GSList *it, *next;
+            for (it = S.alerts; it; it = next) {
+                Alert *a = it->data;
+                next = g_slist_next(it);
+                if (a->client || !alert_of_pin(a, t->pin)) continue;
+                S.alerts = g_slist_delete_link(S.alerts, it);
+                alert_free(a);
+            }
+            launch(t->pin->command);
+        }
         return;
     }
     if (!g_list_find(client_list, c)) return;
     if (c == focus_client && !c->iconic)
         client_iconify(c, TRUE, TRUE, TRUE);
     else
-        client_activate(c, TRUE, TRUE, TRUE, TRUE, TRUE);
+        /* one on another desktop is here for wanting attention: go there */
+        client_activate(c, TRUE, listed(c), TRUE, TRUE, TRUE);
 }
 
 /* Drops a dragged pin where another one is */

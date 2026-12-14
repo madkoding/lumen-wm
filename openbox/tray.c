@@ -38,7 +38,7 @@
 #define MENU_NAME     "shelf-tray-menu"
 
 #define MAX_ITEMS     32    /* what we listen to; nobody has that many */
-#define MAX_PIXELS    512   /* the side of the largest icon taken */
+#define MAX_PIXELS    1024  /* the side of the largest icon taken */
 #define MAX_DEPTH     8     /* of submenus */
 #define MAX_ENTRIES   500   /* of a menu with its submenus */
 #define WANT_PIXELS   40    /* the size the shelf draws from (20, doubled) */
@@ -249,6 +249,33 @@ static RrImage *icon_named(GVariant *props, const gchar *prop,
 
 /* The picture nearest to the size it is drawn at, from its "a(iiay)": width,
    height, and ARGB with the alpha in the first byte */
+/* Shrink a picture so many times, a pixel for each square of f by f */
+static RrPixel32 *shrink(const RrPixel32 *src, gint sw, gint w, gint h, gint f)
+{
+    RrPixel32 *out = g_new(RrPixel32, (gsize)w * h);
+    gint x, y, i, j;
+
+    for (y = 0; y < h; ++y)
+        for (x = 0; x < w; ++x) {
+            guint64 a = 0, r = 0, g = 0, b = 0;
+            for (j = 0; j < f; ++j)
+                for (i = 0; i < f; ++i) {
+                    RrPixel32 p = src[(gsize)(y * f + j) * sw + x * f + i];
+                    guint pa = p >> RrDefaultAlphaOffset & 0xff;
+                    a += pa;
+                    r += (p >> RrDefaultRedOffset & 0xff) * pa;
+                    g += (p >> RrDefaultGreenOffset & 0xff) * pa;
+                    b += (p >> RrDefaultBlueOffset & 0xff) * pa;
+                }
+            out[(gsize)y * w + x] = !a ? 0 :
+                (RrPixel32)(a / (f * f)) << RrDefaultAlphaOffset |
+                (RrPixel32)(r / a) << RrDefaultRedOffset |
+                (RrPixel32)(g / a) << RrDefaultGreenOffset |
+                (RrPixel32)(b / a) << RrDefaultBlueOffset;
+        }
+    return out;
+}
+
 static RrImage *icon_pixmap(GVariant *props, const gchar *prop)
 {
     GVariant *v = g_variant_lookup_value(props, prop,
@@ -284,6 +311,15 @@ static RrImage *icon_pixmap(GVariant *props, const gchar *prop)
                 ((RrPixel32)s[1] << RrDefaultRedOffset) |
                 ((RrPixel32)s[2] << RrDefaultGreenOffset) |
                 ((RrPixel32)s[3] << RrDefaultBlueOffset);
+        /* some send a picture many times the size it is shown at */
+        i = MIN(bw, bh) / (2 * WANT_PIXELS);
+        if (i > 1) {
+            RrPixel32 *less = shrink(px, bw, bw / i, bh / i, i);
+            g_free(px);
+            px = less;
+            bw /= i;
+            bh /= i;
+        }
         im = RrImageNewFromData(ob_rr_icons, px, bw, bh);
         g_free(px);
         g_variant_unref(best);
@@ -511,7 +547,7 @@ static void got_bus(GObject *src, GAsyncResult *res, gpointer data)
 }
 
 /* Only a bus that is there: asking for one could start it */
-static gboolean have_bus(void)
+gboolean tray_have_bus(void)
 {
     const gchar *addr = g_getenv("DBUS_SESSION_BUS_ADDRESS");
     gchar *sock;
@@ -534,7 +570,7 @@ void tray_startup(void)
         ++revision;
         return;
     }
-    if (!have_bus()) return;
+    if (!tray_have_bus()) return;
     running = TRUE;
     cancel = g_cancellable_new();
     g_bus_get(G_BUS_TYPE_SESSION, cancel, got_bus, NULL);

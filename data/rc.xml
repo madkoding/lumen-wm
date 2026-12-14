@@ -179,6 +179,10 @@
        through while a compositor runs, and picom can blur it, see
        docs/configuration.md -->
   <opacity>100</opacity>
+  <!-- a tile hops and keeps a mark when its window asks for attention, or its
+       application sends a notification, until it is used -->
+  <attention>yes</attention>
+  <notifications>yes</notifications>
   <!-- optional "#rrggbb" colours that replace the material's own (empty keeps
        it): the islands, the text, the hovered tile and the running mark -->
   <colors>
