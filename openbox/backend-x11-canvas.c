@@ -513,6 +513,82 @@ gboolean x11_screen_read(const Rect *area, ObImage *img)
     return TRUE;
 }
 
+/* src drawn at w x h, on the server when dst is there too */
+static void shrink(cairo_surface_t *src, gint sw, gint sh,
+                   cairo_surface_t *dst, gint w, gint h)
+{
+    cairo_t *cr = cairo_create(dst);
+
+    cairo_scale(cr, (gdouble)w / sw, (gdouble)h / sh);
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    cairo_set_source_surface(cr, src, 0, 0);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+    cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+}
+
+gboolean x11_surface_thumbnail(ObSurfaceId s, gint max_w, gint max_h,
+                               ObImage *img)
+{
+    XWindowAttributes a;
+    Visual *visual;
+    Colormap cmap;
+    gboolean ok = FALSE;
+
+    /* a compositor has every window drawn whole, away from the screen */
+    if (!alpha_visual(&visual, &cmap)) return FALSE;
+
+    obt_display_ignore_errors(TRUE);
+    if (XGetWindowAttributes(obt_display, (Window)s, &a) &&
+        a.map_state == IsViewable && a.class == InputOutput &&
+        a.width > 0 && a.height > 0)
+    {
+        const gdouble k = MIN(1.0, MIN((gdouble)max_w / a.width,
+                                       (gdouble)max_h / a.height));
+        const gint tw = MAX(1, (gint)(a.width * k + 0.5));
+        const gint th = MAX(1, (gint)(a.height * k + 0.5));
+        gint w = a.width, h = a.height;
+        cairo_surface_t *src = cairo_xlib_surface_create(
+            obt_display, (Window)s, a.visual, w, h);
+        cairo_surface_t *dst;
+
+        /* by halves, so that every pixel counts; the server does it, and
+           only the small picture is sent */
+        while (w >= 2 * tw && h >= 2 * th && w > 1 && h > 1) {
+            const gint hw = (w + 1) / 2, hh = (h + 1) / 2;
+            cairo_surface_t *half = cairo_surface_create_similar(
+                src, cairo_surface_get_content(src), hw, hh);
+            shrink(src, w, h, half, hw, hh);
+            cairo_surface_destroy(src);
+            src = half;
+            w = hw;
+            h = hh;
+        }
+        dst = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, tw, th);
+        shrink(src, w, h, dst, tw, th);
+        cairo_surface_flush(dst);
+        ok = cairo_surface_status(src) == CAIRO_STATUS_SUCCESS &&
+            cairo_surface_status(dst) == CAIRO_STATUS_SUCCESS;
+        if (ok) {
+            img->width = tw;
+            img->height = th;
+            img->stride = cairo_image_surface_get_stride(dst);
+            img->data = g_malloc((gsize)img->stride * th);
+            memcpy((guint32*)img->data, cairo_image_surface_get_data(dst),
+                   (gsize)img->stride * th);
+        }
+        cairo_surface_destroy(src);
+        cairo_surface_destroy(dst);
+    }
+    obt_display_ignore_errors(FALSE);
+    if (ok && obt_display_error_occured) {
+        g_free((guint32*)img->data);
+        ok = FALSE;
+    }
+    return ok;
+}
+
 /* the pixel's value in a visual's channel, scaled to 8 bits */
 static guint32 channel(gulong pixel, gulong mask)
 {

@@ -75,6 +75,15 @@
 #define HOP_MS      25       /* between the frames of each */
 #define PULSE_MS    100
 #define GUEST_US    5000000  /* then a missing desktop file is looked for anew */
+#define THUMB_W     224  /* a window's picture over its tile */
+#define THUMB_H     140
+#define CARD_PAD    8    /* around it, and around all of them */
+#define CARD_HEAD   28   /* the icon and the title above it */
+#define CARD_SHADOW 24
+#define CARD_ICON   16
+#define OPEN_MS     350  /* the pointer on a tile before its windows show */
+#define CLOSE_MS    300  /* and away from them before they go */
+#define LIVE_MS     1000 /* between one picture of them and the next */
 #define NOTE_MS     700      /* what the player says about a new track, before
                                 its notification is looked at */
 #define ART         40
@@ -2608,6 +2617,9 @@ static void update_art(void)
 }
 
 static void launch(const gchar *command);
+static void menu_text(cairo_t *cr, const gchar *text, const RrFont *font,
+                      RrJustify justify, gdouble x, gdouble y, gdouble w,
+                      gdouble h, Rgb c, gdouble alpha);
 
 static gboolean refresh_status_later(gpointer data)
 {
@@ -2742,6 +2754,338 @@ static void start_free(gpointer s)
     g_slice_free(Start, s);
 }
 
+/* ---- the windows of a tile ------------------------------------------------ */
+
+/* The last that was seen of each window, cairo_surface_t by ObClient. What is
+   hidden can't be read any more, so it is kept from before. */
+static GHashTable *shots;
+
+/* The panel over a tile, with its windows to choose from */
+static struct {
+    ObWindowId  win;       /* 0 when it isn't shown */
+    ObShelfPin *pin;       /* whose windows they are, the pin's... */
+    ObClient   *client;    /* ...or, without a pin, this one */
+    GPtrArray  *clients;   /* ObClient */
+    gint        per_row, hover;
+    Rect        area;      /* on the screen, without the shadow */
+    gint        margin;
+    guint       open_id, close_id, live_id;
+} P;
+
+static void shot_take(ObClient *c)
+{
+    ObImage img;
+    cairo_surface_t *s;
+    gint y;
+
+    if (!ob_backend->surface_thumbnail(c->window, THUMB_W, THUMB_H, &img))
+        return;
+    s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, img.width,
+                                   img.height);
+    cairo_surface_flush(s);
+    for (y = 0; y < img.height; ++y)
+        memcpy(cairo_image_surface_get_data(s) +
+               y * cairo_image_surface_get_stride(s),
+               (const guchar*)img.data + y * img.stride, 4 * img.width);
+    cairo_surface_mark_dirty(s);
+    g_free((guint32*)img.data);
+    if (!shots)
+        shots = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL,
+                                      (GDestroyNotify)cairo_surface_destroy);
+    g_hash_table_insert(shots, c, s);
+}
+
+void shelf_client_hiding(ObClient *c)
+{
+    if (S.win && config_shelf_previews && !c->skip_taskbar) shot_take(c);
+}
+
+static void preview_stop(guint *id)
+{
+    if (*id) g_source_remove(*id);
+    *id = 0;
+}
+
+static void preview_close(void)
+{
+    preview_stop(&P.open_id);
+    preview_stop(&P.close_id);
+    preview_stop(&P.live_id);
+    if (P.win) ob_backend->canvas_free(P.win);
+    P.win = 0;
+    P.pin = NULL;
+    P.client = NULL;
+}
+
+/* The tile's windows, in the order they were opened. FALSE without any. */
+static gboolean preview_find(void)
+{
+    GList *it;
+
+    if (!P.clients) P.clients = g_ptr_array_new();
+    g_ptr_array_set_size(P.clients, 0);
+    for (it = client_list; it; it = g_list_next(it)) {
+        ObClient *c = it->data;
+        if (!P.pin ? c == P.client :
+            (listed(c) || (c->demands_attention && !c->skip_taskbar)) &&
+            pin_matches(P.pin, c))
+            g_ptr_array_add(P.clients, c);
+    }
+    return P.clients->len > 0;
+}
+
+static void preview_card(gint n, gint *x, gint *y)
+{
+    *x = CARD_PAD + (n % P.per_row) * (THUMB_W + 2 * CARD_PAD);
+    *y = CARD_PAD + (n / P.per_row) * (THUMB_H + CARD_HEAD + 2 * CARD_PAD);
+}
+
+static void preview_paint(void)
+{
+    const gint s = P.margin, w = P.area.width, h = P.area.height;
+    const gint ww = w + 2 * s, wh = h + 2 * s;
+    const Material *m = S.m;
+    cairo_surface_t *dst;
+    cairo_t *cr;
+    ObImage img;
+    guint i;
+
+    dst = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ww, wh);
+    cr = cairo_create(dst);
+    cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
+    if (s) {
+        shadow(cr, s, s, w, h, ISLAND_R, 8, 22, -4, m->shadow, 0.34, ww, wh);
+        shadow(cr, s, s, w, h, ISLAND_R, 1, 4, 0, m->shadow, 0.22, ww, wh);
+    } else {
+        set_rgb(cr, m->body, 1);
+        cairo_paint(cr);
+    }
+    cairo_translate(cr, s, s);
+    rrect(cr, 0, 0, w, h, s ? ISLAND_R : 0);
+    set_rgb(cr, m->body, 1);
+    cairo_fill(cr);
+    rrect(cr, 0.5, 0.5, w - 1, h - 1, s ? ISLAND_R - 0.5 : 0);
+    cairo_set_line_width(cr, 1);
+    set_rgb(cr, m->stroke, m->stroke_a);
+    cairo_stroke(cr);
+
+    for (i = 0; i < P.clients->len; ++i) {
+        ObClient *c = g_ptr_array_index(P.clients, i);
+        cairo_surface_t *shot = shots ? g_hash_table_lookup(shots, c) : NULL;
+        cairo_surface_t *icon = icon_scaled(c->icon_set, CARD_ICON, TILE,
+                                            FALSE);
+        gint x, y, tx;
+
+        preview_card(i, &x, &y);
+        if (P.hover == (gint)i) {
+            rrect(cr, x, y, THUMB_W + 2 * CARD_PAD,
+                  THUMB_H + CARD_HEAD + 2 * CARD_PAD, TILE_RADIUS);
+            set_rgb(cr, m->hover, m->hover_a);
+            cairo_fill(cr);
+        }
+        x += CARD_PAD;
+        y += CARD_PAD;
+        tx = x;
+        if (icon) {
+            cairo_set_source_surface(cr, icon, x,
+                                     y + (CARD_HEAD - 8 - CARD_ICON) / 2);
+            cairo_paint(cr);
+            tx += CARD_ICON + 8;
+        }
+        menu_text(cr, c->title, ob_rr_theme->menu_font, RR_JUSTIFY_LEFT, tx,
+                  y, x + THUMB_W - tx, CARD_HEAD - 8, m->ink, 1);
+        y += CARD_HEAD;
+
+        if (shot) {
+            const gint pw = cairo_image_surface_get_width(shot);
+            const gint ph = cairo_image_surface_get_height(shot);
+            const gint px = x + (THUMB_W - pw) / 2;
+            const gint py = y + (THUMB_H - ph) / 2;
+            cairo_save(cr);
+            rrect(cr, px, py, pw, ph, MIN(6, MIN(pw, ph) / 2.0));
+            cairo_clip(cr);
+            cairo_set_source_surface(cr, shot, px, py);
+            cairo_paint(cr);
+            cairo_restore(cr);
+        } else {
+            /* never seen: its icon, large */
+            cairo_surface_t *big = icon_scaled(c->icon_set, 48, 48, FALSE);
+            rrect(cr, x, y, THUMB_W, THUMB_H, 6);
+            set_rgb(cr, m->ink, 0.06);
+            cairo_fill(cr);
+            if (big) {
+                cairo_set_source_surface(cr, big, x + (THUMB_W - 48) / 2,
+                                         y + (THUMB_H - 48) / 2);
+                cairo_paint(cr);
+            }
+        }
+    }
+    cairo_destroy(cr);
+    cairo_surface_flush(dst);
+    img.data = (const guint32*)cairo_image_surface_get_data(dst);
+    img.width = ww;
+    img.height = wh;
+    img.stride = cairo_image_surface_get_stride(dst);
+    ob_backend->canvas_present(P.win, &img, NULL);
+    cairo_surface_destroy(dst);
+    ob_backend->flush(FALSE);
+}
+
+/* Show the windows of P's tile over it. FALSE when it has none. */
+static gboolean preview_show(void)
+{
+    const Rect *mon =
+        screen_physical_area_monitor(screen_monitor_primary(FALSE));
+    const gint cw = THUMB_W + 2 * CARD_PAD;
+    const gint ch = THUMB_H + CARD_HEAD + 2 * CARD_PAD;
+    gint i, rows, middle = -1;
+    Rect r;
+
+    if (!S.ready || !S.shown || !S.tiles || !preview_find()) return FALSE;
+    for (i = 0; i < (gint)S.tiles->len; ++i) {
+        const Tile *t = &g_array_index(S.tiles, Tile, i);
+        if (P.pin ? t->pin == P.pin : !t->pin && t->client == P.client)
+            middle = S.wx + t->x + TILE / 2;
+    }
+    if (middle < 0) return FALSE;
+
+    P.per_row = CLAMP((mon->width - 2 * CARD_PAD) / cw, 1,
+                      (gint)P.clients->len);
+    rows = MAX(1, (S.wy - mon->y - 2 * CARD_PAD) / ch);
+    if ((gint)P.clients->len > rows * P.per_row)
+        g_ptr_array_set_size(P.clients, rows * P.per_row);
+    rows = (P.clients->len + P.per_row - 1) / P.per_row;
+    P.area.width = P.per_row * cw + 2 * CARD_PAD;
+    P.area.height = rows * ch + 2 * CARD_PAD;
+    P.area.x = CLAMP(middle - P.area.width / 2, mon->x,
+                     MAX(mon->x, mon->x + mon->width - P.area.width));
+    P.area.y = S.wy + S.island_y - 8 - P.area.height;
+    if (P.hover >= (gint)P.clients->len) P.hover = -1;
+
+    for (i = 0; i < (gint)P.clients->len; ++i) {
+        ObClient *c = g_ptr_array_index(P.clients, i);
+        if (!c->iconic) shot_take(c);   /* else it may still be going */
+    }
+    if (!P.win) {
+        P.win = (ObWindowId)ob_backend->canvas_new(
+            OB_CANVAS_POPUP, OB_SURFACE_NONE, OB_CANVAS_INPUT_PRESS |
+            OB_CANVAS_INPUT_MOTION | OB_CANVAS_INPUT_CROSSING |
+            OB_CANVAS_ALPHA);
+        P.margin = ob_backend->canvas_has_alpha(P.win) ? CARD_SHADOW : 0;
+    }
+    paint_place(P.win, P.area.x - P.margin, P.area.y - P.margin,
+                P.area.width + 2 * P.margin, P.area.height + 2 * P.margin);
+    RECT_SET(r, P.margin, P.margin, P.area.width, P.area.height);
+    ob_backend->canvas_set_input(P.win, &r, 1);
+    preview_paint();
+    ob_backend->canvas_show(P.win, TRUE);
+    return TRUE;
+}
+
+static gboolean preview_live(gpointer data)
+{
+    gint x, y;
+
+    /* should the pointer have left unseen */
+    if (!P.close_id && (!ob_backend->pointer_position(&x, &y) ||
+                        (!RECT_CONTAINS(P.area, x, y) && S.hover < 1)))
+    {
+        P.live_id = 0;
+        preview_close();
+        return FALSE;
+    }
+    if (preview_show()) return TRUE;
+    P.live_id = 0;
+    preview_close();
+    return FALSE;
+}
+
+static gboolean preview_open(gpointer data)
+{
+    P.open_id = 0;
+    P.hover = -1;
+    if (!preview_show()) preview_close();
+    else if (!P.live_id)
+        P.live_id = g_timeout_add(LIVE_MS, preview_live, NULL);
+    return FALSE;
+}
+
+static gboolean preview_leave(gpointer data)
+{
+    P.close_id = 0;
+    preview_close();
+    return FALSE;
+}
+
+/* The pointer is on another tile, or on none (NULL) */
+static void preview_hover(const Tile *t)
+{
+    preview_stop(&P.open_id);
+    if (!config_shelf_previews || !t || !t->client) {
+        if (P.win && !P.close_id)
+            P.close_id = g_timeout_add(CLOSE_MS, preview_leave, NULL);
+        return;
+    }
+    preview_stop(&P.close_id);
+    if (P.win && P.pin == t->pin && (t->pin || P.client == t->client)) return;
+    P.pin = t->pin;
+    P.client = t->pin ? NULL : t->client;
+    /* at once from one tile to the next */
+    if (P.win) preview_open(NULL);
+    else P.open_id = g_timeout_add(OPEN_MS, preview_open, NULL);
+}
+
+static void preview_input(const ObInputEvent *e)
+{
+    gint i, n = -1;
+
+    for (i = 0; i < (gint)P.clients->len; ++i) {
+        gint x, y;
+        preview_card(i, &x, &y);
+        x += P.margin;
+        y += P.margin;
+        if (e->x >= x && e->x < x + THUMB_W + 2 * CARD_PAD && e->y >= y &&
+            e->y < y + THUMB_H + CARD_HEAD + 2 * CARD_PAD) n = i;
+    }
+    switch (e->type) {
+    case OB_INPUT_LEAVE:
+        n = -1;
+        if (!P.close_id)
+            P.close_id = g_timeout_add(CLOSE_MS, preview_leave, NULL);
+        break;
+    case OB_INPUT_ENTER:
+    case OB_INPUT_MOTION:
+        preview_stop(&P.close_id);
+        break;
+    case OB_INPUT_BUTTON_PRESS:
+        if (e->button == 1 && n >= 0) {
+            ObClient *c = g_ptr_array_index(P.clients, n);
+            preview_close();
+            client_activate(c, TRUE, listed(c), TRUE, TRUE, TRUE);
+            return;
+        }
+        break;
+    default:
+        break;
+    }
+    if (n != P.hover) { P.hover = n; preview_paint(); }
+}
+
+static void preview_client_gone(ObClient *c, gpointer data)
+{
+    if (shots) g_hash_table_remove(shots, c);
+    if (P.client == c) preview_close();
+    else if (P.win && P.clients && g_ptr_array_remove(P.clients, c)) {
+        /* the window's are on their way out of client_list: draw what is
+           left when that is done */
+        if (!P.clients->len) preview_close();
+        else {
+            preview_stop(&P.open_id);
+            P.open_id = g_timeout_add(0, preview_open, NULL);
+        }
+    }
+}
+
 void shelf_startup(gboolean reconfig)
 {
     memset(&S, 0, sizeof S);
@@ -2782,6 +3126,7 @@ void shelf_startup(gboolean reconfig)
             ob_backend->canvas_set_input(S.backs[i], &none, 0);
         }
     }
+    client_add_destroy_notify(preview_client_gone, NULL);
     load_pin_icons();
     start_feeds();
     if (config_shelf_tray) tray_startup();
@@ -2805,6 +3150,14 @@ void shelf_shutdown(gboolean reconfig)
     /* kept when only the configuration is read again: the applications
        would have to register once more */
     if (!reconfig) { tray_shutdown(); notify_shutdown(); }
+    preview_close();
+    if (P.clients) g_ptr_array_free(P.clients, TRUE);
+    memset(&P, 0, sizeof P);
+    client_remove_destroy_notify(preview_client_gone);
+    if (shots && (!reconfig || !config_shelf_previews)) {
+        g_hash_table_destroy(shots);
+        shots = NULL;
+    }
     if (S.tick_id) g_source_remove(S.tick_id);
     if (S.snap_id) g_source_remove(S.snap_id);
     if (S.anim_id) g_source_remove(S.anim_id);
@@ -3635,12 +3988,20 @@ gboolean shelf_input(const ObInputEvent *e)
 {
     gint h;
 
+    if (P.win && e->over == (guintptr)P.win) {
+        preview_input(e);
+        return TRUE;
+    }
     if (!S.win || e->over != (guintptr)S.win) return FALSE;
 
     switch (e->type) {
     case OB_INPUT_MOTION:
         h = hit(e->x, e->y);
         if (S.press && ABS(e->x - S.press_x) > 6) S.dragging = TRUE;
+        if (S.dragging) preview_close();
+        else if (h != S.hover)
+            preview_hover(h > 0 ? &g_array_index(S.tiles, Tile, h - 1) :
+                          NULL);
         if (h != S.hover) { S.hover = h; paint(); }
         break;
     case OB_INPUT_BUTTON_RELEASE:
@@ -3657,10 +4018,14 @@ gboolean shelf_input(const ObInputEvent *e)
         }
         break;
     case OB_INPUT_LEAVE:
+        preview_hover(NULL);
         if (S.hover != -1) { S.hover = -1; paint(); }
         break;
     case OB_INPUT_BUTTON_PRESS:
         h = hit(e->x, e->y);
+        /* the click is the answer: not again until the pointer changes
+           tiles */
+        preview_close();
         if (h == 0 && e->button == 1 && config_shelf_launcher &&
             *config_shelf_launcher) {
             /* where to open: over the tile, above the shelf */

@@ -675,6 +675,13 @@ struct _ObBackend {
       pixels, or FALSE. Free img->data with g_free(). */
     gboolean (*screen_read)(const Rect *area, ObImage *img);
 
+    /*! What a surface shows, shrunk to fit in max_w x max_h, whether or not
+      something covers it. In ObImage's layout; free img->data with
+      g_free(). FALSE when there is nothing to read: it is hidden, or (X11)
+      no compositor keeps what is covered. */
+    gboolean (*surface_thumbnail)(ObSurfaceId s, gint max_w, gint max_h,
+                                  ObImage *img);
+
     /* --- dialogs: what an OB_CANVAS_DIALOG says about itself, as a client
        would --- */
 

@@ -91,6 +91,7 @@ gchar          *config_shelf_font;
 gint            config_shelf_opacity;
 gboolean        config_shelf_attention;
 gboolean        config_shelf_notifications;
+gboolean        config_shelf_previews;
 gchar          *config_shelf_clock;
 gchar          *config_shelf_date;
 gchar          *config_shelf_launcher;
@@ -1269,6 +1270,8 @@ static void parse_shelf(xmlNodePtr node, gpointer d)
         config_shelf_attention = obt_xml_node_bool(n);
     if ((n = obt_xml_find_node(node, "notifications")))
         config_shelf_notifications = obt_xml_node_bool(n);
+    if ((n = obt_xml_find_node(node, "previews")))
+        config_shelf_previews = obt_xml_node_bool(n);
     if ((n = obt_xml_find_node(node, "opacity")))
         config_shelf_opacity = CLAMP(obt_xml_node_int(n), 0, 100);
     if ((n = obt_xml_find_node(node, "colors"))) {
@@ -1538,6 +1541,7 @@ void config_startup(ObtXmlInst *i)
     config_shelf_opacity = 100;
     config_shelf_attention = TRUE;
     config_shelf_notifications = TRUE;
+    config_shelf_previews = TRUE;
     g_free(config_shelf_color_body);
     config_shelf_color_body = g_strdup("");
     g_free(config_shelf_color_text);

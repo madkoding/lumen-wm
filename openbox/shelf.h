@@ -62,6 +62,12 @@ void shelf_notified(const gchar *app, const gchar *entry, const gchar *title);
   was over the shelf and must not be processed any further. */
 gboolean shelf_input(const ObInputEvent *e);
 
+struct _ObClient;
+
+/*! A window is about to be out of sight, minimised or on another desktop:
+  the last chance to see what it shows */
+void shelf_client_hiding(struct _ObClient *c);
+
 /*! A child of the window manager ended, perhaps one the shelf started */
 void shelf_child_exited(GPid pid, gint status);
 

@@ -2034,6 +2034,7 @@ const ObBackend ob_backend_x11 = {
 
     .font_settings = x11_font_settings,
     .screen_read = x11_screen_read,
+    .surface_thumbnail = x11_surface_thumbnail,
 
     .dialog_set_title = x11_dialog_set_title,
     .dialog_set_size = x11_dialog_set_size,

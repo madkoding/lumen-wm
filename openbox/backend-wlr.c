@@ -496,6 +496,9 @@ static void nothing_dockapp_adopt(ObSurfaceId i, ObSurfaceId n, ObCanvasId d,
 static void nothing_dockapp_release(ObSurfaceId i, ObSurfaceId n,
                                     gboolean r) {}
 static gboolean no_sync_start(ObSurfaceId s, guint32 c) { return FALSE; }
+/* not done yet: the shelf's previews show the icon instead */
+static gboolean no_surface_thumbnail(ObSurfaceId s, gint w, gint h,
+                                     ObImage *img) { return FALSE; }
 static void nothing_sync_request(ObSurfaceId s, guint32 t) {}
 static void nothing(void) {}
 
@@ -564,6 +567,7 @@ const ObBackend ob_backend_wlr = {
     .canvas_set_opacity = lw_canvas_set_opacity,
     .font_settings = lw_font_settings,
     .screen_read = lw_screen_read,
+    .surface_thumbnail = no_surface_thumbnail,
 
     .dialog_set_title = lw_dialog_set_title,
     .dialog_set_size = lw_dialog_set_size,
