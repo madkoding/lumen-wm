@@ -1771,3 +1771,131 @@ msgstr "Monitores en reposo"
 
 msgid "Monitors off"
 msgstr "Monitores apagados"
+
+msgid "Personalize"
+msgstr "Personalizar"
+
+msgid "Theme, corners, shadows, fonts and window buttons."
+msgstr "Tema, esquinas, sombras, letras y botones de las ventanas."
+
+msgid "Where each screen is, and the picture on it."
+msgstr "Dónde está cada pantalla y qué fondo tiene."
+
+msgid "The bar at the bottom: what it shows and how it looks."
+msgstr "La barra de abajo: qué muestra y cómo se ve."
+
+msgid "How windows are placed, focused and snapped."
+msgstr "Cómo se colocan, se enfocan y se acomodan las ventanas."
+
+msgid "How many desktops there are, and their names."
+msgstr "Cuántos escritorios hay y cómo se llaman."
+
+msgid "How chosen applications open."
+msgstr "Cómo se abren las aplicaciones que elijas."
+
+msgid "Keys that open programs and handle windows."
+msgstr "Teclas que abren programas y manejan las ventanas."
+
+msgid "What clicking does on windows and on the desktop."
+msgstr "Qué hace cada clic en las ventanas y en el escritorio."
+
+msgid "Pointer speed, scrolling, keyboard layout and key repeat."
+msgstr "Velocidad del puntero, desplazamiento, idioma del teclado y repetición."
+
+msgid "Where sound comes out and goes in, and how loud."
+msgstr "Por dónde sale y entra el sonido, y a qué volumen."
+
+msgid "Headphones, keyboards and other wireless devices."
+msgstr "Cascos, teclados y otros aparatos inalámbricos."
+
+msgid "When the screen turns off and the computer sleeps."
+msgstr "Cuándo se apaga la pantalla y se duerme el equipo."
+
+msgid "Whether notifications show up."
+msgstr "Si se muestran las notificaciones."
+
+msgid "Programs that start when you log in."
+msgstr "Programas que arrancan al iniciar sesión."
+
+msgid "Which application opens links, files and pictures."
+msgstr "Con qué se abren los enlaces, archivos e imágenes."
+
+msgid "The configuration files themselves, to edit by hand."
+msgstr "Los archivos de configuración, para editarlos a mano."
+
+msgid "Saved"
+msgstr "Guardado"
+
+msgid "Changes undone"
+msgstr "Cambios deshechos"
+
+msgid "Roll up"
+msgstr "Enrollar"
+
+msgid "Roll down"
+msgstr "Desenrollar"
+
+msgid "Give the focus to another window"
+msgstr "Pasar el foco a otra ventana"
+
+msgid "Depends on the window"
+msgstr "Según la ventana"
+
+msgid "Open the window menu"
+msgstr "Abrir el menú de la ventana"
+
+msgid "Open the main menu"
+msgstr "Abrir el menú principal"
+
+msgid "Open the list of windows"
+msgstr "Abrir la lista de ventanas"
+
+msgid "Title bar, edges and corners"
+msgstr "Barra de título, bordes y esquinas"
+
+msgid "Edges and corners"
+msgstr "Bordes y esquinas"
+
+msgid "Wheel up"
+msgstr "Rueda hacia arriba"
+
+msgid "Wheel down"
+msgstr "Rueda hacia abajo"
+
+
+
+
+
+
+msgid "The system's"
+msgstr "La del sistema"
+
+msgid "Time"
+msgstr "Hora"
+
+msgid "Date"
+msgstr "Fecha"
+
+msgid "left button"
+msgstr "botón izquierdo"
+
+msgid "middle button"
+msgstr "botón central"
+
+msgid "right button"
+msgstr "botón derecho"
+
+msgid "Press the %s"
+msgstr "Pulsar el %s"
+
+msgid "Click with the %s"
+msgstr "Clic con el %s"
+
+msgid "Double click with the %s"
+msgstr "Doble clic con el %s"
+
+msgid "Release the %s"
+msgstr "Soltar el %s"
+
+msgid "Drag with the %s"
+msgstr "Arrastrar con el %s"

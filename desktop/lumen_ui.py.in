@@ -20,7 +20,7 @@ window.settings, dialog.settings, .settings .page, .settings .page viewport { ba
 .settings label { color: %(fg)s; text-shadow: none; }
 .settings .side { background: alpha(%(fg)s,.04); border-right: 1px solid %(border)s; }
 .settings list, .settings row { background: none; color: %(fg)s; }
-.settings .side row { border-radius: 10px; margin: 1px 8px; padding: 8px 10px; }
+.settings .side row { border-radius: 9px; margin: 0 8px; padding: 5px 10px; }
 .settings .side row:hover { background: alpha(%(fg)s,.07); }
 .settings .side row:selected { background: %(accent)s; }
 .settings .side row:selected label, .settings .side row:selected image { color: %(on)s; }
@@ -60,6 +60,12 @@ window.settings, dialog.settings, .settings .page, .settings .page viewport { ba
 .settings scale highlight { background: %(accent)s; border: none; }
 .settings scale slider { background: #fff; border: none; box-shadow: 0 1px 3px rgba(0,0,0,.4);
   min-width: 16px; min-height: 16px; }
+.settings .side .group { font-size: 80%%; font-weight: bold; opacity: .5; margin: 9px 18px 2px; }
+.settings .about { opacity: .65; margin-bottom: 6px; }
+.settings .toast { background: %(bg)s; border: 1px solid alpha(%(fg)s,.18); border-radius: 22px; padding: 6px 8px 6px 18px;
+  margin-bottom: 18px; box-shadow: 0 6px 20px rgba(0,0,0,.45); }
+.settings .toast button { border-radius: 16px; }
+.settings combobox { -GtkComboBox-appears-as-list: 1; }
 .settings .note { background: alpha(%(accent)s,.16); border-radius: 10px; padding: 8px 12px; }
 """
 
@@ -141,6 +147,7 @@ class Card(Gtk.Box):
 class Page:
     def __init__(self, ident, title, icon, words, build):
         self.id, self.title, self.icon, self.words, self.build = ident, title, icon, words, build
+        self.group, self.about = "", ""      # given by lumen_pages
 
 
 class App:
@@ -160,7 +167,7 @@ class App:
         self.window = Gtk.Window(title=_("Lumen Settings"))
         self.window.set_wmclass("lumen-settings", "Lumen-settings")
         self.window.set_icon_name("preferences-system")
-        self.window.set_default_size(960, 680)
+        self.window.set_default_size(1000, 780)
         self.window.get_style_context().add_class("settings")
 
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -178,8 +185,10 @@ class App:
             row.add(box(Gtk.Image.new_from_icon_name(p.icon, Gtk.IconSize.BUTTON), label(p.title), spacing=10))
             self.list.add(row)
         self.list.set_filter_func(self.matches)
+        self.list.set_header_func(self.group_header)
         self.list.connect("row-selected", self.selected)
-        self.search.connect("search-changed", lambda *a: self.list.invalidate_filter())
+        self.search.connect("search-changed",
+                            lambda *a: (self.list.invalidate_filter(), self.list.invalidate_headers()))
         self.search.connect("activate", self.first_match)
         scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         scroll.add(self.list)
@@ -195,10 +204,51 @@ class App:
         self.holder.get_style_context().add_class("page")
         main = Gtk.Box()
         main.pack_start(side, False, False, 0)
-        main.pack_start(self.holder, True, True, 0)
+        over = Gtk.Overlay()
+        over.add(self.holder)
+        over.add_overlay(self.make_toast())
+        main.pack_start(over, True, True, 0)
         self.window.add(main)
         self.window.connect("focus-in-event", self.looked_at)
         self.list.select_row(self.list.get_row_at_index(0))
+
+    def group_header(self, row, before):
+        head = row.page.group and (before is None or before.page.group != row.page.group)
+        if not head:
+            row.set_header(None)
+        elif row.get_header() is None:
+            title = label(row.page.group, "group")
+            title.show()
+            row.set_header(title)
+
+    def make_toast(self):
+        """A notice at the bottom: what was changed is saved, and can be undone."""
+        self.toast = Gtk.Revealer(halign=Gtk.Align.CENTER, valign=Gtk.Align.END,
+                                  transition_type=Gtk.RevealerTransitionType.SLIDE_UP)
+        self.toast_text = label("")
+        self.toast_undo = Gtk.Button(label=_("Undo changes"))
+        self.toast_undo.set_no_show_all(True)
+        self.toast_undo.connect("clicked", lambda *a: self.undo())
+        line = box(self.toast_text, self.toast_undo, spacing=14)
+        line.get_style_context().add_class("toast")
+        line.set_size_request(-1, 44)
+        self.toast.add(line)
+        self.toast_timer = None
+        return self.toast
+
+    def say(self, text):
+        self.toast_text.set_text(text)
+        self.toast_undo.set_visible(self.cfg.changed())
+        self.toast.set_reveal_child(True)
+        if self.toast_timer:
+            GLib.source_remove(self.toast_timer)
+
+        def hide():
+            self.toast_timer = None
+            self.toast.set_reveal_child(False)
+            return False
+
+        self.toast_timer = GLib.timeout_add(4000, hide)
 
     def looked_at(self, *a):
         """Back to the window: the file may have been edited elsewhere."""
@@ -252,6 +302,8 @@ class App:
         for edge in ("top", "bottom", "start", "end"):
             getattr(content, "set_margin_" + edge)(24)
         content.pack_start(label(page.title, "heading"), False, False, 0)
+        self.about = label(page.about, "about", wrap=True)
+        content.pack_start(self.about, False, False, 0)
         try:
             self.current = page.build(self, content)
             self.failed.pop(ident, None)
@@ -274,6 +326,7 @@ class App:
         def take(*value):
             result = changed(*value)
             GLib.idle_add(self.repaint)
+            self.say(_("Saved"))
             return result
         return take
 
@@ -306,6 +359,7 @@ class App:
         self.waiting.clear()
         self.cfg.undo()
         self.build(self.page_id)
+        self.say(_("Changes undone"))
 
     def later(self, key, function):
         """Runs function once the value has stopped moving."""
@@ -438,7 +492,8 @@ class App:
 
     def cfg_combo(self, path, options, default):
         now = self.cfg.get(path, default) or default
-        match = next((i for i, t in options if i.lower() == now.lower()), now)
+        match = now if any(i == now for i, t in options) else next(
+            (i for i, t in options if i.lower() == now.lower() and "%" not in i), now)
         return self.combo(path, options, match, lambda v: self.cfg.set(path, v))
 
     def cfg_entry(self, path, default="", width=22):

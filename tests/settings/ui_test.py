@@ -225,7 +225,7 @@ class Case(unittest.TestCase):
 
     def test_the_previews_follow_the_controls(self):
         self.changes("windows", "snap/gap", lambda w: w.set_value(60))
-        self.changes("taskbar", "shelf/clock", lambda w: (w.set_text("LUMEN"), w.emit("activate")))
+        self.changes("taskbar", "shelf/clock", lambda w: w.set_active_id("%H:%M:%S"))
         self.changes("appearance", "shelf/menuRadius", lambda w: w.set_value(32))
         self.changes("power", "power:blank-on-ac", lambda w: w.set_value(90))
         self.changes("sound", "volume:38", lambda w: w.set_value(130))
@@ -241,7 +241,7 @@ class Case(unittest.TestCase):
         app.cfg.add_mousebind("Titlebar Top Bottom", "Right", "Press", [("ShowMenu", {"menu": "client-menu"})])
         app.build("mouse")
         spin(0.6)
-        self.assertIn("client-menu", app.widgets["mouse-says"]("Right"))
+        self.assertIn("menú de la ventana", app.widgets["mouse-says"]("Right"))
 
     def test_a_desktop_card_takes_you_there(self):
         app.build("desktops")
@@ -258,6 +258,59 @@ class Case(unittest.TestCase):
                 app.build(page)
                 spin(0.3)
                 self.assertGreater(app.icons, 0)
+
+    def test_the_sidebar_is_grouped(self):
+        heads = [r.get_header() for r in app.list.get_children() if r.get_header()]
+        self.assertGreaterEqual(len(heads), 5)
+        self.assertLessEqual(len(heads), 6)
+
+    def test_the_whole_sidebar_fits_the_window(self):
+        app.show("appearance")
+        spin(0.3)
+        adjustment = app.list.get_ancestor(Gtk.ScrolledWindow).get_vadjustment()
+        self.assertLessEqual(adjustment.get_upper(), adjustment.get_page_size())
+
+    def test_every_page_says_what_it_is_for(self):
+        for page in lumen_pages.PAGES:
+            with self.subTest(page=page.id):
+                app.build(page.id)
+                spin(0.1)
+                self.assertGreater(len(app.about.get_text()), 10)
+
+    def test_a_change_says_it_was_saved_and_can_be_undone(self):
+        app.build("windows")
+        spin(0.3)
+        app.toast.set_reveal_child(False)
+        before = self.value("snap/gap")
+        app.widgets["snap/gap"].set_value(23)
+        spin()
+        self.assertTrue(app.toast.get_reveal_child())
+        self.assertTrue(app.toast_undo.get_visible())
+        if os.environ.get("SHOTS"):
+            subprocess.run(["import", "-window", "root", "%s/toast.png" % os.environ["SHOTS"]])
+        app.toast_undo.clicked()
+        spin()
+        self.assertEqual(self.value("snap/gap"), before)
+
+    def test_actions_read_as_words(self):
+        import lumen_pages_keys as keys
+        self.assertEqual(keys.describe([("Lower", {}), ("FocusToBottom", {}), ("FocusFallback", {})]),
+                         "Enviar al fondo")
+        self.assertEqual(keys.describe([("ShowMenu", {"menu": "client-menu"})]), "Abrir el menú de la ventana")
+        self.assertEqual(keys.describe([("Unshade", {})]), "Desenrollar")
+        self.assertEqual(keys.click_name("A-Left", "Drag"), "Alt + arrastrar con el botón izquierdo")
+        self.assertEqual(keys.click_name("Up", "Click"), "Rueda hacia arriba")
+        self.assertEqual(keys.context_name("Titlebar Top Right Bottom Left TLCorner BRCorner"),
+                         "Barra de título, bordes y esquinas")
+
+    def test_fonts_icons_and_clock_are_chosen_from_a_list(self):
+        app.build("taskbar")
+        spin(0.3)
+        for key in ("shelf/font", "shelf/iconTheme", "shelf/clock", "shelf/date"):
+            self.assertIsInstance(app.widgets[key], Gtk.ComboBoxText, key)
+        self.assertGreater(len(app.widgets["shelf/font"].get_model()), 1)
+        app.widgets["shelf/date"].set_active_id("%Y-%m-%d")
+        self.assertEqual(self.value("shelf/date"), "%Y-%m-%d")
 
     def test_sound(self):
         w = self.open("sound")

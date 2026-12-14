@@ -219,6 +219,18 @@ def wallpaper_behind(width, height):
         return None
 
 
+ICON_DIRS = [os.path.expanduser("~/.local/share/icons"), os.path.expanduser("~/.icons"), "/usr/local/share/icons",
+             "/usr/share/icons"]
+CLOCKS = ("%H:%M", "%H:%M:%S", "%-I:%M %p", "%-I:%M:%S %p")
+DATES = ("%a %-d %b", "%a %-d %b %Y", "%A %-d %B", "%-d %B", "%d/%m/%Y", "%Y-%m-%d")
+
+
+def examples(formats):
+    """(format, how it looks right now)."""
+    now = GLib.DateTime.new_now_local()
+    return [(f, (now.format(f) or f).strip()) for f in formats]
+
+
 def taskbar(app, page):
     cfg = app.cfg
     on = cfg.flag("shelf/enabled")
@@ -245,11 +257,13 @@ def taskbar(app, page):
     card.row(_("Background"), app.cfg_combo("shelf/material", [
         ("theme", _("From the theme")), ("dark", _("Dark")), ("light", _("Light"))], "theme"))
     card.row(_("Opacity (%)"), app.cfg_number("shelf/opacity", 100, 10, 100, slider=True))
-    card.row(_("Font"), app.cfg_entry("shelf/font"), _("Empty: the system's"))
-    card.row(_("Icon theme"), app.cfg_entry("shelf/iconTheme"))
+    families = sorted((f.get_name() for f in app.window.get_pango_context().list_families()), key=str.lower)
+    card.row(_("Font"), app.cfg_combo("shelf/font", [("", _("The system's"))] + [(f, f) for f in families], ""))
+    card.row(_("Icon theme"), app.cfg_combo("shelf/iconTheme", [("", _("The system's"))]
+                                            + [(t, t) for t in sysm.icon_themes(ICON_DIRS)], ""))
     card.row(_("Start button command"), app.cfg_entry("shelf/launcher"), _("Empty: the root menu"))
-    card.row(_("Time format"), app.cfg_entry("shelf/clock", "%H:%M"), _("%H:%M:%S shows seconds"))
-    card.row(_("Date format"), app.cfg_entry("shelf/date", "%a %-d %b"))
+    card.row(_("Time"), app.cfg_combo("shelf/clock", examples(CLOCKS), "%H:%M"))
+    card.row(_("Date"), app.cfg_combo("shelf/date", examples(DATES), "%a %-d %b"))
 
     card = Card(page, _("What it shows"))
     for tag, text in (("tray", _("Status icons")), ("battery", _("Battery")), ("lan", _("Wired network")),

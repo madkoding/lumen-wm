@@ -18,6 +18,7 @@ fi
 export DISPLAY=${DISP:-:91} LC_ALL=C.UTF-8 LANGUAGE=es
 WORK=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
+export LANGUAGE=es     # the cases read the words as translated
 export HOME=$WORK/home PATH=$WORK/bin:$PREFIX/bin:$PATH CALLS=$WORK/calls SLOW=$WORK/slow
 export XDG_CONFIG_HOME=$HOME/.config XDG_DATA_HOME=$HOME/.local/share XDG_STATE_HOME=$HOME/.local/state \
        XDG_CACHE_HOME=$HOME/.cache

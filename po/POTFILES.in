@@ -19,6 +19,7 @@ openbox/translate.c
 openbox/prompt.c
 desktop/lumen-notify.py.in
 desktop/lumen-settings.py.in
+desktop/lumen_pages.py.in
 desktop/lumen_pages_keys.py.in
 desktop/lumen_pages_look.py.in
 desktop/lumen_pages_screens.py.in

@@ -18,7 +18,15 @@ ACTIONS = [
     ("ToggleShowDesktop", _("Show the desktop"), None), ("NextWindow", _("Next window"), None),
     ("PreviousWindow", _("Previous window"), None), ("Reconfigure", _("Reload Lumen"), None),
     ("Restart", _("Restart Lumen"), None), ("Exit", _("Log out"), None),
+    ("Shade", _("Roll up"), None), ("Unshade", _("Roll down"), None),
+    ("FocusToBottom", _("Give the focus to another window"), None),
+    ("FocusFallback", _("Give the focus to another window"), None),
+    ("if", _("Depends on the window"), None),
 ]
+# these only tidy up after the action they come with
+AFTERWARDS = ("FocusToBottom", "FocusFallback", "Unshade")
+MENUS = {"client-menu": _("Open the window menu"), "root-menu": _("Open the main menu"),
+         "client-list-combined-menu": _("Open the list of windows"), "client-list-menu": _("Open the list of windows")}
 NAMES = {a: t for a, t, p in ACTIONS}
 PARAMS = {a: p for a, t, p in ACTIONS}
 
@@ -42,7 +50,11 @@ def pretty(keys):
 
 def describe(actions):
     words = []
-    for name, params in actions:
+    main = [a for a in actions if a[0] not in AFTERWARDS]
+    for name, params in main or actions:
+        if name == "ShowMenu" and params.get("menu") in MENUS:
+            words.append(MENUS[params["menu"]])
+            continue
         value = params.get(PARAMS.get(name) or "", "")
         if PARAMS.get(name) == "to":
             value = DIRECTIONS.get(value, value)
@@ -275,6 +287,35 @@ def shortcuts(app, page):
     return Shortcuts(app, page)
 
 
+def context_name(context):
+    """Where a mouse action works; rc.xml may name several places at once."""
+    parts = context.split()
+    names = dict(CONTEXTS)
+    edges = {"Top", "Right", "Bottom", "Left", "TLCorner", "TRCorner", "BLCorner", "BRCorner"}
+    if "Titlebar" in parts and edges.intersection(parts):
+        return _("Title bar, edges and corners")
+    if edges.issuperset(parts) and parts:
+        return _("Edges and corners")
+    return ", ".join(names.get(p, p) for p in parts)
+
+
+def click_name(button, event):
+    """A mouse action's button as one says it, with the keys held."""
+    *mods, button = button.split("-")
+    which = {"Left": _("left button"), "Middle": _("middle button"), "Right": _("right button")}.get(button)
+    if button in ("Up", "Down"):
+        text = _("Wheel up") if button == "Up" else _("Wheel down")
+    elif which is None:
+        text = "%s · %s" % (button, dict(EVENTS).get(event, event))
+    else:
+        text = {"Press": _("Press the %s"), "Click": _("Click with the %s"),
+                "DoubleClick": _("Double click with the %s"), "Release": _("Release the %s"),
+                "Drag": _("Drag with the %s")}.get(event, "%s") % which
+    if mods:
+        text = " + ".join([MODIFIERS.get(m, m) for m in mods]) + " + " + text[0].lower() + text[1:]
+    return text
+
+
 CONTEXTS = [("Frame", _("Anywhere on a window")), ("Titlebar", _("Title bar")), ("Client", _("Inside a window")),
             ("Desktop", _("Desktop")), ("Root", _("Empty screen")), ("Maximize", _("Maximize button")),
             ("Close", _("Close button")), ("Iconify", _("Minimize button")), ("Icon", _("Window icon")),
@@ -311,12 +352,10 @@ def mouse(app, page):
 
     rows = []
     app.widgets["search"] = filtered(page, rows)
-    contexts = dict(CONTEXTS)
-    events = dict(EVENTS)
 
     def edit(i):
         bind = cfg.mousebinds()[i]
-        if action_editor(app, "%s %s" % (bind.button, events.get(bind.event, bind.event)), bind):
+        if action_editor(app, click_name(bind.button, bind.event), bind):
             app.refresh()
 
     def remove(i):
@@ -343,13 +382,13 @@ def mouse(app, page):
     cards = {}
     for i, bind in enumerate(cfg.mousebinds()):
         if bind.context not in cards:
-            cards[bind.context] = Card(page, contexts.get(bind.context, bind.context))
-        how = "%s · %s" % (bind.button, events.get(bind.event, bind.event))
+            cards[bind.context] = Card(page, context_name(bind.context))
+        how = click_name(bind.button, bind.event)
         buttons = box(app.button("mact:%d" % i, _("Action…"), lambda i=i: edit(i)),
                       app.button("mdel:%d" % i, "✕", lambda i=i: remove(i)), spacing=4)
         text = describe(bind.actions)
         cards[bind.context].row(how, buttons, text)
-        rows.append((buttons.get_parent(), plain(how + " " + text + " " + contexts.get(bind.context, ""))))
+        rows.append((buttons.get_parent(), plain(" ".join((bind.button, how, text, context_name(bind.context))))))
 
 
 CHOICES = [("desktop", _("Desktop"), None), ("monitor", _("Monitor"), None),
