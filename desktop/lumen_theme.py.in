@@ -4,8 +4,8 @@ import xml.etree.ElementTree as ET
 
 
 def theme():
-    """The colours of Lumen's theme, from its themerc."""
-    c = {"bg": "#21252b", "fg": "#e7e9e8", "accent": "#f59e42", "on": "#1b1410", "border": "#3a3f47"}
+    """The colours of Lumen's theme, from its themerc, and the taskbar's opacity."""
+    c = {"bg": "#21252b", "fg": "#e7e9e8", "accent": "#f59e42", "on": "#1b1410", "border": "#3a3f47", "opacity": "100"}
     home = os.path.expanduser("~")
     conf = os.environ.get("XDG_CONFIG_HOME", home + "/.config")
     dirs = os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg"
@@ -14,6 +14,11 @@ def theme():
         root = ET.parse(next(f for f in confs if os.path.isfile(f))).getroot()
         name = next(n.text.strip() for e in root if e.tag.split("}")[-1] == "theme"
                     for n in e if n.tag.split("}")[-1] == "name")
+        for e in root:                      # the taskbar's, for what should look like it
+            if e.tag.split("}")[-1] == "shelf":
+                for n in e:
+                    if n.tag.split("}")[-1] == "opacity" and (n.text or "").strip().isdigit():
+                        c["opacity"] = n.text.strip()
         for d in (home + "/.themes", home + "/.local/share/themes", "@themedir@", "/usr/local/share/themes",
                   "/usr/share/themes"):
             path = "%s/%s/openbox-3/themerc" % (d, name)

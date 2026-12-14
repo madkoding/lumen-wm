@@ -217,14 +217,70 @@ r=$?
 x=$(send Back "" 0); until_ shown Back && [ $r = 0 ]; ok $? "and can be switched off"
 shut "$x" Back
 
+# ---- the icon on the taskbar and the list of what is pending
+item() { gdbus call --session -d org.freedesktop.Notifications -o /StatusNotifierItem -m "$@" 2>>"$WORK/err"; }
+count() { item org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierItem ToolTip | grep -q "'$1'"; }
+click_icon() { item org.kde.StatusNotifierItem.Activate 0 0 >/dev/null; }
+panel() { xdotool search --onlyvisible --name '^lumen-notify-center$' 2>/dev/null | head -1; }
+open_() { [ -n "$(panel)" ]; }
+shut_() { [ -z "$(panel)" ]; }
+pgeo() { xdotool getwindowgeometry --shell "$(panel)" | sed -n "s/^$1=//p"; }
+fresh() { away; kill $DAEMON; wait $DAEMON 2>/dev/null; daemon; }
+
+fresh
+count "No notifications"; ok $? "the icon starts with nothing to tell"
+a=$(send Kept1 "" 300); b=$(send Kept2 "" 300); until_ closed "$b" 1
+count "2 notifications"; ok $? "what expired stays counted"
+send Osd "" 300 "" "{'value': <10>}" >/dev/null
+send Passing "" 300 "" "{'transient': <true>}" >/dev/null
+count "2 notifications"; ok $? "volume and passing ones are not kept"
+call CloseNotification "$a" >/dev/null
+count "1 notification"; ok $? "what its application closes is forgotten"
+c=$(send Shown "" 0); until_ shown Shown
+xdotool mousemove $(($(geo Shown X) + $(geo Shown WIDTH) - 42)) $(($(geo Shown Y) + 40)) click 1
+until_ gone Shown && count "1 notification"; ok $? "and so is what is dismissed on its card"
+away
+x=$(send OnScreen "" 0); until_ shown OnScreen
+click_icon
+until_ open_ && until_ gone OnScreen; ok $? "the icon opens the list, in place of the cards"
+sleep 0.5
+[ "$(pgeo HEIGHT)" -gt 180 ]; ok $? "the list is as tall as its rows"
+[ $(($(pgeo Y) + $(pgeo HEIGHT) - 10)) = 818 ]; ok $? "and sits where the cards do"
+# the first row's x: the newest
+xdotool mousemove $(($(pgeo X) + $(pgeo WIDTH) - 58)) $(($(pgeo Y) + 80)) click 1
+until_ count "1 notification"; ok $? "a row can be dismissed"
+# "clear all", at the top right
+sleep 0.3
+xdotool mousemove $(($(pgeo X) + $(pgeo WIDTH) - 80)) $(($(pgeo Y) + 45)) click 1
+until_ count "No notifications"; ok $? "and all of them at once"
+xdotool key Escape; until_ shut_; ok $? "Escape closes the list"
+click_icon; until_ open_; sleep 0.5
+xdotool mousemove 5 5 click 1; until_ shut_; ok $? "so does a click outside"
+click_icon; until_ open_; click_icon; until_ shut_; ok $? "and the icon again"
+lumen-notify --dnd on >/dev/null
+send Silent >/dev/null
+until_ count "1 notification"; ok $? "do not disturb still counts them"
+lumen-notify --dnd off >/dev/null
+fresh
+
+# nothing composites here: solid cards, nothing behind them
+backs() { xwininfo -root -tree | grep -c '("lumen-notify" "lumen-backdrop")'; }
+x=$(send Solid "" 0); until_ shown Solid; [ "$(backs)" = 0 ]; ok $? "without a compositor there is nothing to blur"
+shut "$x" Solid
+
 # with the shelf: over the clock, its last island (the backdrops say where)
 if command -v picom >/dev/null; then
+    hsetroot -solid '#ff0000' >/dev/null
     picom --config /dev/null --backend xrender >/dev/null 2>&1 &
     sleep 1
     sed "0,/<enabled>no</s//<enabled>yes</
          s|<name>Clearlooks</name>|<name>Lumen-Mocha</name>|
          s|<opacity>100<|<opacity>65<|" "$ROOT/data/rc.xml" >"$XDG_CONFIG_HOME/lumen/rc.xml"
     "$PREFIX/bin/lumen-wm" --reconfigure
+    item_get() {
+        gdbus call --session -d org.kde.StatusNotifierWatcher -o /StatusNotifierWatcher \
+            -m org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierWatcher "$1" 2>/dev/null
+    }
     island() {
         xwininfo -root -tree | sed -n 's/.*"lumen-backdrop")  \([0-9]*\)x[0-9]*+[0-9-]*+[0-9-]*  +\([0-9-]*\)+\([0-9-]*\)$/\1 \2 \3/p' |
             awk '{ if ($2 + $1 > r) { r = $2 + $1; y = $3 } } END { if (r) print r, y }'
@@ -234,7 +290,25 @@ if command -v picom >/dev/null; then
     x=$(send Clock "" 0); until_ shown Clock; sleep 0.6
     [ $(($(geo Clock X) + 404 - 22)) = "${1:-0}" ] && [ $(($(geo Clock Y) + $(geo Clock HEIGHT))) = "${2:-0}" ]
     ok $? "with the shelf they sit over the clock"
+    y=$(send Above "" 0); until_ shown Above; sleep 0.6
+    [ $(($(geo Above X) + 404 - 22)) = "${1:-0}" ] && [ $(($(geo Clock Y) - $(geo Above Y) - $(geo Above HEIGHT) + 32)) = 10 ]
+    ok $? "what is behind a card is not taken for the clock"
+    shut "$y" Above
+    [ "$(backs)" = 1 ]; ok $? "a card has one window behind it, for the blur"
+    want="360x$(($(geo Clock HEIGHT) - 32))+$(($(geo Clock X) + 22))+$(($(geo Clock Y) + 22))"
+    xwininfo -root -tree | grep '("lumen-notify" "lumen-backdrop")' | grep -qF "${want%%+*}+" &&
+        xwininfo -root -tree | grep '("lumen-notify" "lumen-backdrop")' | grep -qF "+${want#*+}"
+    ok $? "exactly under the card"
+    sleep 0.5
+    import -window root "$WORK/shot.png"
+    r=$(convert "$WORK/shot.png" -format "%[fx:int(255*p{$(($(geo Clock X) + 28)),$(($(geo Clock Y) + 60))}.r+.5)]" info:)
+    [ "$r" -gt 70 ]; ok $? "the wallpaper shows through (red $r, solid would be 30)"
+    for i in $(seq 1 20); do
+        v=$(item_get RegisteredStatusNotifierItems); case $v in *":1."*) break ;; esac; sleep 0.2
+    done
+    case $v in *"/StatusNotifierItem"*) true ;; *) false ;; esac; ok $? "the icon registers with the taskbar"
     shut "$x" Clock
+    [ "$(backs)" = 0 ]; ok $? "and the window behind goes with its card"
 else
     echo "# no picom: the position over the shelf is not tested"
 fi

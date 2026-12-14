@@ -213,10 +213,15 @@ it too: see the [example](../desktop/examples/autostart). The right button on an
 `lumen-notify` shows the notifications in the colours of your theme. The cards rise from the taskbar, over its clock
 and status icons; with the shelf off or solid, from the bottom centre of the screen. The pointer over a card stops its
 time, critical ones stay until closed, and a volume or brightness one is updated in place. It is for X11, and needs
-`python3-gi` and `gir1.2-gtk-3.0`; finding the clock also needs `xwininfo`.
+`python3-gi`, `python3-gi-cairo` and `gir1.2-gtk-3.0`; finding the clock also needs `xwininfo`. With a compositor the
+cards are as translucent as the taskbar, and blurred.
+
+A bell among the status icons (with `<tray>` on) counts what is pending. A click on it opens the list, to dismiss
+them one by one or all at once.
 
 Run `lumen-notify &` from your autostart, and no other notification daemon. `lumen-notify --dnd toggle` switches "do
-not disturb", when only critical ones show. There is no history.
+not disturb", when only critical ones show. The list keeps the last 50 until you log out; volume and brightness ones
+are not kept.
 
 ### Wallpaper
 

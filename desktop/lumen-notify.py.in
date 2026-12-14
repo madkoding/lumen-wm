@@ -4,7 +4,7 @@
 Serves org.freedesktop.Notifications. Needs Python's GObject introspection and
 GTK 3, and X11. --dnd switches "do not disturb", when only critical ones show,
 and prints how it was left."""
-import gettext, json, os, re, subprocess, sys
+import gettext, json, os, re, subprocess, sys, warnings
 from urllib.parse import unquote, urlparse
 
 import gi
@@ -15,8 +15,10 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 sys.path.insert(0, "@pkgdatadir@")
 from lumen_theme import theme
+from lumen_tray import TrayItem
 
-_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+_translation = gettext.translation("@domain@", "@localedir@", fallback=True)
+_, ngettext = _translation.gettext, _translation.ngettext
 
 NAME = "org.freedesktop.Notifications"
 PATH = "/org/freedesktop/Notifications"
@@ -29,6 +31,7 @@ GAP, SHOWN, SLIDE, TICK, ICON = 10, 4, 180, 50, 40
 # hints that name a card, so a new notification takes its place
 SYNC = ("x-canonical-private-synchronous", "x-dunst-stack-tag")
 EXPIRED, DISMISSED, CLOSED = 1, 2, 3
+KEPT, LIST = 50, 420     # notifications remembered; the list's height before it scrolls
 
 IFACE = """<node><interface name="org.freedesktop.Notifications">
 <method name="Notify">
@@ -48,7 +51,7 @@ IFACE = """<node><interface name="org.freedesktop.Notifications">
 
 CSS = """
 window.notify { background: transparent; }
-.notify .card { background: %(bg)s; color: %(fg)s; border: 1px solid %(border)s; border-radius: 16px;
+.notify .card { background: %(glass)s; color: %(fg)s; border: 1px solid %(border)s; border-radius: 16px;
   box-shadow: 0 2px 8px rgba(0,0,0,.45); margin: 22px 22px 10px; padding: 12px 14px 14px; }
 .notify label { color: %(fg)s; text-shadow: none; }
 .notify .dim { opacity: .6; font-size: 90%%; }
@@ -56,6 +59,9 @@ window.notify { background: transparent; }
 .notify button { background: none; border: none; box-shadow: none; color: %(fg)s; border-radius: 10px;
   padding: 2px 4px; min-width: 0; min-height: 0; -gtk-icon-shadow: none; outline: none; }
 .notify button:hover { background: alpha(%(fg)s,.09); }
+.notify .row { background: alpha(%(fg)s,.06); border-radius: 10px; padding: 8px 10px; }
+.notify scrolledwindow, .notify viewport { background: none; border: none; }
+.notify .title { font-weight: bold; }
 .notify .card.critical { border: 2px solid %(accent)s; }
 .notify progressbar { margin-top: 6px; }
 .notify .action { background: alpha(%(fg)s,.07); padding: 5px 8px; margin-top: 6px; }
@@ -147,7 +153,8 @@ def clock_island():
                               timeout=2).stdout
     except (OSError, subprocess.SubprocessError):
         return None
-    found = re.findall(r'"lumen-backdrop"\)\s+(\d+)x\d+\S+\s+\+(-?\d+)\+(-?\d+)', tree)
+    # the taskbar's own have that name and class; the cards' have another name
+    found = re.findall(r'\("lumen-backdrop" "lumen-backdrop"\)\s+(\d+)x\d+\S+\s+\+(-?\d+)\+(-?\d+)', tree)
     return max(((int(x), int(y), int(w)) for w, x, y in found), key=lambda i: i[0] + i[2], default=None)
 
 
@@ -158,9 +165,45 @@ def anchor():
         x, y, w = island
         return x + w + MARGIN, y - GAP
     # no taskbar, or an opaque one: the middle of the screen, where it is seen
-    disp = Gdk.Display.get_default()
-    mon = (disp.get_primary_monitor() or disp.get_monitor(0)).get_geometry()
+    mon = place_of().get_geometry()
     return mon.x + mon.width // 2 + WIDTH // 2 + MARGIN, mon.y + mon.height - BAR
+
+
+def see_through():
+    """How opaque the glass is: the taskbar's opacity, or solid with no compositor."""
+    if not Gdk.Screen.get_default().is_composited():
+        return 1.0
+    return min(100, int(theme()["opacity"])) / 100
+
+
+def place_of():
+    disp = Gdk.Display.get_default()
+    return disp.get_primary_monitor() or disp.get_monitor(0)
+
+
+def layered(window):
+    visual = window.get_screen().get_rgba_visual()
+    if visual:
+        window.set_visual(visual)
+    window.set_app_paintable(True)
+
+
+class Backdrop(Gtk.Window):
+    """An empty window of the same shape behind a translucent one. The compositor
+    blurs what is under it, by its class, as under the taskbar's islands."""
+
+    def __init__(self):
+        super().__init__(type=Gtk.WindowType.POPUP)
+        with warnings.catch_warnings():     # deprecated, and still the only way to give a window its class
+            warnings.simplefilter("ignore", DeprecationWarning)
+            self.set_wmclass("lumen-notify", "lumen-backdrop")
+        self.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)      # and no shadow of the compositor's
+        layered(self)
+
+    def put(self, x, y, width, height):
+        self.resize(width, height)
+        self.move(x, y)
+        self.show()
 
 
 class Card(Gtk.Window):
@@ -178,10 +221,9 @@ class Card(Gtk.Window):
         self.connect("enter-notify-event", self.hover, True)
         self.connect("leave-notify-event", self.hover, False)
         self.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
-        visual = self.get_screen().get_rgba_visual()
-        if visual:
-            self.set_visual(visual)
-        self.set_app_paintable(True)
+        layered(self)
+        self.back = None
+        self.connect("destroy", lambda *__: self.back and self.back.destroy())
         self.get_style_context().add_class("notify")
 
         box = self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -327,6 +369,8 @@ class Card(Gtk.Window):
             self.slid = 1 - (1 - t) ** 3
             self.step()
             return t < 1
+        if see_through() < 1:
+            self.back = Backdrop()      # first, so that it stays under the card
         self.step()
         self.show()
         self.add_tick_callback(slide)
@@ -335,16 +379,151 @@ class Card(Gtk.Window):
     def step(self):
         x, y = self.spot
         Gtk.Widget.set_opacity(self, self.slid)        # the window's own is deprecated
-        self.move(x, y + round((1 - self.slid) * RISE))
+        y += round((1 - self.slid) * RISE)
+        if self.back:
+            __, size = self.get_preferred_size()
+            self.back.put(x + MARGIN, y + MARGIN, size.width - 2 * MARGIN, size.height - MARGIN - BELOW)
+        self.move(x, y)
+
+
+class Center(Gtk.Window):
+    """The list of what is pending, over the taskbar's clock. A popup that holds
+    the pointer and the keys while it is open, so a click outside closes it."""
+
+    def __init__(self, server):
+        super().__init__(type=Gtk.WindowType.POPUP)
+        self.server, self.back = server, None
+        self.set_title("lumen-notify-center")
+        self.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
+        layered(self)
+        self.get_style_context().add_class("notify")
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.KEY_PRESS_MASK)
+        self.connect("button-press-event", self.outside)
+        self.connect("key-press-event", self.key)
+        self.connect("size-allocate", lambda *__: GLib.idle_add(self.place))
+
+        box = self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.get_style_context().add_class("card")
+        box.set_size_request(WIDTH + 2 * MARGIN, -1)
+        head = Gtk.Box(spacing=8)
+        title = Gtk.Label(label=_("Notifications"), xalign=0)
+        title.get_style_context().add_class("title")
+        head.pack_start(title, True, True, 0)
+        self.clear = Gtk.Button(label=_("Clear all"))
+        self.clear.connect("clicked", lambda *__: server.clear())
+        head.pack_end(self.clear, False, False, 0)
+        box.pack_start(head, False, False, 0)
+        self.empty = Gtk.Label(label=_("No notifications"), margin=18, no_show_all=True)
+        self.empty.get_style_context().add_class("dim")
+        box.pack_start(self.empty, False, False, 0)
+        self.scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
+                                         max_content_height=LIST, no_show_all=True)
+        self.rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.scroll.add(self.rows)
+        self.rows.show()
+        box.pack_start(self.scroll, True, True, 0)
+        self.add(box)
+        box.show_all()
+
+    def fill(self):
+        for child in self.rows.get_children():
+            child.destroy()
+        for nid, n in reversed(self.server.history.items()):     # the newest first
+            self.rows.pack_start(self.row(nid, n), False, False, 0)
+        some = bool(self.server.history)
+        # a scrolled window asks for next to nothing: tell it how tall the rows are at this width
+        tall, __ = self.rows.get_preferred_height_for_width(WIDTH - 30)
+        self.scroll.set_min_content_height(min(LIST, tall) if some else -1)
+        self.scroll.set_visible(some)
+        self.clear.set_visible(some)
+        self.empty.set_visible(not some)
+        self.resize(1, 1)                                        # as small as what is left
+
+    def row(self, nid, n):
+        row = Gtk.Box(spacing=10)
+        row.get_style_context().add_class("row")
+        if n["image"]:
+            row.pack_start(Gtk.Image(pixbuf=n["image"], valign=Gtk.Align.START), False, False, 0)
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        head = label("dim", 1)
+        head.set_text("  ·  ".join(t for t in (n["app"], n["time"]) if t))
+        summary = label("summary", 2)
+        summary.set_text(n["summary"])
+        body = label("body", 3)
+        body.set_markup(markup(n["body"]))
+        for w, text in ((head, True), (summary, n["summary"]), (body, n["body"])):
+            w.set_visible(bool(text))
+            column.pack_start(w, False, False, 0)
+        row.pack_start(column, True, True, 0)
+        x = Gtk.Button(tooltip_text=_("Close"), valign=Gtk.Align.START)
+        x.add(Gtk.Image.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU))
+        x.connect("clicked", lambda *__: self.server.close(nid, DISMISSED))
+        row.pack_end(x, False, False, 0)
+        row.show_all()
+        return row
+
+    def open(self):
+        self.fill()
+        if see_through() < 1:
+            self.back = Backdrop()
+        self.place()
+        self.show()
+        self.place()
+        self.grab(20)
+
+    def grab(self, tries):
+        """The click on the icon may still hold the pointer: try for a moment."""
+        if not self.get_visible():
+            return False
+        seat = Gdk.Display.get_default().get_default_seat()
+        if seat.grab(self.get_window(), Gdk.SeatCapabilities.ALL, True, None, None, None) != Gdk.GrabStatus.SUCCESS:
+            if tries:
+                GLib.timeout_add(TICK, self.grab, tries - 1)
+        return False
+
+    def place(self):
+        right, bottom = anchor()
+        width = WIDTH + 2 * MARGIN
+        height, __ = self.get_preferred_height_for_width(width)    # the preferred size alone asks for too much
+        self.resize(width, height)
+        x, y = right - width, bottom - height + BELOW
+        if self.back:
+            self.back.put(x + MARGIN, y + MARGIN, width - 2 * MARGIN, height - MARGIN - BELOW)
+            self.get_window() and self.get_window().raise_()
+        self.move(x, y)
+        return False
+
+    def shut(self):
+        Gdk.Display.get_default().get_default_seat().ungrab()
+        if self.back:
+            self.back.destroy()
+            self.back = None
+        self.hide()
+
+    def outside(self, __, event):
+        box = self.box.get_allocation()
+        x, y = event.x_root, event.y_root
+        __, wx, wy = self.get_window().get_origin()
+        if not (wx + box.x <= x < wx + box.x + box.width and wy + box.y <= y < wy + box.y + box.height):
+            self.shut()
+        return False
+
+    def key(self, __, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.shut()
+        return False
 
 
 class Server:
     def __init__(self, bus):
         self.bus, self.cards, self.last = bus, {}, 0
+        self.history, self.center = {}, None      # what is pending, oldest first
         self.css = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css, 900)
         node = Gio.DBusNodeInfo.new_for_xml(IFACE)
         bus.register_object(PATH, node.interfaces[0], self.call, None, None)
+        self.tray = TrayItem(bus, _("Notifications"), self.toggle, theme())
+        self.changed()
 
     def call(self, bus, sender, path, iface, method, params, invocation):
         out = None
@@ -366,11 +545,18 @@ class Server:
             while self.last in self.cards:
                 self.last += 1
             nid = self.last
-        if hints.get("urgency", 1) != 2 and dnd():     # read each time: --dnd is another process
+        if not (hints.get("transient") or "value" in hints or tag):     # not what only tells a passing state
+            self.history.pop(nid, None)
+            self.history[nid] = {"app": app, "summary": summary, "body": body, "image": picture(icon, hints),
+                                 "time": GLib.DateTime.new_now_local().format("%H:%M")}
+            while len(self.history) > KEPT:
+                del self.history[next(iter(self.history))]
+            self.changed()
+        if hints.get("urgency", 1) != 2 and (dnd() or (self.center and self.center.get_visible())):     # read each time: --dnd is another process
             self.close(nid, EXPIRED)
             GLib.idle_add(self.closed, nid, EXPIRED)     # after the caller has its id
             return nid
-        self.css.load_from_data((CSS % theme()).encode())    # the theme of this moment
+        self.style()
         card = self.cards.get(nid) or Card(self, nid)
         self.cards[nid] = card
         card.tag = tag
@@ -378,6 +564,34 @@ class Server:
                      "timeout": TIMEOUT if timeout < 0 else timeout, "urgency": hints.get("urgency", 1)})
         self.restack()
         return nid
+
+    def style(self):
+        """The theme and the taskbar's opacity of this moment."""
+        colours = theme()
+        colours["glass"] = "alpha(%s,%.2f)" % (colours["bg"], see_through())
+        self.css.load_from_data((CSS % colours).encode())
+
+    def changed(self):
+        n = len(self.history)
+        tip = ngettext("%d notification", "%d notifications", n) % n if n else _("No notifications")
+        self.tray.set(n, tip, theme())
+        if self.center and self.center.get_visible():
+            self.center.fill()
+
+    def toggle(self):
+        """The icon: the list, in place of the cards."""
+        if self.center and self.center.get_visible():
+            self.center.shut()
+            return
+        self.style()
+        for nid in list(self.cards):
+            self.close(nid, EXPIRED)
+        self.center = self.center or Center(self)
+        self.center.open()
+
+    def clear(self):
+        for nid in list(self.history):
+            self.close(nid, DISMISSED)
 
     def invoke(self, nid, key):
         self.bus.emit_signal(None, PATH, NAME, "ActionInvoked", GLib.Variant("(us)", (nid, key)))
@@ -399,6 +613,8 @@ class Server:
             bottom = y + MARGIN - GAP
 
     def close(self, nid, reason):
+        if reason != EXPIRED and self.history.pop(nid, None):     # seen: not pending any more
+            self.changed()
         card = self.cards.pop(nid, None)
         if not card:
             return

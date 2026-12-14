@@ -1,0 +1,99 @@
+"""lumen-notify's icon on the taskbar: a StatusNotifierItem, a bell with the
+number of notifications pending."""
+import math
+
+import cairo
+from gi.repository import Gio, GLib
+
+PATH = "/StatusNotifierItem"
+IFACE = "org.kde.StatusNotifierItem"
+WATCHER = "org.kde.StatusNotifierWatcher"
+SIDE = 40                       # the taskbar draws it at half of this
+
+XML = """<node><interface name="org.kde.StatusNotifierItem">
+<property name="Category" type="s" access="read"/><property name="Id" type="s" access="read"/>
+<property name="Title" type="s" access="read"/><property name="Status" type="s" access="read"/>
+<property name="IconName" type="s" access="read"/><property name="IconPixmap" type="a(iiay)" access="read"/>
+<property name="ToolTip" type="(sa(iiay)ss)" access="read"/><property name="ItemIsMenu" type="b" access="read"/>
+<method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+<method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+<method name="ContextMenu"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+<signal name="NewIcon"/><signal name="NewToolTip"/>
+</interface></node>"""
+
+
+def rgb(colour):
+    return [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+
+
+def bell(count, colours):
+    """The picture, as the a(iiay) of the protocol: ARGB, alpha first."""
+    img = cairo.ImageSurface(cairo.FORMAT_ARGB32, SIDE, SIDE)
+    cr = cairo.Context(img)
+    cr.set_source_rgb(*rgb(colours["fg"]))
+    cr.set_line_width(3)
+    cr.set_line_cap(cairo.LINE_CAP_ROUND)
+    cr.set_line_join(cairo.LINE_JOIN_ROUND)
+    cr.move_to(7, 29)
+    cr.curve_to(12, 25, 9, 8, 20, 8)
+    cr.curve_to(31, 8, 28, 25, 33, 29)
+    cr.close_path()
+    cr.stroke()
+    cr.move_to(20, 4)
+    cr.line_to(20, 7)
+    cr.stroke()
+    cr.arc(20, 33, 3.5, 0, math.pi)
+    cr.fill()
+    if count:
+        cr.set_source_rgb(*rgb(colours["accent"]))
+        cr.arc(SIDE - 12, 12, 12, 0, 2 * math.pi)
+        cr.fill()
+        text = str(count) if count < 10 else "9+"
+        cr.set_source_rgb(*rgb(colours["on"]))
+        cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        cr.set_font_size(18 if len(text) == 1 else 14)
+        ext = cr.text_extents(text)
+        cr.move_to(SIDE - 12 - ext.width / 2 - ext.x_bearing, 12 - ext.height / 2 - ext.y_bearing)
+        cr.show_text(text)
+    img.flush()
+    data, out = bytes(img.get_data()), bytearray()
+    for i in range(0, len(data), 4):           # cairo: premultiplied B G R A
+        b, g, r, a = data[i:i + 4]
+        if a:
+            r, g, b = (min(255, c * 255 // a) for c in (r, g, b))
+        out += bytes((a, r, g, b))
+    return [(SIDE, SIDE, bytes(out))]
+
+
+class TrayItem:
+    def __init__(self, bus, title, activate, colours):
+        self.bus, self.title, self.activate = bus, title, activate
+        self.tip, self.pixmap = "", bell(0, colours)
+        node = Gio.DBusNodeInfo.new_for_xml(XML)
+        bus.register_object(PATH, node.interfaces[0], self.call, self.get, None)
+        # and again each time the taskbar comes back
+        Gio.bus_watch_name_on_connection(bus, WATCHER, Gio.BusNameWatcherFlags.NONE, self.register, None)
+
+    def register(self, *__):
+        self.bus.call(WATCHER, "/StatusNotifierWatcher", WATCHER, "RegisterStatusNotifierItem",
+                      GLib.Variant("(s)", (self.bus.get_unique_name(),)), None, Gio.DBusCallFlags.NONE, -1, None,
+                      None, None)
+
+    def set(self, count, tip, colours):
+        self.tip, self.pixmap = tip, bell(count, colours)
+        for signal in ("NewIcon", "NewToolTip"):
+            self.bus.emit_signal(None, PATH, IFACE, signal, None)
+
+    def get(self, bus, sender, path, iface, name):
+        return {"Category": lambda: GLib.Variant("s", "ApplicationStatus"),
+                "Id": lambda: GLib.Variant("s", "lumen-notify"),
+                "Title": lambda: GLib.Variant("s", self.title),
+                "Status": lambda: GLib.Variant("s", "Active"),
+                "IconName": lambda: GLib.Variant("s", ""),
+                "IconPixmap": lambda: GLib.Variant("a(iiay)", self.pixmap),
+                "ToolTip": lambda: GLib.Variant("(sa(iiay)ss)", ("", [], self.tip, "")),
+                "ItemIsMenu": lambda: GLib.Variant("b", False)}[name]()
+
+    def call(self, bus, sender, path, iface, method, params, invocation):
+        invocation.return_value(None)
+        self.activate()

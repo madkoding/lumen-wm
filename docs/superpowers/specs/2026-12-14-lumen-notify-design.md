@@ -15,8 +15,13 @@ same style as the start menu, following the active Lumen theme.
 - Replacing (`replaces_id`, synchronous hints) updates the card in place, with a level bar for volume or brightness.
 - A simple do not disturb: nothing is shown except critical ones.
 
+## Added after first use (user's request)
+- Cards as translucent as the taskbar, blurred behind like its islands.
+- A status icon with the number pending; a click lists them over the clock, to dismiss. In memory, at most 50;
+  passing ones (transient, volume, brightness) are not kept.
+
 ## Non-goals
-History, per-application settings, a settings window, Wayland.
+History kept across sessions, per-application settings, a settings window, Wayland.
 
 ## Anti-goals
 Stealing keyboard focus; breaking the shelf's notification marks (openbox/notify.c watches Notify on D-Bus).
