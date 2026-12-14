@@ -1,5 +1,6 @@
 """Builds every page of Lumen Settings and changes settings through its widgets."""
 import os, subprocess, sys, time, unittest
+import cairo
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gi
 gi.require_version("Gtk", "3.0")
@@ -109,7 +110,7 @@ class Case(unittest.TestCase):
         self.assertEqual(k.pretty("C-A-Left"), "Ctrl + Alt + ←")
         self.assertEqual(k.pretty("W-e"), "Super + E")
         self.assertEqual(k.pretty("A-F4 x"), "Alt + F4, X")
-        self.assertEqual(w["key:0"].get_label(), "Ctrl + Alt + ←")
+        self.assertEqual(w["key:0"].get_tooltip_text(), "Ctrl + Alt + ←")
         self.assertIn("izquierda", k.describe([("GoToDesktop", {"to": "left"})]))
 
     def test_screens_and_wallpaper_are_one_page(self):
@@ -188,6 +189,63 @@ class Case(unittest.TestCase):
         spin()
         self.assertTrue(app.widgets["displays:apply"].get_sensitive())
         self.assertNotIn("xrandr --output", calls().split("--listmonitors")[-1])
+
+    def look(self, widget):
+        """What a preview paints."""
+        spin()
+        size = widget.get_allocation()
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size.width, size.height)
+        widget.draw(cairo.Context(surface))
+        surface.flush()
+        return bytes(surface.get_data())
+
+    def test_the_pages_show_what_they_set(self):
+        for page in ("appearance", "windows", "desktops", "taskbar", "mouse", "input", "sound", "bluetooth",
+                     "power", "notifications"):
+            with self.subTest(page=page):
+                app.build(page)
+                spin(0.6)
+                self.assertEqual(errors, [])
+                preview = app.widgets["preview"]
+                self.assertGreater(preview.get_allocated_height(), 90)
+                self.assertGreater(len(set(self.look(preview))), 8, "something is painted")
+
+    def changes(self, page, key, function):
+        app.build(page)
+        spin(0.6)
+        before = self.look(app.widgets["preview"])
+        function(app.widgets[key])
+        spin(0.6)
+        self.assertNotEqual(before, self.look(app.widgets["preview"]), key)
+
+    def test_the_previews_follow_the_controls(self):
+        self.changes("windows", "snap/gap", lambda w: w.set_value(60))
+        self.changes("taskbar", "shelf/clock", lambda w: (w.set_text("LUMEN"), w.emit("activate")))
+        self.changes("appearance", "shelf/menuRadius", lambda w: w.set_value(32))
+        self.changes("power", "power:blank-on-ac", lambda w: w.set_value(90))
+        self.changes("sound", "volume:38", lambda w: w.set_value(130))
+
+    def test_clicking_the_drawn_mouse_looks_for_that_button(self):
+        app.build("mouse")
+        spin(0.6)
+        app.widgets["preview"].pick("Right")
+        self.assertEqual(app.widgets["search"].get_text(), "Right")
+
+    def test_a_desktop_card_takes_you_there(self):
+        app.build("desktops")
+        spin(0.6)
+        app.widgets["preview"].pick(1)
+        spin(1)
+        out = subprocess.run(["xprop", "-root", "_NET_CURRENT_DESKTOP"], capture_output=True, text=True).stdout
+        self.assertEqual(out.split()[-1], "1")
+        subprocess.run(["xdotool", "set_desktop", "0"])
+
+    def test_rows_of_programs_have_icons(self):
+        for page in ("startup", "defaults", "shortcuts"):
+            with self.subTest(page=page):
+                app.build(page)
+                spin(0.3)
+                self.assertGreater(app.icons, 0)
 
     def test_sound(self):
         w = self.open("sound")

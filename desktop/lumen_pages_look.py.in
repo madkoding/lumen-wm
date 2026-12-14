@@ -1,8 +1,9 @@
 """Appearance."""
 import os, re
 
-from gi.repository import Gtk, Pango
+from gi.repository import GLib, Gtk, Pango
 
+import lumen_previews as show
 import lumen_system as sysm
 from lumen_ui import CONF, Card, Page, _, box, label
 
@@ -80,6 +81,24 @@ def swatch(colours):
 def appearance(app, page):
     cfg = app.cfg
     themes = sysm.window_themes(THEME_DIRS)
+    picom = sysm.Picom(PICOM)
+
+    def paint(cr, w, h, colours):
+        name = cfg.get("theme/name")
+
+        def number(path, default):
+            word = cfg.get(path)
+            return int(word) if word.isdigit() else default
+
+        show.window_and_menu(cr, w, h, colours, {
+            "colours": themes.get(name), "title": name,
+            "radius": int(picom.get("corner-radius", "0") or 0) if picom.exists() else 0,
+            "shadow": picom.get("shadow") == "true", "shadow_size": int(picom.get("shadow-radius", "12") or 12),
+            "border": sysm.border_width(THEME_DIRS, name), "buttons": cfg.get("theme/titleLayout", "NLIMC"),
+            "menu_radius": number("shelf/menuRadius", 12), "menu_padding": number("shelf/menuPadding", 8),
+            "entries": [_("Terminal"), _("Files"), _("Web browser"), _("Log out")]})
+
+    show.show(app, page, 210, paint)
     now = cfg.get("theme/name")
     card = Card(page, _("Window theme"))
     flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=5, column_spacing=6,
@@ -88,6 +107,7 @@ def appearance(app, page):
 
     def choose(name):
         cfg.set("theme/name", name)
+        GLib.idle_add(app.repaint)
         for n, b in buttons.items():
             (b.get_style_context().add_class if n == name else b.get_style_context().remove_class)("chosen")
 
@@ -101,7 +121,6 @@ def appearance(app, page):
     card.add_wide(flow)
 
     card = Card(page, _("Window frames"))
-    picom = sysm.Picom(PICOM)
     if picom.exists():
         card.row(_("Rounded corners"), app.slider("picom:corner-radius", int(picom.get("corner-radius", "0") or 0),
                                                   0, 30, lambda v: picom.set("corner-radius", v)))

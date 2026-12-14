@@ -4,6 +4,7 @@ import os, threading
 
 from gi.repository import Gdk, Gio, GLib, Gtk
 
+import lumen_previews as show
 import lumen_system as sysm
 from lumen_config import Stale
 from lumen_pages_look import xf_get, xf_set
@@ -39,11 +40,23 @@ def input_devices(app, page):
         for device in devices:
             xf_set("pointers", "/%s/%s" % (device, name), kind, value)
 
+    query_now = dict(line.split(":", 1)
+                     for line in (sysm.run(["setxkbmap", "-query"]) or "").splitlines() if ":" in line)
+    state = {"layout": query_now.get("layout", "").strip(), "left": saved("RightHanded", "true") == "false",
+             "speed": number(saved("Acceleration", "5"), 5)}
+    show.show(app, page, 180, lambda cr, w, h, c: show.keyboard(cr, w, h, c, state["layout"], state["left"],
+                                                                state["speed"]))
     card = Card(page, _("Mouse and touchpad"))
-    card.row(_("Pointer speed"), app.slider("pointer:speed", number(saved("Acceleration", "5"), 5), 0, 10,
-                                            lambda v: all_devices("Acceleration", "double", v), step=0.5))
-    card.row(_("Left-handed"), app.switch("pointer:left", saved("RightHanded", "true") == "false",
-                                          lambda v: all_devices("RightHanded", "bool", not v)))
+    def speed(v):
+        state["speed"] = v
+        all_devices("Acceleration", "double", v)
+
+    def left(v):
+        state["left"] = v
+        all_devices("RightHanded", "bool", not v)
+
+    card.row(_("Pointer speed"), app.slider("pointer:speed", state["speed"], 0, 10, speed, step=0.5))
+    card.row(_("Left-handed"), app.switch("pointer:left", state["left"], left))
     dbl = int(number(xf_get("xsettings", "/Net/DoubleClickTime", "400"), 400))
     card.row(_("Double click time in applications (ms)"), app.number(
         "pointer:double", dbl, 100, 2000, lambda v: xf_set("xsettings", "/Net/DoubleClickTime", "int", v)))
@@ -54,6 +67,7 @@ def input_devices(app, page):
     query = dict(line.split(":", 1) for line in (sysm.run(["setxkbmap", "-query"]) or "").splitlines() if ":" in line)
 
     def layout(value):
+        state["layout"] = value
         xf_set("keyboard-layout", "/Default/XkbDisable", "bool", False)
         xf_set("keyboard-layout", "/Default/XkbLayout", "string", value)
         sysm.run(["setxkbmap", "-layout", value])
@@ -69,6 +83,8 @@ def input_devices(app, page):
     card.row(_("Wait before a key repeats (ms)"), app.number("keyboard:delay", delay, 100, 2000,
                                                              lambda v: repeat("Delay", v)))
     card.row(_("Repeats per second"), app.number("keyboard:rate", rate, 1, 100, lambda v: repeat("Rate", v)))
+    tryout = Gtk.Entry(placeholder_text=_("Type here to try the keyboard"), width_chars=28)
+    card.row(_("Try it"), tryout)
     card.row(_("Num Lock on at start"), app.switch(
         "keyboard:numlock", xf_get("keyboards", "/Default/Numlock") == "true",
         lambda v: xf_set("keyboards", "/Default/Numlock", "bool", v)))
@@ -85,6 +101,12 @@ def sound(app, page):
         sysm.run(["wpctl", "set-default", str(ident)])
         app.refresh()
 
+    def chosen_first(streams):
+        return [(s.name, s.volume, s.muted) for s in sorted(streams, key=lambda s: not s.default)]
+
+    show.show(app, page, 150, lambda cr, w, h, c: show.sound(cr, w, h, c, chosen_first(sinks),
+                                                             chosen_first(sources)))
+
     for title, streams, kind in ((_("Output"), sinks, "sink"), (_("Input"), sources, "source")):
         card = Card(page, title)
         if not streams:
@@ -93,11 +115,18 @@ def sound(app, page):
         chosen = next((s.id for s in streams if s.default), streams[0].id)
         card.row(_("Device"), app.combo(kind, [(str(s.id), s.name) for s in streams], str(chosen), default))
         for s in streams:
-            volume = app.slider("volume:%d" % s.id, int(round(s.volume * 100)), 0, 150, lambda v, i=s.id: sysm.run(
-                ["wpctl", "set-volume", str(i), "%.2f" % (v / 100)]))
-            mute = app.switch("sound:%d" % s.id, not s.muted, lambda on, i=s.id: sysm.run(
-                ["wpctl", "set-mute", str(i), "0" if on else "1"]))
-            card.row(s.name, box(volume, mute, spacing=12))
+            def level(v, s=s):
+                s.volume = v / 100
+                sysm.run(["wpctl", "set-volume", str(s.id), "%.2f" % (v / 100)])
+
+            def heard(on, s=s):
+                s.muted = not on
+                sysm.run(["wpctl", "set-mute", str(s.id), "0" if on else "1"])
+
+            volume = app.slider("volume:%d" % s.id, int(round(s.volume * 100)), 0, 150, level)
+            mute = app.switch("sound:%d" % s.id, not s.muted, heard)
+            card.row(s.name, box(volume, mute, spacing=12),
+                     icon=app.image("audio-speakers" if kind == "sink" else "audio-input-microphone", 24))
 
 
 # ---- Bluetooth
@@ -114,6 +143,8 @@ def bluetooth(app, page):
     def bt(*args, timeout=15):
         return sysm.run(["bluetoothctl", *args], timeout)
 
+    found_now = {"on": False, "devices": []}
+    show.show(app, page, 200, lambda cr, w, h, c: show.bluetooth(cr, w, h, c, found_now["on"], found_now["devices"]))
     status = label("", "hint", wrap=True)
     # bluetoothctl waits when the service is not answering: ask away from the window
     here = app.widgets
@@ -146,14 +177,17 @@ def bluetooth(app, page):
     def fill(found):
         if app.widgets is not here:     # another page by now
             return False
-        show, known = found
+        show_, known = found
         waiting.destroy()
-        if show is None:
+        if show_ is None:
             holder.pack_start(label(_("Bluetooth is not answering."), "note", wrap=True), False, False, 0)
             holder.show_all()
             return False
+        found_now["on"] = sysm.parse_info(show_).get("Powered") == "yes"
+        found_now["devices"] = [(n, i.get("Icon", "bluetooth"), i.get("Connected") == "yes") for a, n, i in known]
+        app.repaint()
         card = Card(holder, _("Bluetooth"))
-        card.row(_("On"), app.switch("bt:power", sysm.parse_info(show).get("Powered") == "yes",
+        card.row(_("On"), app.switch("bt:power", found_now["on"],
                                      lambda v: then(_("Switching…"), ("power", "on" if v else "off"))))
         card.row(_("Look for new devices"), app.button(
             "bt:scan", _("Search (10 s)"),
@@ -175,7 +209,7 @@ def bluetooth(app, page):
                     app.button("bt:forget:" + address, _("Forget"),
                                lambda a=address: then(_("One moment…"), ("remove", a))))
                 state = _("Connected") if on else _("Paired")
-            card.row(name, buttons, state)
+            card.row(name, buttons, state, icon=app.image(info.get("Icon", "bluetooth"), 24))
         holder.show_all()
         return False
 
@@ -190,11 +224,21 @@ def power(app, page):
     if not app.need(page, "xfconf-query"):
         return
     base = "/xfce4-power-manager/"
+    now = {}
+    stages = (("blank-on-ac", 10, _("Black screen"), "video-display-symbolic"),
+              ("dpms-on-ac-sleep", 15, _("Monitors sleep"), "weather-clear-night-symbolic"),
+              ("dpms-on-ac-off", 30, _("Monitors off"), "system-shutdown-symbolic"),
+              ("inactivity-on-ac", 0, _("Suspend"), "media-playback-pause-symbolic"))
+    for prop, default, _text, _icon in stages:
+        now[prop] = int(number(xf_get("xfce4-power-manager", base + prop, str(default)), default))
+    show.show(app, page, 160, lambda cr, w, h, c: show.power(cr, w, h, c, [(t, now[p], i) for p, d, t, i in stages]))
 
     def minutes(prop, default, text, card):
-        value = int(number(xf_get("xfce4-power-manager", base + prop, str(default)), default))
-        card.row(text, app.number("power:" + prop, value, 0, 240,
-                                  lambda v: xf_set("xfce4-power-manager", base + prop, "int", v)))
+        def take(v):
+            now[prop] = v
+            xf_set("xfce4-power-manager", base + prop, "int", v)
+
+        card.row(text, app.number("power:" + prop, now[prop], 0, 240, take))
 
     card = Card(page, _("Screen (minutes, 0 = never)"))
     minutes("blank-on-ac", 10, _("Blank the screen after"), card)
@@ -219,9 +263,17 @@ def notifications(app, page):
         return
     state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
     quiet = '"dnd": true' in sysm._read(state + "/lumen-notify.json")
+    state_now = {"quiet": quiet}
+    show.show(app, page, 180, lambda cr, w, h, c: show.notification(
+        cr, w, h, c, state_now["quiet"], _("Lumen Settings"), _("This is how a notification looks."),
+        _("Do not disturb")))
+
+    def disturb(v):
+        state_now["quiet"] = v
+        sysm.run(["lumen-notify", "--dnd", "on" if v else "off"])
+
     card = Card(page, _("Notifications"))
-    card.row(_("Do not disturb"), app.switch("notify:dnd", quiet,
-                                             lambda v: sysm.run(["lumen-notify", "--dnd", "on" if v else "off"])),
+    card.row(_("Do not disturb"), app.switch("notify:dnd", quiet, disturb),
              _("Only urgent ones show; the rest wait on the list"))
     card.row(_("Mark applications with notifications on the taskbar"),
              app.cfg_switch("shelf/notifications", app.cfg.flag("shelf/enabled")))
@@ -237,7 +289,8 @@ def startup(app, page):
     card = Card(page, _("Programs that start on their own"))
     for entry in sysm.autostart_entries(dirs):
         card.row(entry.name, app.switch("start:" + entry.file, entry.enabled,
-                                        lambda v, e=entry: sysm.set_autostart(e, v, mine)), entry.comment or None)
+                                        lambda v, e=entry: sysm.set_autostart(e, v, mine)), entry.comment or None,
+                 icon=app.image(entry.icon or "application-x-executable"))
 
     path = CONF + "/lumen/autostart"
     card = Card(page, _("Lumen's start script"))
@@ -279,7 +332,8 @@ def defaults(app, page):
         options = [(k, a.get_display_name()) for k, a in apps.items()]
         if not current:
             options.insert(0, ("", "—"))
-        card.row(text, app.combo("default:%d" % i, options, current, choose))
+        card.row(text, app.combo("default:%d" % i, options, current, choose),
+                 icon=app.image(now.get_icon() if now and now.get_icon() else "application-x-executable"))
 
 
 # ---- the file itself

@@ -1,6 +1,7 @@
 """Keyboard shortcuts, mouse actions and rules for applications."""
-from gi.repository import Gdk, Gtk
+from gi.repository import Gdk, Gio, Gtk
 
+import lumen_previews as show
 from lumen_ui import Card, Page, _, box, label, plain
 
 # the actions offered by name; each with the one value it needs, if any
@@ -159,6 +160,51 @@ def filtered(page, rows):
     return search
 
 
+GROUPS = [(_("Windows"), "preferences-system-windows", ("Close", "Iconify", "ToggleMaximize", "Maximize",
+           "Unmaximize", "ToggleFullscreen", "ToggleShade", "ToggleDecorations", "ToggleOmnipresent",
+           "ToggleAlwaysOnTop", "Raise", "Lower", "Focus", "Move", "Resize", "NextWindow", "PreviousWindow",
+           "ShowMenu")),
+          (_("Desktops"), "preferences-desktop-workspaces", ("GoToDesktop", "SendToDesktop", "ToggleShowDesktop")),
+          (_("Programs"), "system-run", ("Execute",)),
+          (_("Other"), "preferences-other", ())]
+SYMBOLS = {"Close": "window-close", "Iconify": "window-minimize", "ToggleMaximize": "window-maximize",
+           "Maximize": "window-maximize", "ToggleFullscreen": "view-fullscreen", "ShowMenu": "open-menu",
+           "GoToDesktop": "preferences-desktop-workspaces", "SendToDesktop": "go-jump",
+           "ToggleShowDesktop": "user-desktop", "NextWindow": "go-next", "PreviousWindow": "go-previous",
+           "Reconfigure": "view-refresh", "Restart": "view-refresh", "Exit": "system-log-out",
+           "Move": "transform-move", "Resize": "view-fullscreen"}
+
+
+def group_of(actions):
+    name = actions[0][0] if actions else ""
+    return next((i for i, (_t, _i, names) in enumerate(GROUPS) if name in names), len(GROUPS) - 1)
+
+
+def icon_of(actions):
+    """The program's own icon for a command; a symbol for the rest."""
+    if not actions:
+        return "preferences-other"
+    name, params = actions[0]
+    if name == "Execute":
+        program = (params.get("command", "").split() or [""])[0].rsplit("/", 1)[-1]
+        for info in Gio.AppInfo.get_all():
+            if program and (info.get_executable() or "").rsplit("/", 1)[-1] == program and info.get_icon():
+                return info.get_icon()
+        return program or "system-run"
+    return SYMBOLS.get(name, "preferences-system-windows")
+
+
+def keycaps(keys):
+    """The keys, drawn as keys."""
+    line = Gtk.Box(spacing=4)
+    for n, step in enumerate(pretty(keys).split(", ")):
+        if n:
+            line.pack_start(label("›", "hint"), False, False, 0)
+        for key in step.split(" + "):
+            line.pack_start(label(key, "keycap"), False, False, 0)
+    return line
+
+
 class Shortcuts:
     def __init__(self, app, page):
         self.app = app
@@ -166,14 +212,22 @@ class Shortcuts:
         rows = []
         app.widgets["search"] = filtered(page, rows)
         page.pack_start(box(app.button("keys:add", _("New shortcut…"), self.add, suggested=True)), False, False, 0)
-        card = Card(page)
-        for i, bind in enumerate(cfg.keybinds()):
-            buttons = box(app.button("key:%d" % i, pretty(bind.key), lambda i=i: self.rekey(i)),
-                          app.button("act:%d" % i, _("Action…"), lambda i=i: self.act(i)),
-                          app.button("del:%d" % i, "✕", lambda i=i: self.remove(i)), spacing=4)
-            text = describe(bind.actions)
-            card.row(text, buttons)
-            rows.append((buttons.get_parent(), plain(bind.key + " " + pretty(bind.key) + " " + text)))
+        binds = list(enumerate(cfg.keybinds()))
+        for number, (title, symbol, _names) in enumerate(GROUPS):
+            members = [(i, b) for i, b in binds if group_of(b.actions) == number]
+            if not members:
+                continue
+            card = Card(page, title)
+            for i, bind in members:
+                keys = app.button("key:%d" % i, None, lambda i=i: self.rekey(i))
+                keys.add(keycaps(bind.key))
+                keys.set_tooltip_text(pretty(bind.key))
+                keys.get_style_context().add_class("keys")
+                buttons = box(keys, app.button("act:%d" % i, _("Action…"), lambda i=i: self.act(i)),
+                              app.button("del:%d" % i, "✕", lambda i=i: self.remove(i)), spacing=6)
+                text = describe(bind.actions)
+                card.row(text, buttons, icon=app.image(icon_of(bind.actions), 24))
+                rows.append((buttons.get_parent(), plain(bind.key + " " + pretty(bind.key) + " " + text)))
 
     def used_by(self, keys, but=None):
         return next((b for b in self.app.cfg.keybinds() if b.key == keys and (but is None or b.node is not but)), None)
@@ -231,6 +285,22 @@ EVENTS = [("Press", _("press")), ("Click", _("click")), ("DoubleClick", _("doubl
 
 def mouse(app, page):
     cfg = app.cfg
+
+    def does(button):
+        found = [b for b in cfg.mousebinds() if b.button == button and b.context == "Titlebar"]
+        found = [b for b in found if b.event != "Press"] or found     # a press says it, if nothing else does
+        return "; ".join("%s: %s" % (dict(EVENTS).get(b.event, b.event), describe(b.actions))
+                         for b in found) or "—"
+
+    def paint(cr, w, h, colours):
+        return show.mouse(cr, w, h, colours, {b: (t, does(b)) for b, t in (
+            ("Left", _("Left, on a title bar")), ("Right", _("Right, on a title bar")),
+            ("Middle", _("Wheel, on a title bar")))})
+
+    def look_for(button):
+        app.widgets["search"].set_text(button)
+
+    show.show(app, page, 190, paint, look_for)
     card = Card(page, _("Timing"))
     card.row(_("Double click time (ms)"), app.cfg_number("mouse/doubleClickTime", 500, 100, 2000))
     card.row(_("Pixels before a drag starts"), app.cfg_number("mouse/dragThreshold", 1, 0, 100))
@@ -336,12 +406,22 @@ def rules(app, page):
         cfg.remove_rule(i)
         app.refresh()
 
+    def icon_for(rule):
+        want = (rule.get("class") or rule.get("name") or "").lower().strip("*")
+        for info in Gio.AppInfo.get_all():
+            cls = info.get_startup_wm_class() if hasattr(info, "get_startup_wm_class") else None
+            ident = (info.get_id() or "").lower()
+            if want and ((cls or "").lower() == want or want in ident) and info.get_icon():
+                return info.get_icon()
+        return want or "preferences-other"
+
     card = Card(page, _("How chosen applications open"))
     for i, rule in enumerate(cfg.rules()):
         title = rule.get("class") or rule.get("name") or rule.get("title") or "?"
         does = ", ".join("%s: %s" % (t, rule[k]) for k, t, o in CHOICES if rule.get(k))
         card.row(title, box(app.button("rule:%d" % i, _("Edit…"), lambda i=i: edit(i)),
-                            app.button("rdel:%d" % i, "✕", lambda i=i: remove(i)), spacing=4), does or None)
+                            app.button("rdel:%d" % i, "✕", lambda i=i: remove(i)), spacing=4), does or None,
+                 icon=app.image(icon_for(rule)))
     card.row("", app.button("rules:add", _("New rule…"), lambda: edit(len(cfg.rules())), suggested=True))
 
 

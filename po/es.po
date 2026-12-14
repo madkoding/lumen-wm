@@ -1732,3 +1732,42 @@ msgstr "Añadir una imagen…"
 
 msgid "Remove from the collection"
 msgstr "Quitar de la colección"
+
+msgid "Terminal"
+msgstr "Terminal"
+
+msgid "Files"
+msgstr "Archivos"
+
+msgid "Space between windows"
+msgstr "Separación entre ventanas"
+
+msgid "Snap layouts"
+msgstr "Distribuciones"
+
+msgid "Programs"
+msgstr "Programas"
+
+msgid "Left, on a title bar"
+msgstr "Izquierdo, en la barra de título"
+
+msgid "Right, on a title bar"
+msgstr "Derecho, en la barra de título"
+
+msgid "Wheel, on a title bar"
+msgstr "Rueda, en la barra de título"
+
+msgid "Type here to try the keyboard"
+msgstr "Escribe aquí para probar el teclado"
+
+msgid "Try it"
+msgstr "Pruébalo"
+
+msgid "Black screen"
+msgstr "Pantalla en negro"
+
+msgid "Monitors sleep"
+msgstr "Monitores en reposo"
+
+msgid "Monitors off"
+msgstr "Monitores apagados"

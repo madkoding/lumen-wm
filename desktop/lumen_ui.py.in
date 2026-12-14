@@ -5,7 +5,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("PangoCairo", "1.0")
-from gi.repository import Gdk, GLib, Gtk, Pango
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
 
 from lumen_system import have, run
 from lumen_theme import theme
@@ -47,6 +47,10 @@ window.settings, .settings .page, .settings .page viewport { background: %(bg)s;
   min-width: 24px; min-height: 24px; margin: 4px; }
 .settings button.remove label { color: #fff; }
 .settings button.remove:hover { background: #c0392b; }
+.settings .keycap { background: alpha(%(fg)s,.12); border: 1px solid alpha(%(fg)s,.18); border-bottom-width: 3px;
+  border-radius: 6px; padding: 1px 8px; font-weight: bold; }
+.settings button.keys { background: none; border: 1px solid transparent; padding: 2px 4px; }
+.settings button.keys:hover { border-color: %(accent)s; }
 .settings combobox button { padding: 2px 10px; }
 .settings switch { background: alpha(%(fg)s,.14); border: none; border-radius: 14px; box-shadow: none; }
 .settings switch:checked { background: %(accent)s; }
@@ -82,6 +86,21 @@ def box(*children, vertical=False, spacing=8):
     return b
 
 
+def icon_pixbuf(icon, size):
+    theme_ = Gtk.IconTheme.get_default()
+    try:
+        if icon is None or icon == "":
+            return None
+        if not isinstance(icon, str):
+            info = theme_.lookup_by_gicon(icon, size, Gtk.IconLookupFlags.FORCE_SIZE)
+            return info.load_icon() if info else None
+        if os.path.isabs(icon):
+            return GdkPixbuf.Pixbuf.new_from_file_at_size(icon, size, size)
+        return theme_.load_icon(icon, size, Gtk.IconLookupFlags.FORCE_SIZE)
+    except GLib.Error:
+        return None
+
+
 class Card(Gtk.Box):
     """A group of rows under a title."""
 
@@ -102,8 +121,11 @@ class Card(Gtk.Box):
         self.rows.pack_start(widget, False, False, 0)
         return widget
 
-    def row(self, text, widget=None, hint=None):
+    def row(self, text, widget=None, hint=None, icon=None):
         line = Gtk.Box(spacing=16)
+        if icon is not None:
+            icon.set_valign(Gtk.Align.CENTER)
+            line.pack_start(icon, False, False, 0)
         words = box(label(text, wrap=True), vertical=True, spacing=2)
         if hint:
             words.pack_start(label(hint, "hint", wrap=True), False, False, 0)
@@ -128,6 +150,7 @@ class App:
         self.pages = {p.id: p for p in pages}
         self.widgets, self.failed, self.current, self.page_id = {}, {}, None, None
         self.waiting = {}
+        self.previews, self.icons = [], 0
         self.reconfigure = None
 
         self.css = Gtk.CssProvider()
@@ -222,6 +245,7 @@ class App:
         self.flush()
         page = self.pages[ident]
         self.page_id, self.widgets, self.current = ident, {}, None
+        self.previews, self.icons = [], 0
         for child in self.holder.get_children():
             child.destroy()
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -238,6 +262,28 @@ class App:
                                False, False, 0)
         self.holder.add(content)
         self.holder.show_all()
+
+    def repaint(self):
+        """The previews show how things are now."""
+        for preview in self.previews:
+            preview.queue_draw()
+        return False
+
+    def followed(self, changed):
+        """changed, and then the previews painted again."""
+        def take(*value):
+            result = changed(*value)
+            GLib.idle_add(self.repaint)
+            return result
+        return take
+
+    def image(self, icon, size=28):
+        """An application's icon: a name, a file, or a Gio.Icon."""
+        self.icons += 1
+        pix = icon_pixbuf(icon, size) or icon_pixbuf("application-x-executable", size)
+        w = Gtk.Image.new_from_pixbuf(pix) if pix else Gtk.Image()
+        w.set_size_request(size, size)
+        return w
 
     def refresh(self):
         GLib.idle_add(lambda: self.build(self.page_id) and False)
@@ -308,11 +354,13 @@ class App:
         return widget
 
     def switch(self, key, value, changed):
+        changed = self.followed(changed)
         w = Gtk.Switch(active=bool(value))
         w.connect("notify::active", lambda s, p: changed(s.get_active()))
         return self.remember(key, w)
 
     def slider(self, key, value, low, high, changed, step=1):
+        changed = self.followed(changed)
         w = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, step)
         w.set_size_request(220, -1)
         w.set_value_pos(Gtk.PositionType.LEFT)
@@ -324,6 +372,7 @@ class App:
         return self.remember(key, w)
 
     def number(self, key, value, low, high, changed):
+        changed = self.followed(changed)
         w = Gtk.SpinButton.new_with_range(low, high, 1)
         w.set_value(value)
         w.connect("value-changed", lambda s: self.later(key or id(s), lambda v=s.get_value_as_int(): changed(v)))
@@ -332,6 +381,7 @@ class App:
 
     def combo(self, key, options, value, changed):
         """options: (id, label). A value that is not among them is kept."""
+        changed = self.followed(changed)
         w = Gtk.ComboBoxText()
         ids = [i for i, t in options]
         if value not in ids:
@@ -348,6 +398,7 @@ class App:
 
     def entry(self, key, value, changed, width=22):
         """Taken on Enter or on leaving it."""
+        changed = self.followed(changed)
         w = Gtk.Entry(text=value, width_chars=width)
         taken = [value]
 

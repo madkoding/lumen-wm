@@ -6,6 +6,7 @@ import cairo
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango, PangoCairo
 
 import lumen_system as sysm
+from lumen_previews import rgb, rounded
 from lumen_theme import theme
 from lumen_ui import CONF, Card, Page, _, box, label
 
@@ -36,17 +37,6 @@ def picture(path, width, height):
         return _loaded[key]
     except (GLib.Error, OSError, TypeError, ZeroDivisionError):
         return None
-
-
-def rgb(colour):
-    return [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
-
-
-def rounded(cr, x, y, w, h, r):
-    cr.new_sub_path()
-    for cx, cy, a in ((x + w - r, y + r, -1), (x + w - r, y + h - r, 0), (x + r, y + h - r, 1), (x + r, y + r, 2)):
-        cr.arc(cx, cy, r, a * 1.5708, (a + 1) * 1.5708)
-    cr.close_path()
 
 
 def words(cr, text, size, x, y, width, bold=False):

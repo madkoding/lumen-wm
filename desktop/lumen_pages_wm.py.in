@@ -1,13 +1,22 @@
 """Windows, desktops and the taskbar."""
 import os
 
-from gi.repository import Gio, GLib, Gtk
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 
+import lumen_previews as show
 import lumen_system as sysm
 from lumen_ui import CONF, Card, Page, _, box, label
 
 
 def windows(app, page):
+    cfg = app.cfg
+
+    def paint(cr, w, h, colours):
+        gap = cfg.get("snap/gap", "8")
+        show.snap(cr, w, h, colours, int(gap) if gap.isdigit() else 8, cfg.flag("snap/enabled", True),
+                  _("Space between windows"), _("Snap layouts"))
+
+    show.show(app, page, 190, paint)
     card = Card(page, _("Snap layouts and spacing"))
     card.row(_("Offer layouts when a window is dragged to the top"), app.cfg_switch("snap/enabled", True))
     card.row(_("Space around maximized and snapped windows"), app.cfg_number("snap/gap", 8, 0, 64, slider=True))
@@ -66,6 +75,36 @@ def desktops(app, page):
     card.row(_("Time the desktop's name shows when switching (ms)"),
              app.cfg_number("desktops/popupTime", 875, 0, 5000))
 
+    def open_windows():
+        """desktop -> the windows on it, from wmctrl."""
+        found = {}
+        for line in (sysm.run(["wmctrl", "-lG"]) or "").splitlines():
+            part = line.split(None, 7)
+            if len(part) >= 6 and part[1].isdigit():
+                found.setdefault(int(part[1]), []).append(tuple(int(v) for v in part[2:6]))
+        return found
+
+    screen = Gdk.Screen.get_default()
+    size = (screen.get_width(), screen.get_height())
+    windows_by_desk = open_windows()
+    current = [0]
+    word = (sysm.run(["xprop", "-root", "_NET_CURRENT_DESKTOP"]) or "0").split()[-1]
+    current[0] = int(word) if word.isdigit() else 0
+
+    def paint(cr, w, h, colours):
+        names = cfg.names()
+        cards = [((names[i] if i < len(names) and names[i] else _("desktop %d") % (i + 1)),
+                  windows_by_desk.get(i, [])) for i in range(count)]
+        return show.desktops(cr, w, h, colours, cards, current[0], size)
+
+    def go(index):
+        sysm.run(["xdotool", "set_desktop", str(index)] if sysm.have("xdotool")
+                 else ["wmctrl", "-s", str(index)])
+        current[0] = index
+        app.repaint()
+
+    show.show(app, page, 150, paint, go)
+    page.reorder_child(app.widgets["preview"], 1)
     names = cfg.names()
     card = Card(page, _("Names"))
     for i in range(count):
@@ -153,7 +192,8 @@ def record_editor(app, page, title, store, fields, new=None, key=None):
             app.button(None, "↓", lambda i=i: change(lambda r: move(r, i, 1))),
             app.button("%s:edit:%d" % (key, i), _("Edit…"), lambda i=i: edit(i)),
             app.button("%s:remove:%d" % (key, i), "✕", lambda i=i: change(lambda r: r.pop(i))), spacing=4)
-        card.row(record.get("name", ""), buttons, record.get("command", ""))
+        card.row(record.get("name", ""), buttons, record.get("command", ""),
+                 icon=app.image(record.get("icon", "")) if "icon" in dict(fields) else None)
 
     def add():
         record = new() if new else {f: "" for f, t in fields}
@@ -165,9 +205,40 @@ def record_editor(app, page, title, store, fields, new=None, key=None):
     card.row("", app.button(key + ":add", _("Add…"), add, suggested=True))
 
 
+def wallpaper_behind(width, height):
+    """The bottom of the main screen's picture, to draw the taskbar on."""
+    saved = sysm.parse_wallpapers(sysm._read(CONF + "/nitrogen/bg-saved.cfg"))
+    if 0 not in saved:
+        return None
+    try:
+        pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(saved[0][0], width, -1, True)
+        if pix.get_height() < height:
+            return None
+        return pix.new_subpixbuf(0, pix.get_height() - height, pix.get_width(), height).copy()
+    except GLib.Error:
+        return None
+
+
 def taskbar(app, page):
     cfg = app.cfg
     on = cfg.flag("shelf/enabled")
+    behind = {}
+
+    def paint(cr, w, h, colours):
+        if w not in behind:
+            behind[w] = wallpaper_behind(w, h)
+        now = GLib.DateTime.new_now_local()
+        word = cfg.get("shelf/opacity", "100")
+        show.taskbar(cr, w, h, colours, {
+            "on": cfg.flag("shelf/enabled"), "picture": behind[w], "material": cfg.get("shelf/material", "theme"),
+            "opacity": int(word) if word.isdigit() else 100,
+            "body": cfg.get("shelf/colors/body"), "text": cfg.get("shelf/colors/text"),
+            "accent": cfg.get("shelf/colors/accent"), "tray": cfg.flag("shelf/tray", cfg.flag("shelf/enabled")),
+            "pins": [(p.get("name", ""), p.get("icon", "")) for p in pin_store(app)[0]()],
+            "clock": now.format(cfg.get("shelf/clock", "%H:%M")) or "",
+            "date": now.format(cfg.get("shelf/date", "%a %-d %b")) or ""})
+
+    show.show(app, page, 130, paint)
 
     card = Card(page, _("Taskbar"))
     card.row(_("Show the taskbar"), app.cfg_switch("shelf/enabled"))
