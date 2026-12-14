@@ -69,6 +69,9 @@ static GSList *struts_right = NULL;
 static GSList *struts_bottom = NULL;
 /*! The backend's reserved edges, copied */
 static StrutPartial *reserved_struts = NULL;
+/* the shelf's room as a strut, and the monitor it is at the bottom of */
+static StrutPartial shelf_edge;
+static Rect shelf_area;
 
 static ObPagerPopup **desktop_popup;
 static guint         desktop_popup_timer = 0;
@@ -1153,9 +1156,6 @@ void screen_update_areas(void)
     if (dock_strut.bottom)
         ADD_STRUT_TO_LIST(struts_bottom, DESKTOP_ALL, &dock_strut);
 
-    if (shelf_strut.bottom)
-        ADD_STRUT_TO_LIST(struts_bottom, DESKTOP_ALL, &shelf_strut);
-
     /* what the backend keeps for things it doesn't hand to the core
        (layer-shell bars on Wayland); a copy, as the lists clamp them */
     {
@@ -1195,6 +1195,19 @@ void screen_update_areas(void)
                     monitor_area[screen_num_monitors].height / 2);
     VALIDATE_STRUTS(struts_bottom, bottom,
                     monitor_area[screen_num_monitors].height / 2);
+
+    /* a strut is measured from the bottom of all the monitors, and the shelf
+       keeps its room at the bottom of its own.  added after the clamping
+       above, as it is right however much taller the others are */
+    if (shelf_strut.bottom) {
+        shelf_area = *screen_physical_area_primary(FALSE);
+        STRUT_PARTIAL_SET(shelf_edge, 0, 0, 0,
+                          RECT_BOTTOM(monitor_area[screen_num_monitors]) -
+                          RECT_BOTTOM(shelf_area) + shelf_strut.bottom,
+                          0, 0, 0, 0, 0, 0,
+                          shelf_area.x, RECT_RIGHT(shelf_area));
+        ADD_STRUT_TO_LIST(struts_bottom, DESKTOP_ALL, &shelf_edge);
+    }
 
     dims = g_new(Rect, screen_num_desktops);
     for (i = 0; i < screen_num_desktops; ++i) {
@@ -1265,7 +1278,8 @@ Rect* screen_area_all_monitors(guint desktop)
      RECT_TOP(monitor_area[i]) + s->top > RECT_TOP(*search))
 #define STRUT_BOTTOM_IGNORE(s, us, search) \
     (head == SCREEN_AREA_ALL_MONITORS && us && \
-     RECT_BOTTOM(monitor_area[i]) - s->bottom < RECT_BOTTOM(*search))
+     RECT_BOTTOM(monitor_area[screen_num_monitors]) - s->bottom < \
+     RECT_BOTTOM(*search))
 
 Rect* screen_area(guint desktop, guint head, Rect *search)
 {
@@ -1357,7 +1371,11 @@ Rect* screen_area(guint desktop, guint head, Rect *search)
                 ObScreenStrut *s = it->data;
                 if ((s->desktop == d || s->desktop == DESKTOP_ALL) &&
                     STRUT_BOTTOM_IN_SEARCH(s->strut, search) &&
-                    !STRUT_BOTTOM_IGNORE(s->strut, us, search))
+                    !STRUT_BOTTOM_IGNORE(s->strut, us, search) &&
+                    /* the shelf's takes nothing from a monitor below it */
+                    !(s->strut == &shelf_edge &&
+                      head != SCREEN_AREA_ALL_MONITORS &&
+                      !RECT_INTERSECTS_RECT(monitor_area[i], shelf_area)))
                     b = MIN(b, RECT_BOTTOM(monitor_area[screen_num_monitors])
                                - s->strut->bottom);
             }
