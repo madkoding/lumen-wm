@@ -62,4 +62,7 @@ void shelf_notified(const gchar *app, const gchar *entry, const gchar *title);
   was over the shelf and must not be processed any further. */
 gboolean shelf_input(const ObInputEvent *e);
 
+/*! A child of the window manager ended, perhaps one the shelf started */
+void shelf_child_exited(GPid pid, gint status);
+
 #endif

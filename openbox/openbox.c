@@ -461,6 +461,7 @@ gint main(gint argc, gchar **argv)
 
 static void child_exited(GPid pid, gint status, gpointer data)
 {
+    shelf_child_exited(pid, status);
     g_spawn_close_pid(pid);
 }
 
@@ -484,7 +485,12 @@ static void signal_handler(gint signal, gpointer data)
         break;
     case SIGCHLD:
         /* reap children */
-        while (waitpid(-1, NULL, WNOHANG) > 0);
+        {
+            gint status;
+            pid_t pid;
+            while ((pid = waitpid(-1, &status, WNOHANG)) > 0)
+                shelf_child_exited(pid, status);
+        }
         break;
     case SIGTTIN:
     case SIGTTOU:

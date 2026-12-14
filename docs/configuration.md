@@ -82,8 +82,9 @@ You can also list them by hand:
 </pins>
 ```
 
-Clicking a pin opens the app. If it is already open, the click brings it to the front, and a second click
-minimises it.
+Clicking a pin opens the app, and its icon hops until it has a window, for half a minute at most. If it is already open, the click brings it to the front, and a second click
+minimises it. To have another one, right click it and choose **New window**; an application that only runs once
+shows the window it has.
 
 ### Fonts and icons
 

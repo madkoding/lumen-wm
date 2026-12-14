@@ -13,6 +13,7 @@ openbox/menu.c
 openbox/mouse.c
 openbox/openbox.c
 openbox/screen.c
+openbox/shelf.c
 openbox/startupnotify.c
 openbox/translate.c
 openbox/prompt.c
