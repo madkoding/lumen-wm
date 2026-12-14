@@ -32,6 +32,22 @@ Or use your own colours. Fill in any of them and leave the rest empty:
 </colors>
 ```
 
+To see the desktop through the islands, lower their opacity (in percent; it needs a compositor):
+
+```xml
+<opacity>70</opacity>
+```
+
+picom can blur what shows through. Behind each island there is an empty window of class `lumen-backdrop` to aim it
+at, so that nothing else is blurred, not even the islands' shadows. In `picom.conf`, with the `glx` backend:
+
+```
+blur-method = "dual_kawase";
+blur-strength = 6;
+blur-background-exclude = [ "class_g != 'lumen-backdrop'" ];
+corner-radius-rules = [ "16:class_g = 'lumen-backdrop'" ];
+```
+
 If a theme's colour would be hard to read, the shelf picks black or white instead.
 
 The outline Alt-Tab draws around the next window also comes from the theme. Set these in its `themerc`
@@ -214,6 +230,7 @@ Sun|67°|cloud
 <shelf>
   <enabled>yes</enabled>              <!-- off by default -->
   <material>theme</material>          <!-- theme | dark | light -->
+  <opacity>100</opacity>              <!-- of the islands, in percent -->
   <colors>                            <!-- optional #rrggbb; empty keeps the material's -->
     <body></body><text></text><hover></hover><accent></accent>
   </colors>

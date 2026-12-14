@@ -368,6 +368,10 @@ typedef enum {
     OB_CANVAS_DECOR,        /*!< a frame: below and around its client */
     OB_CANVAS_PANEL,        /*!< the shelf and the dock; may reserve an
                               edge */
+    /*! an empty one right behind a part of a panel that draws with
+      transparency: what a compositor blurs there (X11: known by its
+      class, lumen-backdrop) */
+    OB_CANVAS_BACKDROP,
     OB_CANVAS_POPUP,        /*!< focus cycling, popups */
     OB_CANVAS_MENU,         /*!< menus (X11: not override-redirect, as
                               they always were) */

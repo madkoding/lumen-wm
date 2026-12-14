@@ -403,6 +403,7 @@ static struct {
     guint            snap_id;
     cairo_surface_t *bg;         /* what the wallpaper looks like under us */
     GHashTable      *icons;      /* what icon_scaled() drew */
+    ObWindowId       backs[4];   /* behind each island, when it lets see */
     cairo_surface_t *islands;    /* what islands() drew, and for which sizes */
     gint             islands_x[4], islands_w[4];
     const Material  *m;
@@ -1595,6 +1596,7 @@ static cairo_surface_t *islands(const Material *m, gint y)
 {
     const gint xs[4] = { S.dock_x, S.media_x, S.weather_x, S.status_x };
     const gint ws[4] = { S.dock_w, S.media_w, S.weather_w, S.status_w };
+    const gdouble a = S.argb ? config_shelf_opacity / 100.0 : 1.0;
     cairo_t *cr;
     gint i;
 
@@ -1620,8 +1622,14 @@ static cairo_surface_t *islands(const Material *m, gint y)
     for (i = 0; i < 4; ++i) {
         if (!ws[i]) continue;
         rrect(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R);
-        if (m->fill.kind == G_SOLID) set_rgb(cr, m->body, 1);
-        else fill_source(cr, &m->fill, xs[i], y, ws[i], ISLAND_H, 1);
+        if (a < 1) {
+            /* the shadow is not seen through it */
+            cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+            cairo_fill_preserve(cr);
+            cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+        }
+        if (m->fill.kind == G_SOLID) set_rgb(cr, m->body, a);
+        else fill_source(cr, &m->fill, xs[i], y, ws[i], ISLAND_H, a);
         cairo_fill(cr);
         rrect(cr, xs[i] + 0.5, y + 0.5, ws[i] - 1, ISLAND_H - 1,
               ISLAND_R - 0.5);
@@ -1846,19 +1854,40 @@ static void snapshot(void)
     g_free((guint32*)im.data);
 }
 
+/* keep what the compositor blurs right under the islands */
+static void place_backs(void)
+{
+    const gint xs[4] = { S.dock_x, S.media_x, S.weather_x, S.status_x };
+    const gint ws[4] = { S.dock_w, S.media_w, S.weather_w, S.status_w };
+    gint i;
+
+    for (i = 0; i < 4; ++i) {
+        if (!S.backs[i]) continue;
+        if (ws[i])
+            paint_place(S.backs[i], S.wx + xs[i], S.wy + S.island_y, ws[i],
+                        ISLAND_H);
+        ob_backend->canvas_show(S.backs[i], S.shown && ws[i]);
+    }
+}
+
 static void place(void)
 {
     layout();
     paint_place(S.win, S.wx, S.wy, S.ww, S.wh);
+    place_backs();
     shape_input();
 }
 
 /* above every window */
 static void show_raised(void)
 {
-    guintptr w = S.win;
+    guintptr w[5] = { S.win };
+    gint i, n = 1;
 
-    ob_backend->restack(OB_SURFACE_NONE, &w, 1);
+    for (i = 0; i < 4; ++i)
+        if (S.backs[i]) w[n++] = S.backs[i];
+    ob_backend->restack(OB_SURFACE_NONE, w, n);
+    place_backs();
     ob_backend->canvas_show(S.win, TRUE);
 }
 
@@ -1933,6 +1962,7 @@ static gboolean tick(gpointer data)
     if (fs && S.shown) {
         ob_backend->canvas_show(S.win, FALSE);
         S.shown = FALSE;
+        place_backs();
     } else if (!fs && !S.shown) {
         S.shown = TRUE;
         place();
@@ -2220,6 +2250,16 @@ void shelf_startup(gboolean reconfig)
                                            OB_CANVAS_INPUT_CROSSING |
                                            OB_CANVAS_ALPHA);
     S.argb = ob_backend->canvas_has_alpha(S.win);
+    if (S.argb && config_shelf_opacity < 100) {
+        const Rect none = { 0, 0, 0, 0 };
+        gint i;
+        for (i = 0; i < 4; ++i) {
+            S.backs[i] = (ObWindowId)ob_backend->canvas_new(
+                OB_CANVAS_BACKDROP, OB_SURFACE_NONE, OB_CANVAS_ALPHA);
+            ob_backend->canvas_fill(S.backs[i], 0);
+            ob_backend->canvas_set_input(S.backs[i], &none, 0);
+        }
+    }
     load_pin_icons();
     start_feeds();
     if (config_shelf_tray) tray_startup();
@@ -2235,6 +2275,8 @@ void shelf_startup(gboolean reconfig)
 
 void shelf_shutdown(gboolean reconfig)
 {
+    gint i;
+
     if (!S.win) return;
     /* kept when only the configuration is read again: the applications
        would have to register once more */
@@ -2242,6 +2284,8 @@ void shelf_shutdown(gboolean reconfig)
     if (S.tick_id) g_source_remove(S.tick_id);
     if (S.snap_id) g_source_remove(S.snap_id);
     ob_backend->canvas_free(S.win);
+    for (i = 0; i < 4; ++i)
+        if (S.backs[i]) ob_backend->canvas_free(S.backs[i]);
     if (S.bg) cairo_surface_destroy(S.bg);
     if (S.islands) cairo_surface_destroy(S.islands);
     if (S.icons) g_hash_table_destroy(S.icons);

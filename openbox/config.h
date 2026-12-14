@@ -150,6 +150,8 @@ extern gchar   *config_shelf_color_text;
 extern gchar   *config_shelf_color_hover;
 extern gchar   *config_shelf_color_accent;
 extern gchar   *config_shelf_font;
+/*! How opaque the islands are, in percent */
+extern gint     config_shelf_opacity;
 /*! What the shelf's clock says, as strftime formats */
 extern gchar   *config_shelf_clock;
 extern gchar   *config_shelf_date;
