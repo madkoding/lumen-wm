@@ -1105,9 +1105,10 @@ static gchar *shelf_string(xmlNodePtr node, const gchar *name)
 #define SHELF_VOLUME_TOGGLE \
     "if " SHELF_HAS_WPCTL "; then wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle; " \
     "else pactl set-sink-mute @DEFAULT_SINK@ toggle; fi"
+/* LC_ALL=C: where the decimal mark is a comma, mawk reads "0.40" as 0 */
 #define SHELF_VOLUME_LEVEL \
     "if " SHELF_HAS_WPCTL "; then wpctl get-volume @DEFAULT_AUDIO_SINK@ | " \
-    "awk '{ printf \"%d\", $2 * 100 + 0.5 }'; " \
+    "LC_ALL=C awk '{ printf \"%d\", $2 * 100 + 0.5 }'; " \
     "else pactl get-sink-volume @DEFAULT_SINK@ | grep -o '[0-9]*%' | " \
     "head -n1 | tr -d %; fi"
 
