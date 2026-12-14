@@ -8,9 +8,9 @@ project('lumen-wm', 'c',
 # bump micro and interface/binary age as libtool's -version-info expects.
 rr_major = 3
 rr_minor = 6
-rr_micro = 33
-rr_interface_age = 1
-rr_binary_age = 1
+rr_micro = 34
+rr_interface_age = 0
+rr_binary_age = 0
 obt_major = 3
 obt_minor = 6
 obt_micro = 5
