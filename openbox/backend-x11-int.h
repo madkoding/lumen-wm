@@ -73,6 +73,8 @@ void x11_canvas_resize(ObCanvasId c, gint width, gint height);
 void x11_canvas_set_input(ObCanvasId c, const Rect *rects, guint n);
 void x11_font_settings(RrFontSettings *fs);
 gboolean x11_screen_read(const Rect *area, ObImage *img);
+gboolean x11_surface_thumbnail(ObSurfaceId s, gint max_w, gint max_h,
+                               ObImage *img);
 void x11_dialog_set_title(ObCanvasId c, const gchar *title);
 void x11_dialog_set_size(ObCanvasId c, gint width, gint height,
                          gboolean managed);

@@ -156,6 +156,8 @@ extern gint     config_shelf_opacity;
   send notifications */
 extern gboolean config_shelf_attention;
 extern gboolean config_shelf_notifications;
+/*! Show an application's windows over its tile while the pointer is on it */
+extern gboolean config_shelf_previews;
 /*! What the shelf's clock says, as strftime formats */
 extern gchar   *config_shelf_clock;
 extern gchar   *config_shelf_date;

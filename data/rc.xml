@@ -183,6 +183,8 @@
        application sends a notification, until it is used -->
   <attention>yes</attention>
   <notifications>yes</notifications>
+  <!-- the pointer on a tile shows its windows, to choose one -->
+  <previews>yes</previews>
   <!-- optional "#rrggbb" colours that replace the material's own (empty keeps
        it): the islands, the text, the hovered tile and the running mark -->
   <colors>

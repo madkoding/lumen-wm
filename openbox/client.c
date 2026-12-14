@@ -23,6 +23,7 @@
 #include "startupnotify.h"
 #include "dock.h"
 #include "screen.h"
+#include "shelf.h"
 #include "moveresize.h"
 #include "ping.h"
 #include "place.h"
@@ -2487,6 +2488,8 @@ gboolean client_hide(ObClient *self)
            should be going to the window */
         mouse_replay_pointer();
 
+        /* a minimised one was seen before its animation */
+        if (!self->iconic) shelf_client_hiding(self);
         frame_hide(self->frame);
         hide = TRUE;
 
@@ -3132,6 +3135,7 @@ static void client_iconify_recursive(ObClient *self,
     }
 
     if (changed) {
+        if (iconic) shelf_client_hiding(self);
         client_change_state(self);
         if (config_animate_iconify && !hide_animation)
             frame_begin_iconify_animation(self->frame, iconic);

@@ -86,6 +86,14 @@ Clicking a pin opens the app, and its icon hops until it has a window, for half 
 minimises it. To have another one, right click it and choose **New window**; an application that only runs once
 shows the window it has.
 
+### See an app's windows
+
+Leave the pointer on an open app for a moment and its windows show above it, the minimised ones too. Click one to go
+to it. `<previews>no</previews>` turns this off.
+
+On X11 the pictures need a compositor such as picom; a minimised window shows as it was when you minimised it. Without
+one, on Wayland, and for a window minimised since before Lumen started, its icon and title show instead.
+
 ### Fonts and icons
 
 ```xml
@@ -207,10 +215,12 @@ is for X11 and needs `nitrogen`, `xrandr` and, for `--here`, `xdotool`; `nitroge
 brings it back. Thunar's own "Set as wallpaper" only works in XFCE and GNOME: the
 [example actions](../desktop/examples/uca.xml) add Lumen's to its menu.
 
-### Shadows, round corners and blur
+### Shadows, round corners, blur and animations
 
-They are the compositor's on X11: there is a [configuration for picom](../desktop/examples/picom.conf) that leaves
-out full-screen windows, games and VR. These examples are installed in `share/doc/lumen-wm/examples`.
+They are the compositor's on X11: there is a [configuration for picom](../desktop/examples/picom.conf) that also
+animates opening, closing, minimising and maximising windows, and leaves out full-screen windows, games and VR. It
+needs picom 12. With it, set `<animateIconify>no</animateIconify>` inside `<theme>`, or minimising is animated twice.
+These examples are installed in `share/doc/lumen-wm/examples`.
 
 ### Attention
 
@@ -269,6 +279,7 @@ Sun|67°|cloud
   <enabled>yes</enabled>              <!-- off by default -->
   <material>theme</material>          <!-- theme | dark | light -->
   <opacity>100</opacity>              <!-- of the islands, in percent -->
+  <previews>yes</previews>            <!-- the pointer on a tile shows its windows -->
   <attention>yes</attention>          <!-- mark the tiles of windows that ask for attention... -->
   <notifications>yes</notifications>  <!-- ...and of applications that send notifications -->
   <colors>                            <!-- optional #rrggbb; empty keeps the material's -->
