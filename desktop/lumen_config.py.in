@@ -9,6 +9,10 @@ NS = "http://openbox.org/3.4/rc"
 MATCH = ("class", "name", "groupname", "groupclass", "role", "title", "type")
 
 
+class Stale(Exception):
+    """The file changed on disk, so what was read from it no longer holds."""
+
+
 def _kids(node, tag=None):
     return [n for n in node.childNodes
             if n.nodeType == n.ELEMENT_NODE and (tag is None or n.tagName == tag)]
@@ -62,9 +66,34 @@ class Config:
         head = '<?xml version="1.0" encoding="UTF-8"?>\n'
         return head + "".join(n.toxml() + "\n" for n in self.dom.childNodes)
 
+    def reload_if_changed(self):
+        """Takes what someone else wrote meanwhile; that is also what undo
+        goes back to from now on."""
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                text = f.read()
+            if text == self.saved:
+                return False
+            dom = self._parse(text)
+        except (OSError, ValueError):     # half written, or broken by hand: not yet
+            return False
+        self.dom, self.saved, self.opened = dom, text, text
+        return True
+
+    def _on_disk(self):
+        with open(self.path, encoding="utf-8") as f:
+            return f.read()
+
+    def _current(self, bind):
+        if self.reload_if_changed() or bind.node.ownerDocument is not self.dom:
+            raise Stale()
+
     def _write(self, text):
         if text == self.saved:
             return
+        if self._on_disk() != self.saved:     # never over someone else's edit
+            self.reload_if_changed()
+            raise Stale()
         backup = self.path + ".antes-ajustes"
         if not os.path.exists(backup):
             shutil.copy2(self.path, backup)
@@ -82,7 +111,11 @@ class Config:
     def text(self):
         return self.saved
 
-    def set_text(self, text):
+    def set_text(self, text, based_on=None):
+        """based_on: what the new text was edited from."""
+        if self._on_disk() != self.saved or based_on not in (None, self.saved):
+            self.reload_if_changed()
+            raise Stale()
         dom = self._parse(text)
         self.dom = dom
         self._write(text)
@@ -92,6 +125,7 @@ class Config:
 
     def undo(self):
         """Back to how the file was when it was opened."""
+        self.reload_if_changed()
         self.set_text(self.opened)
 
     # ---- nodes
@@ -151,6 +185,7 @@ class Config:
     # ---- values
 
     def get(self, path, default=""):
+        self.reload_if_changed()
         node = self._find(path)
         return default if node is None else _text(node)
 
@@ -159,6 +194,7 @@ class Config:
         return default if not word else word in ("yes", "true", "on", "1")
 
     def set(self, path, value):
+        self.reload_if_changed()
         value = _word(value)
         node = self._find(path)
         if node is None:
@@ -178,13 +214,17 @@ class Config:
         return self._add(theme, font, 2)
 
     def font(self, place):
-        node = self._font_node(place) if self._find("theme") is not None else None
+        self.reload_if_changed()
+        theme = self._find("theme")
+        fonts = _kids(theme, "font") if theme is not None else []
+        node = next((f for f in fonts if f.getAttribute("place") == place), None)
         values = {n.tagName: _text(n) for n in _kids(node)} if node is not None else {}
         size = values.get("size", "")
         return (values.get("name", "Sans"), int(size) if size.isdigit() else 8,
                 values.get("weight", "normal").lower())
 
     def set_font(self, place, name, size, weight):
+        self.reload_if_changed()
         node = self._font_node(place)
         for tag, value in (("name", name), ("size", size), ("weight", weight)):
             found = _kids(node, tag)
@@ -195,10 +235,12 @@ class Config:
     # ---- lists
 
     def names(self):
+        self.reload_if_changed()
         node = self._find("desktops/names")
         return [_text(n) for n in _kids(node, "name")] if node is not None else []
 
     def set_names(self, names):
+        self.reload_if_changed()
         node = self._find("desktops/names", make=True)
         for n in _kids(node, "name"):
             self._drop(n)
@@ -209,12 +251,14 @@ class Config:
         self.save()
 
     def records(self, path, tag):
+        self.reload_if_changed()
         node = self._find(path)
         if node is None:
             return []
         return [{n.tagName: _text(n) for n in _kids(r)} for r in _kids(node, tag)]
 
     def set_records(self, path, tag, records):
+        self.reload_if_changed()
         node = self._find(path, make=True)
         depth = self._depth(node) + 1
         for n in _kids(node, tag):
@@ -226,6 +270,7 @@ class Config:
     # ---- shortcuts and mouse actions
 
     def keybinds(self):
+        self.reload_if_changed()
         found = []
 
         def walk(node, keys):
@@ -242,11 +287,13 @@ class Config:
         return found
 
     def set_key(self, bind, key):
+        self._current(bind)
         bind.node.setAttribute("key", key)
         bind.key = key
         self.save()
 
     def add_keybind(self, key, actions):
+        self.reload_if_changed()
         node = self.dom.createElement("keybind")
         node.setAttribute("key", key)
         self._add(self._find("keyboard", make=True), node, 2)
@@ -255,6 +302,7 @@ class Config:
         return bind
 
     def mousebinds(self):
+        self.reload_if_changed()
         mouse = self._find("mouse")
         if mouse is None:
             return []
@@ -263,6 +311,7 @@ class Config:
                 for c in _kids(mouse, "context") for b in _kids(c, "mousebind")]
 
     def add_mousebind(self, context, button, event, actions):
+        self.reload_if_changed()
         mouse = self._find("mouse", make=True)
         for found in _kids(mouse, "context"):
             if found.getAttribute("name") == context:
@@ -280,6 +329,7 @@ class Config:
         return bind
 
     def set_actions(self, bind, actions):
+        self._current(bind)
         depth = self._depth(bind.node) + 1
         for n in _kids(bind.node, "action"):
             self._drop(n)
@@ -289,10 +339,27 @@ class Config:
             self._add(bind.node, node, depth)
         self.save()
 
+    def set_action(self, bind, name, params):
+        """One action: the same one keeps what its values do not cover."""
+        self._current(bind)
+        found = _kids(bind.node, "action")
+        if len(found) != 1 or found[0].getAttribute("name") != name:
+            return self.set_actions(bind, [(name, params)])
+        action, depth = found[0], self._depth(found[0]) + 1
+        for child in _kids(action):
+            if not _kids(child) and child.tagName not in params:
+                self._drop(child)
+        for key, value in params.items():
+            have = _kids(action, key)
+            child = have[0] if have else self._add(action, self.dom.createElement(key), depth)
+            self._put(child, _word(value))
+        self.save()
+
     def actions_xml(self, bind):
         return "\n".join(a.toxml() for a in _kids(bind.node, "action"))
 
     def set_actions_xml(self, bind, xml):
+        self._current(bind)
         try:
             new = minidom.parseString(("<x>%s</x>" % xml).encode("utf-8")).documentElement
         except ExpatError as e:
@@ -308,12 +375,14 @@ class Config:
         self.save()
 
     def remove(self, bind):
+        self._current(bind)
         self._drop(bind.node)
         self.save()
 
     # ---- application rules
 
     def rules(self):
+        self.reload_if_changed()
         node = self._find("applications")
         if node is None:
             return []
@@ -321,12 +390,24 @@ class Config:
         for app in _kids(node, "application"):
             rule = {k: app.getAttribute(k) for k in MATCH if app.hasAttribute(k)}
             rule.update({n.tagName: _text(n) for n in _kids(app) if not _kids(n)})
+            monitor = self._monitor(app)
+            if monitor is not None:
+                rule["monitor"] = _text(monitor)
             rules.append(rule)
         return rules
 
+    @staticmethod
+    def _monitor(app):
+        """Lumen reads a rule's monitor from inside <position>."""
+        for position in _kids(app, "position"):
+            for monitor in _kids(position, "monitor"):
+                return monitor
+        return None
+
     def set_rules(self, rules):
-        """Changes the rules one by one, by position: what a rule holds that
-        is not a plain value stays."""
+        """Changes the rules one by one, by position (to take one out, use
+        remove_rule): what a rule holds that is not a plain value stays."""
+        self.reload_if_changed()
         node = self._find("applications", make=True)
         apps = _kids(node, "application")
         for app in apps[len(rules):]:
@@ -345,8 +426,31 @@ class Config:
                 if not _kids(child) and child.tagName not in rule:
                     self._drop(child)
             for key, value in rule.items():
-                if key not in MATCH:
+                if key not in MATCH and key != "monitor":
                     found = _kids(app, key)
                     child = found[0] if found else self._add(app, self.dom.createElement(key), 3)
                     self._put(child, _word(value))
+            self._set_monitor(app, rule.get("monitor"))
         self.save()
+
+    def _set_monitor(self, app, value):
+        monitor = self._monitor(app)
+        if value:
+            if monitor is None:
+                found = _kids(app, "position")
+                position = found[0] if found else self._add(app, self.dom.createElement("position"), 3)
+                monitor = self._add(position, self.dom.createElement("monitor"), 4)
+            self._put(monitor, _word(value))
+        elif monitor is not None:
+            position = monitor.parentNode
+            self._drop(monitor)
+            if not _kids(position):
+                self._drop(position)
+
+    def remove_rule(self, index):
+        self.reload_if_changed()
+        node = self._find("applications")
+        apps = _kids(node, "application") if node is not None else []
+        if index < len(apps):
+            self._drop(apps[index])
+            self.save()

@@ -241,9 +241,12 @@ def displays(app, page):
                  ("right", _("Portrait, turned right")), ("inverted", _("Upside down"))]
 
     def primary(name, on):
-        if on:
-            for o in outputs:
-                o.primary = o.name == name
+        for o in outputs:
+            o.primary = (o.name == name) if on else (o.primary and o.name != name)
+
+    def power(o, on):
+        o.on = on
+        moved[0] = True     # it needs a place of its own, or leaves a gap to close
 
     def shift(name, step):
         i = order.index(name)
@@ -268,7 +271,7 @@ def displays(app, page):
             o.mode = value
             rates(o)
 
-        card.row(_("On"), app.switch("on:" + out.name, out.on, lambda v, o=out: setattr(o, "on", v)))
+        card.row(_("On"), app.switch("on:" + out.name, out.on, lambda v, o=out: power(o, v)))
         card.row(_("Main monitor"), app.switch("primary:" + out.name, out.primary,
                                                lambda v, o=out: primary(o.name, v)))
         card.row(_("Resolution"), app.combo("mode:" + out.name, [(m, m) for m in out.modes], out.mode, mode))
@@ -289,6 +292,8 @@ def displays(app, page):
         if not any(o.on for o in outputs):
             return app.error(_("At least one monitor has to stay on."))
         cmd = sysm.xrandr_command(outputs)
+        if cmd == sysm.xrandr_command(before):
+            return
         if sysm.run(cmd) is None:
             sysm.run(sysm.xrandr_command(before))
             return app.error(_("The monitors did not accept that setting."))

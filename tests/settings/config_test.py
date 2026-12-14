@@ -95,6 +95,66 @@ class Case(unittest.TestCase):
         self.c.set_rules([])
         self.assertEqual(self.again().rules(), [])
 
+    def test_removing_a_rule_leaves_the_others_whole(self):
+        self.c.set_text(self.original.replace("</openbox_config>",
+            '<applications><application class="Gimp"><position force="yes"><x>0</x><y>0</y></position>'
+            '<desktop>2</desktop></application><application class="Firefox"><maximized>yes</maximized>'
+            '</application></applications></openbox_config>')
+            if "<applications>" not in self.original else
+            self.original.replace("<applications>",
+            '<applications><application class="Gimp"><position force="yes"><x>0</x><y>0</y></position>'
+            '<desktop>2</desktop></application><application class="Firefox"><maximized>yes</maximized>'
+            '</application>'))
+        self.c.remove_rule(0)
+        self.assertEqual(self.again().rules(), [{"class": "Firefox", "maximized": "yes"}])
+        self.assertNotIn('force="yes"', open(self.path).read().split('class="Firefox"')[1].split("</application>")[0])
+
+    def test_a_rule_names_its_monitor_where_lumen_reads_it(self):
+        self.c.set_rules([{"class": "a", "monitor": "2"}])
+        self.assertEqual(self.again().rules(), [{"class": "a", "monitor": "2"}])
+        app = ET.parse(self.path).getroot().find("{*}applications/{*}application")
+        self.assertEqual(app.find("{*}position/{*}monitor").text, "2")
+        self.c.set_rules([{"class": "a"}])
+        self.assertEqual(self.again().rules(), [{"class": "a"}])
+
+    def outside(self, old, new):
+        text = open(self.path).read().replace(old, new, 1)
+        with open(self.path, "w") as f:
+            f.write(text)
+
+    def test_an_edit_made_meanwhile_is_kept(self):
+        self.outside("<focus>", "<!-- by hand --><focus>")
+        self.c.set("snap/gap", 5)
+        text = open(self.path).read()
+        self.assertIn("by hand", text)
+        self.assertEqual(self.again().get("snap/gap"), "5")
+        self.c.undo()                       # back to what the hand left
+        self.assertIn("by hand", open(self.path).read())
+
+    def test_a_change_to_something_read_before_an_outside_edit_is_refused(self):
+        bind = self.c.keybinds()[0]
+        self.outside("<focus>", "<!-- by hand --><focus>")
+        with self.assertRaises(lc.Stale):
+            self.c.set_actions(bind, [("Close", {})])
+        self.assertIn("by hand", open(self.path).read())
+        with self.assertRaises(lc.Stale):
+            self.c.set_text(self.original, based_on=self.original)
+
+    def test_changing_an_action_keeps_what_it_holds_inside(self):
+        bind = self.c.add_keybind("W-t", [("Execute", {"command": "a"})])
+        self.c.set_actions_xml(bind, '<action name="Execute"><command>a</command>'
+                                     '<startupnotify><enabled>yes</enabled></startupnotify></action>')
+        self.c.set_action(bind, "Execute", {"command": "b"})
+        xml = self.c.actions_xml(bind)
+        self.assertIn("<command>b</command>", xml)
+        self.assertIn("<startupnotify>", xml)
+
+    def test_reading_a_font_adds_nothing(self):
+        self.c.set_text(self.original.replace('place="MenuItem"', 'place="Other"'))
+        self.c.font("MenuItem")
+        self.c.set("snap/gap", 5)
+        self.assertNotIn('place="MenuItem"', open(self.path).read())
+
     def test_raw_text_is_only_saved_if_it_parses(self):
         with self.assertRaises(ValueError):
             self.c.set_text("<openbox_config>")

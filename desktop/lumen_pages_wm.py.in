@@ -109,19 +109,31 @@ def app_chooser(app):
             "class": cls or os.path.basename(command.split()[0] if command else "")}
 
 
-def record_editor(app, page, title, path, tag, fields, new=None, key=None):
-    """A list of rc.xml records (pins, power entries): edit, move, remove, add."""
+def pin_store(app):
+    """Where the pins live: the pins file replaces rc.xml's list when there is one."""
     cfg = app.cfg
+    path = os.path.expanduser(cfg.get("shelf/pinsFile"))
+    if path and os.path.isfile(path):
+        def save(records):
+            sysm.write_pins(path, records)
+            app.changed()
+        return (lambda: sysm.read_pins(path)), save
+    return (lambda: cfg.records("shelf/pins", "pin")), (lambda r: cfg.set_records("shelf/pins", "pin", r))
+
+
+def record_editor(app, page, title, store, fields, new=None, key=None):
+    """A list of records (pins, power entries): edit, move, remove, add."""
+    load, save = store
     card = Card(page, title)
 
     def change(function):
-        records = cfg.records(path, tag)
+        records = load()
         function(records)
-        cfg.set_records(path, tag, records)
+        save(records)
         app.refresh()
 
     def edit(i):
-        record = cfg.records(path, tag)[i]
+        record = load()[i]
         grid = Gtk.Grid(row_spacing=8, column_spacing=10)
         entries = {}
         for n, (field, text) in enumerate(fields):
@@ -135,7 +147,7 @@ def record_editor(app, page, title, path, tag, fields, new=None, key=None):
         if 0 <= i + step < len(records):
             records[i], records[i + step] = records[i + step], records[i]
 
-    for i, record in enumerate(cfg.records(path, tag)):
+    for i, record in enumerate(load()):
         buttons = box(
             app.button(None, "↑", lambda i=i: change(lambda r: move(r, i, -1))),
             app.button(None, "↓", lambda i=i: change(lambda r: move(r, i, 1))),
@@ -148,7 +160,7 @@ def record_editor(app, page, title, path, tag, fields, new=None, key=None):
         if record:
             change(lambda r: r.append(record))
             if not new:
-                GLib.idle_add(lambda: edit(len(cfg.records(path, tag)) - 1) and False)
+                GLib.idle_add(lambda: edit(len(load()) - 1) and False)
 
     card.row("", app.button(key + ":add", _("Add…"), add, suggested=True))
 
@@ -184,10 +196,11 @@ def taskbar(app, page):
     card.row(_("Weather refresh (s)"), app.cfg_number("shelf/weather/interval", 900, 60, 86400))
     card.row(_("Player command"), app.cfg_entry("shelf/media/command", "", 34))
 
-    record_editor(app, page, _("Pinned applications"), "shelf/pins", "pin",
+    record_editor(app, page, _("Pinned applications"), pin_store(app),
                   [("name", _("Name")), ("icon", _("Icon")), ("command", _("Command")), ("class", _("Window class"))],
                   new=lambda: app_chooser(app), key="pins")
-    record_editor(app, page, _("Power button"), "shelf/power", "item",
+    power = ((lambda: cfg.records("shelf/power", "item")), (lambda r: cfg.set_records("shelf/power", "item", r)))
+    record_editor(app, page, _("Power button"), power,
                   [("name", _("Name")), ("command", _("Command"))], key="power")
 
 

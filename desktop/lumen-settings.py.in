@@ -41,6 +41,14 @@ class Settings(Gtk.Application):
         if self.ui is None:
             self.ui = lumen_ui.App(lumen_config.Config(config_path()), lumen_pages.PAGES)
             self.add_window(self.ui.window)
+            plain_hook = sys.excepthook
+
+            def hook(kind, error, trace):
+                if kind is lumen_config.Stale:
+                    self.ui.stale()
+                else:
+                    plain_hook(kind, error, trace)
+            sys.excepthook = hook
             self.ui.window.connect("delete-event", lambda *a: self.ui.flush())
             self.ui.window.show_all()
         if args and args[0] in self.ui.pages:

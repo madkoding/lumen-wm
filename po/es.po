@@ -1648,3 +1648,12 @@ msgstr "último"
 
 msgid "desktop %d"
 msgstr "escritorio %d"
+
+msgid "Bluetooth is not answering."
+msgstr "Bluetooth no responde."
+
+msgid "The file changed on disk meanwhile: copy your text and open the page again."
+msgstr "El archivo cambió en disco mientras tanto: copia tu texto y vuelve a abrir la página."
+
+msgid "The file changed on disk meanwhile, so nothing was written. The page shows it as it is now."
+msgstr "El archivo cambió en disco mientras tanto, así que no se escribió nada. La página ya lo muestra como está ahora."

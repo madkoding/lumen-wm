@@ -117,11 +117,45 @@ class Case(unittest.TestCase):
         spin()
         self.assertIn("wpctl set-volume 38 0.70", calls())
 
-    def test_pointer_speed(self):
+    def test_pointer_settings_go_to_each_device(self):
         w = self.open("input")
-        w["pointer:speed"].set_value(5)
+        w["pointer:speed"].set_value(7)
+        w["pointer:natural"].set_active(True)
         spin()
-        self.assertIn("xfconf-query -c pointers", calls())
+        self.assertIn("-p /Xvfb_mouse/Acceleration", calls())
+        self.assertIn("-p /Xvfb_mouse/ReverseScrolling", calls())
+        self.assertNotIn("/Default/Acceleration", calls())
+
+    def test_searching_shortcuts_shows_the_matching_rows(self):
+        w = self.open("shortcuts")
+        w["search"].set_text("alt + f4")
+        spin()
+        i = [b.key for b in app.cfg.keybinds()].index("A-F4")
+        self.assertTrue(w["key:%d" % i].get_mapped())
+        self.assertFalse(w["key:0"].get_mapped())
+
+    def test_a_silent_bluetooth_does_not_freeze_the_window(self):
+        flag = os.environ["SLOW"]
+        open(flag, "w").close()
+        try:
+            start = time.time()
+            app.show("bluetooth")
+            self.assertLess(time.time() - start, 1)
+        finally:
+            os.remove(flag)
+        spin(3)
+
+    def test_the_pins_of_the_pins_file(self):
+        pins = CONF + "/lumen/pins"
+        with open(pins, "w") as f:
+            f.write("Uno|a|uno|Uno\nDos|b|dos|Dos\n")
+        app.cfg.set("shelf/pinsFile", pins)
+        w = self.open("taskbar")
+        w["pins:remove:0"].clicked()
+        spin()
+        with open(pins) as f:
+            self.assertEqual(f.read().splitlines()[-1], "Dos|b|dos|Dos")
+        self.assertNotIn("Uno|", open(pins).read())
 
     def test_advanced_refuses_a_broken_file(self):
         w = self.open("advanced")

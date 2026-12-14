@@ -112,25 +112,57 @@ def xrandr_command(outputs):
         cmd += ["--mode", o.mode, "--rate", o.rate, "--rotate", o.rotation, "--pos", "%dx%d" % (o.x, o.y)]
         if o.primary:
             cmd.append("--primary")
+        cmd += ["--transform", "none"]     # a scaling left from before would skew the new mode
+    if not any(o.on and o.primary for o in outputs):
+        cmd.append("--noprimary")
     return cmd
 
 
 def keep_layout(cmd, script, autostart):
-    """Writes the layout as a script and has the session run it, in place of
-    whatever set the screens up before."""
-    _write(script, "#!/bin/sh\n# Written by Lumen Settings (Displays).\n%s\n"
-           % " ".join(shlex.quote(c) for c in cmd))
-    line = "sh %s" % shlex.quote(script)
+    """Writes the layout as a script that the session runs after whatever else
+    sets the screens up; with a monitor missing it does nothing."""
+    on = [cmd[i + 1] for i, word in enumerate(cmd)
+          if word == "--output" and cmd[i + 2:i + 3] != ["--off"]]
+    guards = "".join('echo "$s" | grep -q "^%s connected" || exit 0\n' % name for name in on)
+    _write(script, "#!/bin/sh\n# Written by Lumen Settings (Displays).\ns=$(xrandr)\n%s%s\n"
+           % (guards, " ".join(shlex.quote(c) for c in cmd)))
+    # at the end and a moment later: the settings daemon applies its own layout on start
+    line = "(sleep 3; sh %s) &" % shlex.quote(script)
     lines = _read(autostart).splitlines()
-    if line in lines:
-        return
-    for i, old in enumerate(lines):
-        if re.match(r"\s*(lumen-monitors|xrandr\s)", old):
-            lines[i] = line
-            break
-    else:
-        lines.insert(0, line)
-    _write(autostart, "\n".join(lines) + "\n")
+    if line not in lines:
+        _write(autostart, "\n".join(lines + [line]) + "\n")
+
+
+# ---- the taskbar's pins file
+
+PIN = ("name", "icon", "command", "class")
+
+
+def read_pins(path):
+    """As Lumen reads them: name|icon|command|class."""
+    pins = []
+    for line in _read(path).splitlines():
+        fields = line.split("|", 3)
+        if not line.startswith("#") and len(fields) == 4 and fields[2]:
+            pins.append(dict(zip(PIN, fields)))
+    return pins
+
+
+def write_pins(path, pins):
+    lines = ["# name|icon|command|class"]
+    for pin in pins:
+        # the last field may hold bars; the others would be split by them
+        fields = [pin.get(k, "").replace("\n", " ") for k in PIN]
+        lines.append("|".join([f.replace("|", " ") for f in fields[:3]] + fields[3:]))
+    _write(path, "\n".join(lines) + "\n")
+
+
+# ---- pointers
+
+def device_key(name):
+    """The name under which XFCE's daemon keeps a pointer's settings."""
+    return "".join("_" if c == " " else c for c in name if c == " " or c == "-" or c == "_"
+                   or (c.isascii() and c.isalnum()))
 
 
 # ---- sound

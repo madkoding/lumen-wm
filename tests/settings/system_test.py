@@ -94,13 +94,33 @@ class Case(unittest.TestCase):
         self.assertEqual([(o.name, o.x, o.y) for o in outs], [("DP-0", 3440, 0), ("DP-2", 0, 80)])
 
     def test_the_screen_layout_is_kept_for_the_next_session(self):
-        start = self.file("autostart", "lumen-monitors\nnitrogen --restore &\n")
+        start = self.file("autostart", "lumen-monitors\nnitrogen --restore &\nxfsettingsd &\n")
         script = self.dir + "/monitors.sh"
-        ls.keep_layout(["xrandr", "--output", "DP-2", "--primary"], script, start)
-        ls.keep_layout(["xrandr", "--output", "DP-0", "--off"], script, start)
-        self.assertIn("xrandr --output DP-0 --off", self.read(script))
+        cmd = ["xrandr", "--output", "DP-2", "--primary", "--output", "DP-9", "--off"]
+        ls.keep_layout(cmd, script, start)
+        ls.keep_layout(cmd, script, start)
         lines = self.read(start).splitlines()
-        self.assertEqual(lines, ["sh %s" % script, "nitrogen --restore &"])
+        self.assertEqual(lines[:3], ["lumen-monitors", "nitrogen --restore &", "xfsettingsd &"])
+        self.assertEqual(lines[3:], ["(sleep 3; sh %s) &" % script])
+        text = self.read(script)
+        self.assertIn("xrandr --output DP-2 --primary", text)
+        self.assertIn('grep -q "^DP-2 connected" || exit 0', text)
+        self.assertNotIn('"^DP-9 connected"', text)
+
+    def test_no_main_screen_and_no_leftover_transform(self):
+        outs = ls.parse_xrandr(XRANDR)[:1]
+        text = " ".join(ls.xrandr_command(outs))
+        self.assertIn("--transform none", text)
+        self.assertIn("--noprimary", text)
+
+    def test_the_pins_file(self):
+        path = self.file("pins", "# name|icon|command|class\nA|i|a --x|A\nbroken\n")
+        self.assertEqual(ls.read_pins(path), [{"name": "A", "icon": "i", "command": "a --x", "class": "A"}])
+        ls.write_pins(path, [{"name": "B|b", "icon": "j", "command": "b", "class": "B"}])
+        self.assertEqual(self.read(path), "# name|icon|command|class\nB b|j|b|B\n")
+
+    def test_pointer_names_as_xfce_keys_them(self):
+        self.assertEqual(ls.device_key("Logitech USB Receiver (Mouse) 2.4G"), "Logitech_USB_Receiver_Mouse_24G")
 
     def test_sound(self):
         sinks, sources = ls.parse_wpctl(WPCTL)

@@ -140,7 +140,7 @@ def action_editor(app, title, bind):
         keep = dict(params) if ident == name else {}
         if param:
             keep[param] = value.get_text()
-        app.cfg.set_actions(bind, [(ident, keep)])
+        app.cfg.set_action(bind, ident, keep)
     return True
 
 
@@ -150,8 +150,7 @@ def filtered(page, rows):
 
     def apply(*a):
         want = plain(search.get_text())
-        for widget, words in rows:
-            line = widget.get_parent()
+        for line, words in rows:
             line.set_no_show_all(want not in words)
             line.set_visible(want in words)
 
@@ -334,9 +333,7 @@ def rules(app, page):
         app.refresh()
 
     def remove(i):
-        all_rules = cfg.rules()
-        del all_rules[i]
-        cfg.set_rules(all_rules)
+        cfg.remove_rule(i)
         app.refresh()
 
     card = Card(page, _("How chosen applications open"))

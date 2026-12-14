@@ -18,7 +18,7 @@ fi
 export DISPLAY=${DISP:-:91} LC_ALL=C.UTF-8 LANGUAGE=es
 WORK=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
-export HOME=$WORK/home PATH=$WORK/bin:$PREFIX/bin:$PATH CALLS=$WORK/calls
+export HOME=$WORK/home PATH=$WORK/bin:$PREFIX/bin:$PATH CALLS=$WORK/calls SLOW=$WORK/slow
 export XDG_CONFIG_HOME=$HOME/.config XDG_DATA_HOME=$HOME/.local/share XDG_STATE_HOME=$HOME/.local/state \
        XDG_CACHE_HOME=$HOME/.cache
 mkdir -p "$WORK/bin" "$XDG_CONFIG_HOME/lumen" "$XDG_DATA_HOME"
@@ -27,7 +27,8 @@ sed -i 's|<name>Clearlooks</name>|<name>Lumen-Mocha</name>|' "$XDG_CONFIG_HOME/l
 
 stub() { printf '#!/bin/sh\necho "%s $*" >>"$CALLS"\n%s\n' "$1" "$2" >"$WORK/bin/$1"; chmod +x "$WORK/bin/$1"; }
 stub wpctl 'if [ "$1" = status ]; then printf "Audio\n ├─ Sinks:\n │  *   38. Altavoces [vol: 0.35]\n ├─ Sources:\n │  *   46. Micro [vol: 1.00]\n"; fi'
-stub bluetoothctl 'case "$1" in devices) echo "Device AA:BB:CC:DD:EE:FF Cascos";; show) printf "Controller x\n\tPowered: yes\n";; info) printf "Device x\n\tPaired: yes\n\tConnected: no\n";; esac'
+stub bluetoothctl '[ -e "$SLOW" ] && sleep 2
+case "$1" in devices) echo "Device AA:BB:CC:DD:EE:FF Cascos";; show) printf "Controller x\n\tPowered: yes\n";; info) printf "Device x\n\tPaired: yes\n\tConnected: no\n";; esac'
 stub xfconf-query 'exit 0'
 stub lumen-notify 'exit 0'
 stub notify-send 'exit 0'

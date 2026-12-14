@@ -2,9 +2,10 @@
 applications and the raw file."""
 import os, threading
 
-from gi.repository import Gio, GLib, Gtk
+from gi.repository import Gdk, Gio, GLib, Gtk
 
 import lumen_system as sysm
+from lumen_config import Stale
 from lumen_pages_look import xf_get, xf_set
 from lumen_ui import CONF, Card, Page, _, box, label
 
@@ -18,23 +19,36 @@ def number(text, default):
 
 # ---- keyboard and mouse
 
+def pointer_names():
+    """The mice and touchpads, without X's own stand-ins."""
+    seat = Gdk.Display.get_default().get_default_seat()
+    return [d.get_name() for d in seat.get_slaves(Gdk.SeatCapabilities.ALL_POINTING)
+            if "XTEST" not in d.get_name()]
+
+
 def input_devices(app, page):
     if not app.need(page, "xfconf-query"):
         return
+    devices = [sysm.device_key(n) for n in pointer_names()]
+
+    def saved(name, default):
+        return next((v for v in (xf_get("pointers", "/%s/%s" % (d, name), None) for d in devices)
+                     if v is not None), default)
+
+    def all_devices(name, kind, value):
+        for device in devices:
+            xf_set("pointers", "/%s/%s" % (device, name), kind, value)
+
     card = Card(page, _("Mouse and touchpad"))
-    speed = number(xf_get("pointers", "/Default/Acceleration", "5"), 5)
-    card.row(_("Pointer speed"), app.slider("pointer:speed", speed, 1, 10, lambda v: (
-        xf_set("pointers", "/Default/Acceleration", "double", v), live_speed(v)), step=0.5))
-    card.row(_("Left-handed"), app.switch("pointer:left", xf_get("pointers", "/Default/RightHanded") == "false",
-                                          lambda v: (xf_set("pointers", "/Default/RightHanded", "bool", not v),
-                                                     sysm.run(["xmodmap", "-e", "pointer = %s 2 %s"
-                                                               % (("3", "1") if v else ("1", "3"))]))))
+    card.row(_("Pointer speed"), app.slider("pointer:speed", number(saved("Acceleration", "5"), 5), 0, 10,
+                                            lambda v: all_devices("Acceleration", "double", v), step=0.5))
+    card.row(_("Left-handed"), app.switch("pointer:left", saved("RightHanded", "true") == "false",
+                                          lambda v: all_devices("RightHanded", "bool", not v)))
     dbl = int(number(xf_get("xsettings", "/Net/DoubleClickTime", "400"), 400))
     card.row(_("Double click time in applications (ms)"), app.number(
         "pointer:double", dbl, 100, 2000, lambda v: xf_set("xsettings", "/Net/DoubleClickTime", "int", v)))
-    natural = xf_get("pointers", "/Default/ReverseScrolling") == "true"
-    card.row(_("Natural scrolling"), app.switch(
-        "pointer:natural", natural, lambda v: xf_set("pointers", "/Default/ReverseScrolling", "bool", v)))
+    card.row(_("Natural scrolling"), app.switch("pointer:natural", saved("ReverseScrolling", "false") == "true",
+                                                lambda v: all_devices("ReverseScrolling", "bool", v)))
 
     card = Card(page, _("Keyboard"))
     query = dict(line.split(":", 1) for line in (sysm.run(["setxkbmap", "-query"]) or "").splitlines() if ":" in line)
@@ -58,10 +72,6 @@ def input_devices(app, page):
     card.row(_("Num Lock on at start"), app.switch(
         "keyboard:numlock", xf_get("keyboards", "/Default/Numlock") == "true",
         lambda v: xf_set("keyboards", "/Default/Numlock", "bool", v)))
-
-
-def live_speed(value):
-    sysm.run(["xset", "m", "%d/10" % int(value * 10), "4"])
 
 
 # ---- sound
@@ -105,6 +115,10 @@ def bluetooth(app, page):
         return sysm.run(["bluetoothctl", *args], timeout)
 
     status = label("", "hint", wrap=True)
+    # bluetoothctl waits when the service is not answering: ask away from the window
+    here = app.widgets
+    waiting = label(_("One moment…"), "hint")
+    holder = box(vertical=True, spacing=10)
 
     def then(message, *commands, timeout=30):
         status.set_text(message)
@@ -113,7 +127,7 @@ def bluetooth(app, page):
             return all(bt(*c, timeout=timeout) is not None for c in commands)
 
         def done(ok):
-            if app.page_id == "bluetooth":
+            if app.widgets is here:
                 if ok:
                     app.build("bluetooth")
                 else:
@@ -122,33 +136,52 @@ def bluetooth(app, page):
 
         in_background(work, done)
 
-    card = Card(page, _("Bluetooth"))
-    powered = sysm.parse_info(bt("show") or "").get("Powered") == "yes"
-    card.row(_("On"), app.switch("bt:power", powered,
-                                 lambda v: then(_("Switching…"), ("power", "on" if v else "off"))))
-    card.row(_("Look for new devices"), app.button(
-        "bt:scan", _("Search (10 s)"),
-        lambda: then(_("Searching…"), ("--timeout", "10", "scan", "on"), timeout=20)))
-    page.pack_start(status, False, False, 0)
+    def probe():
+        show = bt("show", timeout=5)
+        if show is None:
+            return None, []
+        devices = sysm.parse_devices(bt("devices", timeout=5) or "")
+        return show, [(a, n, sysm.parse_info(bt("info", a, timeout=5) or "")) for a, n in devices]
 
-    known = sysm.parse_devices(bt("devices") or "")
-    card = Card(page, _("Devices"))
-    if not known:
-        card.row(_("No devices"))
-    for address, name in known:
-        info = sysm.parse_info(bt("info", address) or "")
-        if info.get("Paired") != "yes":
-            buttons = box(app.button("bt:pair:" + address, _("Pair"), lambda a=address: then(
-                _("Pairing…"), ("pair", a), ("trust", a), ("connect", a))))
-            state = _("New")
-        else:
-            on = info.get("Connected") == "yes"
-            buttons = box(
-                app.button("bt:connect:" + address, _("Disconnect") if on else _("Connect"),
-                           lambda a=address, on=on: then(_("One moment…"), ("disconnect" if on else "connect", a))),
-                app.button("bt:forget:" + address, _("Forget"), lambda a=address: then(_("One moment…"), ("remove", a))))
-            state = _("Connected") if on else _("Paired")
-        card.row(name, buttons, state)
+    def fill(found):
+        if app.widgets is not here:     # another page by now
+            return False
+        show, known = found
+        waiting.destroy()
+        if show is None:
+            holder.pack_start(label(_("Bluetooth is not answering."), "note", wrap=True), False, False, 0)
+            holder.show_all()
+            return False
+        card = Card(holder, _("Bluetooth"))
+        card.row(_("On"), app.switch("bt:power", sysm.parse_info(show).get("Powered") == "yes",
+                                     lambda v: then(_("Switching…"), ("power", "on" if v else "off"))))
+        card.row(_("Look for new devices"), app.button(
+            "bt:scan", _("Search (10 s)"),
+            lambda: then(_("Searching…"), ("--timeout", "10", "scan", "on"), timeout=20)))
+        card = Card(holder, _("Devices"))
+        if not known:
+            card.row(_("No devices"))
+        for address, name, info in known:
+            if info.get("Paired") != "yes":
+                buttons = box(app.button("bt:pair:" + address, _("Pair"), lambda a=address: then(
+                    _("Pairing…"), ("pair", a), ("trust", a), ("connect", a))))
+                state = _("New")
+            else:
+                on = info.get("Connected") == "yes"
+                buttons = box(
+                    app.button("bt:connect:" + address, _("Disconnect") if on else _("Connect"),
+                               lambda a=address, on=on: then(_("One moment…"),
+                                                             ("disconnect" if on else "connect", a))),
+                    app.button("bt:forget:" + address, _("Forget"),
+                               lambda a=address: then(_("One moment…"), ("remove", a))))
+                state = _("Connected") if on else _("Paired")
+            card.row(name, buttons, state)
+        holder.show_all()
+        return False
+
+    for w in (status, waiting, holder):
+        page.pack_start(w, False, False, 0)
+    in_background(probe, fill)
 
 
 # ---- power
@@ -255,7 +288,8 @@ def advanced(app, page):
     page.pack_start(label(_("%s, for what has no control here. It is saved only if it is valid XML; "
                             "the first change keeps a copy.") % app.cfg.path, "hint", wrap=True), False, False, 0)
     view = Gtk.TextView(monospace=True)
-    view.get_buffer().set_text(app.cfg.text())
+    loaded = [app.cfg.text()]
+    view.get_buffer().set_text(loaded[0])
     scroll = Gtk.ScrolledWindow(height_request=440)
     scroll.add(view)
     page.pack_start(scroll, True, True, 0)
@@ -264,9 +298,14 @@ def advanced(app, page):
     def save():
         buf = view.get_buffer()
         try:
-            app.cfg.set_text(buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False))
+            text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+            app.cfg.set_text(text, based_on=loaded[0])
+            loaded[0] = text
         except ValueError as e:
             status.set_text(_("Not saved, it is not valid: %s") % e)
+            return
+        except Stale:
+            status.set_text(_("The file changed on disk meanwhile: copy your text and open the page again."))
             return
         status.set_text(_("Saved."))
 

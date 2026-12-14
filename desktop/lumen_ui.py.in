@@ -164,7 +164,18 @@ class App:
         main.pack_start(side, False, False, 0)
         main.pack_start(self.holder, True, True, 0)
         self.window.add(main)
+        self.window.connect("focus-in-event", self.looked_at)
         self.list.select_row(self.list.get_row_at_index(0))
+
+    def looked_at(self, *a):
+        """Back to the window: the file may have been edited elsewhere."""
+        if self.page_id != "advanced" and self.cfg.reload_if_changed():
+            self.build(self.page_id)
+        return False
+
+    def stale(self):
+        self.build(self.page_id)
+        self.error(_("The file changed on disk meanwhile, so nothing was written. The page shows it as it is now."))
 
     def style(self):
         self.css.load_from_data((CSS % theme()).encode())
