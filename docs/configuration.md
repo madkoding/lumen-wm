@@ -86,6 +86,20 @@ Clicking a pin opens the app, and its icon hops until it has a window, for half 
 minimises it. To have another one, right click it and choose **New window**; an application that only runs once
 shows the window it has.
 
+### Snap layouts
+Drag a window to the top of a monitor and a bar of layouts appears there. Move onto a part of a drawing to see where
+the window would go, and let go to put it there. Dragged away again, it gets its own size back. The layouts depend on
+the monitor's shape: halves, 2/3 + 1/3 and a half with two quarters; thirds and 1/4 + 1/2 + 1/4 too on very wide ones
+(twice as wide as tall); stacked ones on portrait monitors. Each has the whole screen as well, which is an ordinary
+maximise.
+
+```xml
+<snap>
+  <enabled>yes</enabled>  <!-- no: no bar -->
+  <gap>8</gap>            <!-- kept around maximised and snapped windows; 0 for none -->
+</snap>
+```
+
 ### See an app's windows
 
 Leave the pointer on an open app for a moment and its windows show above it, the minimised ones too. Click one to go
