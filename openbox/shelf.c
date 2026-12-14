@@ -55,6 +55,7 @@
 #define CLOCK_W     78    /* at least */
 #define CLOCK_PX    21
 #define DATE_PX     11
+#define CLOCK_GAP   10          /* from the clock's digits to the date's */
 #define GLYPH       15
 #define GLYPH_GAP   10
 #define TRAY_W      30    /* a status icon and the room around it */
@@ -503,6 +504,20 @@ static PangoLayout *text(cairo_t *cr, const gchar *str, gdouble px,
     pango_layout_set_text(l, str, -1);
     pango_font_description_free(fd);
     return l;
+}
+
+/* How far below the top of its digits the middle of a line is, which is what
+   the functions that draw text take, and how tall the digits are */
+static gdouble digits_offset(cairo_t *cr, gdouble px, PangoWeight weight,
+                             gdouble *height)
+{
+    PangoLayout *l = text(cr, "0", px, weight);
+    PangoRectangle ink, logical;
+
+    pango_layout_get_pixel_extents(l, &ink, &logical);
+    g_object_unref(l);
+    *height = ink.height;
+    return logical.height / 2.0 - ink.y;
 }
 
 static void centred_text(cairo_t *cr, const gchar *str, gdouble px,
@@ -1709,11 +1724,19 @@ static void paint(void)
     date_text(dbuf, sizeof dbuf, &tm);
     cx = S.status_x + PAD + S.clock_w / 2.0;
     set_rgb(cr, m->ink, 1);
-    steady_text(cr, tbuf, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD,
-                cx - steady_text(cr, tbuf, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD, 0,
-                                 0, FALSE) / 2.0, y + 17, TRUE);
-    centred_text(cr, dbuf, DATE_PX, PANGO_WEIGHT_MEDIUM, cx, y + ISLAND_H - 17,
-                 m->ink, 0.62);
+    {
+        /* by the digits' own height: where they sit in a line depends on the
+           font */
+        gdouble ch, co = digits_offset(cr, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD, &ch);
+        gdouble dh, d0 = digits_offset(cr, DATE_PX, PANGO_WEIGHT_MEDIUM, &dh);
+        gdouble top = y + floor((ISLAND_H - (ch + CLOCK_GAP + dh)) / 2.0 + 0.5);
+
+        steady_text(cr, tbuf, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD,
+                    cx - steady_text(cr, tbuf, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD,
+                                     0, 0, FALSE) / 2.0, top + co, TRUE);
+        centred_text(cr, dbuf, DATE_PX, PANGO_WEIGHT_MEDIUM, cx,
+                     top + ch + CLOCK_GAP + d0, m->ink, 0.62);
+    }
     {
         gdouble dx = S.status_x + PAD + S.clock_w + 8;
         gint cw = col_w();
