@@ -44,6 +44,7 @@ theme = 'Clearlooks'
 ## dependencies ##
 
 glib = dependency('glib-2.0', version: '>= 2.28.0')
+gio = dependency('gio-2.0', version: '>= 2.28.0')
 xml = dependency('libxml-2.0', version: '>= 2.6.0')
 pango = dependency('pango', version: '>= 1.18.0')
 pangocairo = dependency('pangocairo')
@@ -345,6 +346,7 @@ executable('lumen-wm',
   'openbox/stacking.c',
   'openbox/startupnotify.c',
   'openbox/translate.c',
+  'openbox/tray.c',
   'openbox/window.c',
   version_h,
   use_wayland ? [
@@ -361,7 +363,7 @@ executable('lumen-wm',
   c_args: paths + ['-DG_LOG_DOMAIN="Openbox"'] +
     (use_wayland ? ['-DWLR_USE_UNSTABLE'] : []),
   dependencies: [obrender, obt, cairo_xlib, x11, xext, xrandr, xinerama,
-                 glib, xml, xkbcommon, libm, libsn, xcursor, sm, ice] +
+                 glib, gio, xml, xkbcommon, libm, libsn, xcursor, sm, ice] +
     (use_wayland ? [wlroots, wayland_server, pixman, libdrm, xwayland_deps] : []),
   export_dynamic: true,
   install_rpath: rpath,
@@ -382,6 +384,9 @@ executable('obxprop', 'tools/obxprop/obxprop.c',
            dependencies: [glib, x11], install: true)
 
 ## tests ##
+
+# an application with a status icon, for tests/tray/run.sh
+executable('tray-item', 'tests/tray/item.c', dependencies: gio)
 
 rendertest = executable('rendertest', 'obrender/test.c',
   c_args: '-DG_LOG_DOMAIN="RenderTest"',

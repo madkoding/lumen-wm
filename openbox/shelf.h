@@ -45,6 +45,11 @@ void shelf_menu_paint(struct _ObMenuFrame *frame);
 void shelf_startup(gboolean reconfig);
 void shelf_shutdown(gboolean reconfig);
 
+struct _ObMenu;
+
+/*! Opens a menu above the shelf, at x on the screen */
+void shelf_menu_open(struct _ObMenu *menu, gint x);
+
 /*! Registers the menu of the dock tiles (Pin, Unpin). Called by menu_startup */
 void shelf_menu_startup(void);
 

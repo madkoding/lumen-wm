@@ -96,6 +96,7 @@ ObShelfVolume  *config_shelf_volume;
 GSList         *config_shelf_power;
 gboolean        config_shelf_battery;
 gboolean        config_shelf_lan;
+gboolean        config_shelf_tray;
 gchar          *config_shelf_lan_dir;
 gint            config_shelf_menu_radius;
 gint            config_shelf_menu_padding;
@@ -1027,6 +1028,7 @@ static void free_shelf_system(void)
     config_shelf_power = NULL;
     config_shelf_battery = FALSE;
     config_shelf_lan = FALSE;
+    config_shelf_tray = FALSE;
     g_free(config_shelf_lan_dir);
     config_shelf_lan_dir = NULL;
     config_shelf_menu_radius = 0;
@@ -1175,6 +1177,10 @@ static void parse_shelf_system(xmlNodePtr node)
         config_shelf_lan = obt_xml_node_bool(n);
     else
         config_shelf_lan = config_shelf_enabled;
+    if ((n = obt_xml_find_node(node, "tray")))
+        config_shelf_tray = obt_xml_node_bool(n);
+    else
+        config_shelf_tray = config_shelf_enabled;
     if ((n = obt_xml_find_node(node, "lanDir")))
         config_shelf_lan_dir = obt_xml_node_string(n);
     /* rounded, airy menus come with the shelf; without it the menus stay

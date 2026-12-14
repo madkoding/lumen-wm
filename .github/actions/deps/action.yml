@@ -30,7 +30,7 @@ runs:
         RUNTIME: ${{ inputs.runtime }}
       run: |
         # what the tests run besides Lumen
-        tools="xvfb xdotool xterm imagemagick fonts-dejavu-core picom hsetroot"
+        tools="xvfb xdotool xterm imagemagick fonts-dejavu-core picom hsetroot dbus-daemon"
         if [ -n "$RUNTIME" ]; then
           pkgs="$tools $(cat "$RUNTIME")"
         else

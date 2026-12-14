@@ -20,6 +20,7 @@
 - Window manager behaviour: `tests/contract/run.sh $PREFIX` (after the build above)
   runs the contract cases (`tests/contract/`) on Xvfb. Every refactor towards the Wayland backend keeps
   them green; a new behaviour gets a case first.
+- Status icons (`openbox/tray.c`): `tests/tray/run.sh $PREFIX`, on a session bus of its own.
 - Shelf and menus: `tools/shelf-themes.sh $PREFIX` shoots every bundled theme and checks contrast;
   `COMPOSITOR=1` runs picom so the menus take the cairo path. CI runs it
   (`.github/workflows/shelf-themes.yml`).

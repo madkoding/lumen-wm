@@ -24,6 +24,7 @@
 #include "menuframe.h"
 #include "screen.h"
 #include "paint.h"
+#include "tray.h"
 #include "obrender/render.h"
 #include "obrender/font.h"
 #include "obrender/theme.h"
@@ -54,6 +55,8 @@
 #define CLOCK_W     78
 #define GLYPH       15
 #define GLYPH_GAP   10
+#define TRAY_W      30    /* a status icon and the room around it */
+#define TRAY_ICON   20
 #define LAN_W       86    /* the glyph and the two rates beside it */
 #define LAN_SECS    2     /* what the rates are averaged over */
 /* Room the shadow needs left and right of the islands, and above them */
@@ -72,6 +75,7 @@
 #define HIT_BATT    (-93)
 #define HIT_LAN     (-94)
 #define HIT_PREV    (-100)
+#define HIT_TRAY    (-200)   /* the first icon; the nth is HIT_TRAY - n */
 #define HIT_TOGGLE  (-101)
 #define HIT_NEXT    (-102)
 
@@ -376,6 +380,7 @@ static struct {
     gboolean         shown;
     gint             wx, wy, ww, wh;
     gint             dock_x, dock_w, status_x, status_w, island_y;
+    gint             tray_n;     /* how many status icons are shown */
     gchar           *lan;        /* the wired interface in use, or NULL */
     guint64          lan_rx, lan_tx;      /* its counters at lan_at */
     gint64           lan_at;
@@ -619,8 +624,8 @@ static void glyph_apps(cairo_t *cr, gdouble cx, gdouble cy, Rgb ink)
     }
 }
 
-/* The best picture of a client's icon as a premultiplied cairo surface. */
-static cairo_surface_t *icon_surface(RrImage *image)
+/* The picture of an icon that suits a size, as a premultiplied cairo surface. */
+static cairo_surface_t *icon_surface(RrImage *image, gint size)
 {
     RrImagePic *best = NULL;
     RrImageSet *set;
@@ -632,8 +637,8 @@ static cairo_surface_t *icon_surface(RrImage *image)
     for (i = 0; i < set->n_original; ++i) {
         RrImagePic *p = set->original[i];
         if (!best ||
-            (best->width < TILE && p->width > best->width) ||
-            (p->width >= TILE && p->width < best->width))
+            (best->width < size && p->width > best->width) ||
+            (p->width >= size && p->width < best->width))
             best = p;
     }
     if (!best || best->width < 1 || best->height < 1) return NULL;
@@ -668,7 +673,7 @@ static void draw_tile(cairo_t *cr, const Tile *t, gdouble x, gdouble y,
     ObClient *c = t->client;
     gboolean iconic = c && c->iconic;
     cairo_surface_t *ic = icon_surface(t->pin_icon ? t->pin_icon :
-                                       c ? c->icon_set : NULL);
+                                       c ? c->icon_set : NULL, TILE);
 
     cairo_save(cr);
     rrect(cr, x, y, TILE, TILE, TILE_RADIUS);
@@ -695,6 +700,55 @@ static void draw_tile(cairo_t *cr, const Tile *t, gdouble x, gdouble y,
     }
     cairo_restore(cr);
     if (ic) cairo_surface_destroy(ic);
+}
+
+/* A status icon, centred in its column; its first letter when the
+   application gave no picture we can read */
+static void draw_tray_item(cairo_t *cr, const ObTrayItem *it, gdouble x,
+                           gdouble y, gboolean hover, const Material *m)
+{
+    gboolean symbolic;
+    cairo_surface_t *ic = icon_surface(tray_item_icon(it, &symbolic),
+                                       2 * TRAY_ICON);
+    gdouble ox = x + (TRAY_W - TRAY_ICON) / 2.0, oy = y - TRAY_ICON / 2.0;
+
+    if (hover) {
+        rrect(cr, x, y - TRAY_W / 2.0, TRAY_W, TRAY_W, 8);
+        set_rgb(cr, m->ink, 0.12);
+        cairo_fill(cr);
+    }
+    cairo_save(cr);
+    if (ic) {
+        gint w = cairo_image_surface_get_width(ic);
+        gint h = cairo_image_surface_get_height(ic);
+        gdouble k = (gdouble)TRAY_ICON / MAX(w, h);
+        cairo_pattern_t *p = cairo_pattern_create_for_surface(ic);
+
+        cairo_pattern_set_filter(p, CAIRO_FILTER_BEST);
+        cairo_translate(cr, ox + (TRAY_ICON - w * k) / 2.0,
+                        oy + (TRAY_ICON - h * k) / 2.0);
+        cairo_scale(cr, k, k);
+        if (symbolic) {
+            set_rgb(cr, m->ink, 1);
+            cairo_mask(cr, p);
+        } else {
+            cairo_set_source(cr, p);
+            cairo_paint(cr);
+        }
+        cairo_pattern_destroy(p);
+        cairo_surface_destroy(ic);
+    } else {
+        gchar init[8] = "";
+        init[g_unichar_to_utf8(g_unichar_toupper(
+                                   g_utf8_get_char(tray_item_title(it))),
+                               init)] = 0;
+        rrect(cr, ox, oy, TRAY_ICON, TRAY_ICON, 5);
+        set_rgb(cr, m->ink, 0.14);
+        cairo_fill(cr);
+        centred_text(cr, init, 12, PANGO_WEIGHT_SEMIBOLD, x + TRAY_W / 2.0, y,
+                     m->ink, 1);
+    }
+    cairo_restore(cr);
 }
 
 /* ---- layout --------------------------------------------------------------- */
@@ -987,6 +1041,11 @@ static void lan_poll(void)
     S.lan_at = now;
 }
 
+static gint tray_w(void)
+{
+    return S.tray_n * TRAY_W;
+}
+
 static gint lan_w(void)
 {
     return S.lan ? LAN_W : 0;
@@ -1105,7 +1164,9 @@ static void layout(void)
     battery_poll();
     net_poll();
     lan_poll();
-    S.status_w = 2 * PAD + CLOCK_W + DIVIDER_W + battery_w() + lan_w() +
+    S.tray_n = config_shelf_tray ? tray_count() : 0;
+    S.status_w = 2 * PAD + CLOCK_W + DIVIDER_W + tray_w() + battery_w() +
+        lan_w() +
         (S.show_net ? 3 : 2) * col_w();
     row_w = S.dock_w + ISLAND_GAP + S.status_w;
     if (S.media_w) row_w += ISLAND_GAP + S.media_w;
@@ -1274,7 +1335,7 @@ static void paint_media(cairo_t *cr, const Material *m, gint y)
     PangoRectangle ink, lg;
     gint i;
     gboolean playing = media_playing();
-    cairo_surface_t *ic = icon_surface(S.art);
+    cairo_surface_t *ic = icon_surface(S.art, TILE);
 
     /* the cover, or a note on a tinted square */
     cairo_save(cr);
@@ -1503,6 +1564,11 @@ static void paint(void)
         cairo_rectangle(cr, dx, y + (ISLAND_H - DIVIDER_H) / 2.0, 1, DIVIDER_H);
         set_rgb(cr, m->divider, m->divider_a);
         cairo_fill(cr);
+        for (i = 0; i < S.tray_n; ++i, gx += TRAY_W) {
+            const ObTrayItem *it = tray_nth(i);
+            if (it) draw_tray_item(cr, it, gx, y + ISLAND_H / 2.0,
+                                   S.hover == HIT_TRAY - i, m);
+        }
         if (bt) {
             gdouble cx0 = gx + cw / 2.0;
             glyph_battery(cr, cx0 - GLYPH / 2.0, gy_text, m->ink,
@@ -1646,6 +1712,7 @@ static gchar *signature(void)
     battery_poll();
     g_string_append_printf(g, "|%d|%d|%u|b:%d%d", covered_by_fullscreen(),
                            S.hover, S.pins_rev, S.batt_pct, S.batt_charging);
+    g_string_append_printf(g, "|t:%u", tray_revision());
     lan_poll();
     if (S.lan)
         g_string_append_printf(g, "|l:%s %s %s", S.lan, S.lan_down, S.lan_up);
@@ -1945,7 +2012,7 @@ void shelf_startup(gboolean reconfig)
     memset(&S, 0, sizeof S);
     S.hover = -1;
     STRUT_PARTIAL_SET(shelf_strut, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-    if (!config_shelf_enabled) return;
+    if (!config_shelf_enabled) { tray_shutdown(); return; }
 
     if (config_shelf_material &&
         !g_ascii_strcasecmp(config_shelf_material, "light"))
@@ -1968,6 +2035,8 @@ void shelf_startup(gboolean reconfig)
     S.argb = ob_backend->canvas_has_alpha(S.win);
     load_pin_icons();
     start_feeds();
+    if (config_shelf_tray) tray_startup();
+    else tray_shutdown();
     layout();
     paint_place(S.win, S.wx, S.wy, S.ww, S.wh);
     shape_input();
@@ -1980,6 +2049,9 @@ void shelf_startup(gboolean reconfig)
 void shelf_shutdown(gboolean reconfig)
 {
     if (!S.win) return;
+    /* kept when only the configuration is read again: the applications
+       would have to register once more */
+    if (!reconfig) tray_shutdown();
     if (S.tick_id) g_source_remove(S.tick_id);
     if (S.snap_id) g_source_remove(S.snap_id);
     ob_backend->canvas_free(S.win);
@@ -2009,6 +2081,9 @@ static gint hit(gint x, gint y)
     if (y >= S.island_y + PAD && y < S.island_y + PAD + TILE) {
         gint cw = col_w();
         gint gx = S.status_x + PAD + CLOCK_W + DIVIDER_W;
+        if (x >= gx && x < gx + tray_w())
+            return HIT_TRAY - (x - gx) / TRAY_W;
+        gx += tray_w();
         if (S.batt_pct >= 0) {
             if (x >= gx && x < gx + cw) return HIT_BATT;
             gx += cw;
@@ -2359,7 +2434,7 @@ void shelf_menu_paint(ObMenuFrame *f)
 
         isz = eh - f->item_margin.top - f->item_margin.bottom;
         if (me->data.normal.icon) {
-            cairo_surface_t *ic = icon_surface(me->data.normal.icon);
+            cairo_surface_t *ic = icon_surface(me->data.normal.icon, TILE);
             if (ic) {
                 gint iw = cairo_image_surface_get_width(ic);
                 gint ih = cairo_image_surface_get_height(ic);
@@ -2408,6 +2483,13 @@ void shelf_menu_paint(ObMenuFrame *f)
     img.stride = cairo_image_surface_get_stride(dst);
     ob_backend->canvas_present(f->window, &img, NULL);
     cairo_surface_destroy(dst);
+}
+
+void shelf_menu_open(ObMenu *menu, gint x)
+{
+    if (!S.win) return;
+    menu_set_place_func(menu, shelf_menu_place);
+    show_menu(menu->name, x, S.wy + S.island_y - MENU_GAP, NULL);
 }
 
 void shelf_menu_startup(void)
@@ -2716,6 +2798,9 @@ gboolean shelf_input(const ObInputEvent *e)
                 show_status_menu(h, e->root_x,
                                  S.wy + S.island_y - MENU_GAP);
             }
+        } else if (h <= HIT_TRAY) {
+            ObTrayItem *it = tray_nth(HIT_TRAY - h);
+            if (it) tray_item_button(it, e->button, e->root_x, e->root_y);
         } else if (h <= HIT_PREV && e->button == 1) {
             const gchar *cmd = h == HIT_PREV ? config_shelf_media->previous :
                                h == HIT_TOGGLE ? config_shelf_media->toggle :
