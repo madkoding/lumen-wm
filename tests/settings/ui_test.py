@@ -150,8 +150,10 @@ class Case(unittest.TestCase):
         with open(pins, "w") as f:
             f.write("Uno|a|uno|Uno\nDos|b|dos|Dos\n")
         app.cfg.set("shelf/pinsFile", pins)
-        w = self.open("taskbar")
-        w["pins:remove:0"].clicked()
+        app.cfg.set("shelf/pinsFile", pins)
+        app.build("taskbar")            # it may be the page on show already
+        spin(0.3)
+        app.widgets["pins:remove:0"].clicked()
         spin()
         with open(pins) as f:
             self.assertEqual(f.read().splitlines()[-1], "Dos|b|dos|Dos")
