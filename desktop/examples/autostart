@@ -7,9 +7,12 @@ nitrogen --restore &
 # Shadows, rounded windows and blur (see picom.conf beside this file)
 picom -b
 
-# Themes, fonts, keyboard, mouse and displays; notifications
+# Themes, fonts, keyboard, mouse and displays
 xfsettingsd &
-/usr/lib/$(uname -m)-linux-gnu/xfce4/notifyd/xfce4-notifyd &
+
+# Notifications, over the taskbar's clock. Only one program can show them, so
+# don't start another (xfce4-notifyd, dunst) before it
+lumen-notify &
 
 # The start menu, kept ready. A tap on the Super key opens it: xcape turns it
 # into Control+Alt+space; bind that to lumen-start in rc.xml

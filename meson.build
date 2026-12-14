@@ -536,7 +536,13 @@ tools = configuration_data()
 tools.set('domain', meson.project_name())
 tools.set('localedir', localedir)
 tools.set('themedir', themedir.startswith('/') ? themedir : prefix / themedir)
-foreach t : ['lumen-start', 'lumen-wallpaper']
+pkgdatadir = get_option('datadir') / meson.project_name()
+tools.set('pkgdatadir', prefix / pkgdatadir)
+foreach m : ['lumen_theme', 'lumen_tray', 'lumen_markup']
+  configure_file(input: 'desktop' / m + '.py.in', output: m + '.py',
+                 configuration: tools, install_dir: pkgdatadir)
+endforeach
+foreach t : ['lumen-start', 'lumen-wallpaper', 'lumen-notify']
   configure_file(input: 'desktop' / t + '.py.in', output: t,
                  configuration: tools, install_dir: bindir,
                  install_mode: 'rwxr-xr-x')
@@ -544,7 +550,8 @@ endforeach
 install_data('desktop/lumen-media', install_dir: bindir,
              install_mode: 'rwxr-xr-x')
 install_data('desktop/examples/autostart', 'desktop/examples/picom.conf',
-             'desktop/examples/uca.xml', install_dir: docdir / 'examples')
+             'desktop/examples/uca.xml',
+             'desktop/examples/org.freedesktop.Notifications.service', install_dir: docdir / 'examples')
 
 install_subdir('themes', install_dir: themedir, strip_directory: true,
                exclude_files: 'Makefile')

@@ -1,0 +1,108 @@
+"""The HTML that senders put in a notification (web apps do), made into the
+markup a card can show. Nothing is fetched: a picture that is neither a local
+file nor inside the text is only named."""
+import base64, os, re
+from html import escape
+from html.parser import HTMLParser
+from urllib.parse import unquote, urlparse
+
+KEPT = {"b": "b", "strong": "b", "i": "i", "em": "i", "u": "u"}
+BLOCKS = {"br", "p", "div", "li", "tr", "ul", "ol", "table", "blockquote", "pre", "hr", "h1", "h2", "h3", "h4", "h5",
+          "h6"}
+# only these are tags: "<jorge>" in a chat is text
+TAGS = BLOCKS | set(KEPT) | {"a", "s", "strike", "del", "ins", "span", "font", "sub", "sup", "small", "big", "tt",
+                             "code", "center", "html", "head", "body", "meta", "tbody", "thead", "td", "th",
+                             "figure", "picture", "img", "video", "audio", "source", "script", "style"}
+HIDDEN = {"script", "style", "video", "audio"}          # what is inside is not for reading
+MARK = {"img": "📷", "video": "🎬", "audio": "🎵"}
+DATA = 6_000_000                                        # the most base64 taken for a picture
+
+
+def inline(src):
+    """The bytes of a data: picture, or None."""
+    head, comma, body = src.partition(",")
+    if not (comma and head.startswith("data:image/") and head.endswith(";base64") and len(body) <= DATA):
+        return None
+    try:
+        return base64.b64decode(body, validate=True) or None
+    except ValueError:
+        return None
+
+
+class _Reader(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out, self.open, self.images, self.hidden = [], [], [], []
+        self.link = None                                # where its text began, and where it leads
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in TAGS:
+            self.handle_data(self.get_starttag_text())
+            return
+        if self.hidden:
+            return
+        a = {k: v or "" for k, v in attrs}
+        if tag in KEPT:
+            self.open.append(KEPT[tag])
+            self.out.append("<%s>" % KEPT[tag])
+        elif tag in BLOCKS:
+            self.out.append("\n")
+        elif tag == "a":
+            self.link = len(self.out), a.get("href", "")
+        elif tag == "img":
+            url = urlparse(a.get("src", ""))
+            path = unquote(url.path)
+            data = inline(a.get("src", ""))
+            if data:
+                self.images.append(data)
+            elif url.scheme in ("", "file") and os.path.isabs(path) and os.path.isfile(path):
+                self.images.append(path)
+            else:
+                self.out.append(" ".join(t for t in (MARK[tag], escape(a.get("alt", ""), False)) if t))
+        elif tag in HIDDEN:
+            if tag in MARK:
+                self.out.append(MARK[tag])
+            self.hidden.append(tag)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if self.hidden and self.hidden[-1] == tag:
+            self.hidden.pop()
+
+    def handle_endtag(self, tag):
+        if tag not in TAGS:
+            self.handle_data("</%s>" % tag)
+        elif self.hidden:
+            if tag == self.hidden[-1]:
+                self.hidden.pop()
+        elif tag in KEPT and KEPT[tag] in self.open:
+            while self.open:                            # closes what was left open inside it
+                inner = self.open.pop()
+                self.out.append("</%s>" % inner)
+                if inner == KEPT[tag]:
+                    break
+        elif tag == "a" and self.link:
+            start, href = self.link
+            text = "".join(self.out[start:]).strip()
+            # a web app's first line says where it is from, which its name already does
+            if not "".join(self.out[:start]).strip() and text == urlparse(href).netloc:
+                del self.out[start:]
+            self.link = None
+        elif tag in BLOCKS:
+            self.out.append("\n")
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.out.append(escape(data, False))
+
+    def handle_comment(self, data):
+        pass
+
+
+def clean(text):
+    """The text as Pango markup, and the pictures it carried: paths or bytes."""
+    reader = _Reader()
+    reader.feed(text)
+    reader.close()
+    out = "".join(reader.out) + "".join("</%s>" % t for t in reversed(reader.open))
+    return re.sub(r"[ \t]*\n\s*", "\n", out).strip(), reader.images

@@ -17,5 +17,7 @@ openbox/shelf.c
 openbox/startupnotify.c
 openbox/translate.c
 openbox/prompt.c
+desktop/lumen-notify.py.in
 desktop/lumen-start.py.in
+desktop/lumen_tray.py.in
 desktop/lumen-wallpaper.py.in

@@ -208,6 +208,25 @@ colours of your theme. Each call opens or closes it. It is for X11, and needs `p
 Run `lumen-start --daemon &` from your autostart so that it opens at once. With `xcape` a tap on the Super key opens
 it too: see the [example](../desktop/examples/autostart). The right button on an application pins it to Home.
 
+### Notifications
+
+`lumen-notify` shows the notifications in the colours of your theme. The cards rise from the taskbar, over its clock
+and status icons; with the shelf off or solid, from the bottom centre of the screen. The pointer over a card stops its
+time, critical ones stay until closed, and a volume or brightness one is updated in place. It is for X11, and needs
+`python3-gi`, `python3-gi-cairo` and `gir1.2-gtk-3.0`; finding the clock also needs `xwininfo`. With a compositor the
+cards are as translucent as the taskbar, and blurred.
+
+A bell among the status icons (with `<tray>` on) counts what is pending. A click on it opens the list, to dismiss
+them one by one or all at once.
+
+Run `lumen-notify &` from your autostart, and no other notification daemon. If one is installed, D-Bus may
+start it for a notification sent before `lumen-notify` runs: copy the
+[service file](../desktop/examples/org.freedesktop.Notifications.service) to `~/.local/share/dbus-1/services/`. `lumen-notify --dnd toggle` switches "do
+not disturb", when only critical ones show. The list keeps the last 50 until you log out; volume and brightness ones
+are not kept. HTML from web apps is shown as text, with a
+thumbnail for a picture that is a local file or comes inside the
+message; nothing is downloaded, and video and sound are only named.
+
 ### Wallpaper
 
 `lumen-wallpaper photo.jpg` shows a picture on every monitor, and with `--here` only on the one with the pointer. It

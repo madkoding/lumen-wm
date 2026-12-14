@@ -1,0 +1,36 @@
+"""The colours of Lumen's theme, shared by the programs in desktop/."""
+import os, re, sys
+import xml.etree.ElementTree as ET
+
+
+def theme():
+    """The colours of Lumen's theme, from its themerc, and the taskbar's opacity."""
+    c = {"bg": "#21252b", "fg": "#e7e9e8", "accent": "#f59e42", "on": "#1b1410", "border": "#3a3f47", "opacity": "100"}
+    home = os.path.expanduser("~")
+    conf = os.environ.get("XDG_CONFIG_HOME", home + "/.config")
+    dirs = os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg"
+    confs = [d + n for d in [conf] + dirs.split(":") for n in ("/lumen/rc.xml", "/openbox/rc.xml")]
+    try:
+        root = ET.parse(next(f for f in confs if os.path.isfile(f))).getroot()
+        name = next(n.text.strip() for e in root if e.tag.split("}")[-1] == "theme"
+                    for n in e if n.tag.split("}")[-1] == "name")
+        for e in root:                      # the taskbar's, for what should look like it
+            if e.tag.split("}")[-1] == "shelf":
+                for n in e:
+                    if n.tag.split("}")[-1] == "opacity" and (n.text or "").strip().isdigit():
+                        c["opacity"] = n.text.strip()
+        for d in (home + "/.themes", home + "/.local/share/themes", "@themedir@", "/usr/local/share/themes",
+                  "/usr/share/themes"):
+            path = "%s/%s/openbox-3/themerc" % (d, name)
+            if os.path.isfile(path):
+                text = open(path, errors="replace").read()
+                for key, prop in (("bg", "menu.items.bg.color"), ("fg", "menu.items.text.color"),
+                                  ("accent", "menu.items.active.bg.color"),
+                                  ("on", "menu.items.active.text.color"), ("border", "menu.border.color")):
+                    m = re.findall(r"^\s*%s:\s*(#[0-9a-fA-F]{6})\b" % re.escape(prop), text, re.M)
+                    if m:
+                        c[key] = m[-1]
+                break
+    except Exception as e:
+        print("lumen: theme:", e, file=sys.stderr)
+    return c

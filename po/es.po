@@ -650,3 +650,26 @@ msgstr "Fijar en la barra"
 #: openbox/shelf.c
 msgid "Unpin from dock"
 msgstr "Quitar de la barra"
+
+#: desktop/lumen-notify.py.in
+msgid "now"
+msgstr "ahora"
+
+#: desktop/lumen-notify.py.in
+msgid "Notifications"
+msgstr "Notificaciones"
+
+#: desktop/lumen-notify.py.in
+msgid "Clear all"
+msgstr "Borrar todas"
+
+#: desktop/lumen-notify.py.in
+msgid "No notifications"
+msgstr "No hay notificaciones"
+
+#: desktop/lumen-notify.py.in
+#, c-format
+msgid "%d notification"
+msgid_plural "%d notifications"
+msgstr[0] "%d notificación"
+msgstr[1] "%d notificaciones"
