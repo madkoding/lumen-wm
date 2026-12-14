@@ -310,6 +310,11 @@ extern gint config_resist_win;
 /*! Number of pixels to resist while crossing a screen's edge */
 extern gint config_resist_edge;
 
+/*! Whether dragging a window to the top of a monitor offers the snap layouts */
+extern gboolean config_snap_enabled;
+/*! The gap around maximised and snapped windows */
+extern gint config_snap_gap;
+
 /*! Delay for hiding menu when opening in milliseconds */
 extern guint    config_menu_hide_delay;
 /*! Center menus vertically about the parent entry */

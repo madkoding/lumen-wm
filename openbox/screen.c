@@ -1398,6 +1398,22 @@ Rect* screen_area(guint desktop, guint head, Rect *search)
     return a;
 }
 
+void screen_pad_area(Rect *a, gint gap)
+{
+    gint bottom = gap;
+
+    if (gap <= 0) return;
+    /* above the shelf there is a gap already */
+    if (shelf_strut.bottom &&
+        RECT_BOTTOM(*a) == (RECT_BOTTOM(monitor_area[screen_num_monitors]) -
+                            shelf_edge.bottom))
+        bottom = MAX(0, gap - SHELF_GAP);
+    a->x += gap;
+    a->y += gap;
+    a->width = MAX(1, a->width - 2 * gap);
+    a->height = MAX(1, a->height - gap - bottom);
+}
+
 typedef struct {
     Rect r;
     gboolean subtract;

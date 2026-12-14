@@ -143,6 +143,10 @@ const Rect* screen_physical_area_primary(gboolean fixed);
  */
 Rect* screen_area(guint desktop, guint head, Rect *search);
 
+/*! Take gap from every side of a, a work area, as the room kept around
+  maximised and snapped windows; above the shelf, only what it lacks. */
+void screen_pad_area(Rect *a, gint gap);
+
 gboolean screen_physical_area_monitor_contains(guint head, Rect *search);
 
 /*! Determines which physical monitor a rectangle is on by calculating the

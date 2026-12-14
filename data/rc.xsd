@@ -24,6 +24,7 @@
         <xsd:complexType>
             <xsd:all>
                 <xsd:element name="resistance" type="ob:resistance"/>
+                <xsd:element minOccurs="0" name="snap" type="ob:snap"/>
                 <xsd:element name="focus" type="ob:focus"/>
                 <xsd:element name="placement" type="ob:placement"/>
                 <xsd:element name="theme" type="ob:theme"/>
@@ -42,6 +43,15 @@
     <!--
          complex types
       -->
+    <xsd:complexType name="snap">
+        <xsd:annotation>
+            <xsd:documentation>the snap layouts and the gap around maximised and snapped windows</xsd:documentation>
+        </xsd:annotation>
+        <xsd:all>
+            <xsd:element minOccurs="0" name="enabled" type="ob:bool"/>
+            <xsd:element minOccurs="0" name="gap" type="xsd:integer"/>
+        </xsd:all>
+    </xsd:complexType>
     <xsd:complexType name="resistance">
         <xsd:annotation>
             <xsd:documentation>defines behaviour of windows when close to each other or the screen edge</xsd:documentation>

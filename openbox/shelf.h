@@ -23,6 +23,9 @@
 
 #include <glib.h>
 
+/*! What is left between the shelf and the work area above it */
+#define SHELF_GAP 8
+
 /*! The space the shelf takes from the work area (bottom edge only) */
 extern StrutPartial shelf_strut;
 

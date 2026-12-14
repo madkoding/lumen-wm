@@ -136,6 +136,9 @@ GSList *config_menu_files;
 gint     config_resist_win;
 gint     config_resist_edge;
 
+gboolean config_snap_enabled;
+gint     config_snap_gap;
+
 GSList *config_per_app_settings;
 
 ObAppSettings* config_create_app_settings(void)
@@ -1370,6 +1373,17 @@ static void parse_menu(xmlNodePtr node, gpointer d)
     }
 }
 
+static void parse_snap(xmlNodePtr node, gpointer d)
+{
+    xmlNodePtr n;
+
+    node = node->children;
+    if ((n = obt_xml_find_node(node, "enabled")))
+        config_snap_enabled = obt_xml_node_bool(n);
+    if ((n = obt_xml_find_node(node, "gap")))
+        config_snap_gap = CLAMP(obt_xml_node_int(n), 0, 200);
+}
+
 static void parse_resistance(xmlNodePtr node, gpointer d)
 {
     xmlNodePtr n;
@@ -1594,6 +1608,11 @@ void config_startup(ObtXmlInst *i)
     config_resist_edge = 20;
 
     obt_xml_register(i, "resistance", parse_resistance, NULL);
+
+    config_snap_enabled = TRUE;
+    config_snap_gap = 8;
+
+    obt_xml_register(i, "snap", parse_snap, NULL);
 
     config_menu_hide_delay = 250;
     config_menu_middle = FALSE;

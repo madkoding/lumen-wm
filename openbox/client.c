@@ -2730,6 +2730,7 @@ void client_try_configure(ObClient *self, gint *x, gint *y, gint *w, gint *h,
         i = screen_find_monitor(&desired);
         a = screen_area(self->desktop, i,
                         (self->max_horz && self->max_vert ? NULL : &desired));
+        screen_pad_area(a, config_snap_gap);
 
         /* set the size and position if maximized */
         if (self->max_horz) {

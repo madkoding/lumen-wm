@@ -1675,7 +1675,7 @@ static void layout(void)
     }
 
     STRUT_PARTIAL_SET(shelf_strut, 0, 0, 0,
-                      EDGE_INSET + ISLAND_H + ISLAND_GAP,
+                      EDGE_INSET + ISLAND_H + SHELF_GAP,
                       0, 0, 0, 0, 0, 0,
                       mon->x, mon->x + mon->width - 1);
 }
