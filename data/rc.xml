@@ -190,6 +190,14 @@
   <!-- <menuPadding>8</menuPadding> -->
   <!-- empty: the system default (fontconfig "Sans"); or a family, e.g. Sansation -->
   <font></font>
+  <!-- what the clock says, as strftime(3) formats: %H:%M:%S has seconds, and
+       %Y in the date is the year -->
+  <clock>%H:%M</clock>
+  <date>%a %-d %b</date>
+  <!-- run by the first tile of the dock instead of showing the root menu,
+       which the right button still does; it finds where to open (the bottom
+       left corner) in $LUMEN_SHELF_X and $LUMEN_SHELF_Y -->
+  <launcher></launcher>
   <!-- where a pin's icon given as a bare name is looked up (a folder of
        /usr/share/icons); a pin's icon may also be a file path -->
   <iconTheme></iconTheme>

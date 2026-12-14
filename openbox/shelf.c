@@ -52,7 +52,9 @@
 #define EDGE_INSET  16
 #define DIVIDER_H   24
 #define DIVIDER_W   (1 + 2 * 8)
-#define CLOCK_W     78
+#define CLOCK_W     78    /* at least */
+#define CLOCK_PX    21
+#define DATE_PX     11
 #define GLYPH       15
 #define GLYPH_GAP   10
 #define TRAY_W      30    /* a status icon and the room around it */
@@ -380,6 +382,7 @@ static struct {
     gboolean         shown;
     gint             wx, wy, ww, wh;
     gint             dock_x, dock_w, status_x, status_w, island_y;
+    gint             clock_w;
     gint             tray_n;     /* how many status icons are shown */
     gchar           *lan;        /* the wired interface in use, or NULL */
     guint64          lan_rx, lan_tx;      /* its counters at lan_at */
@@ -510,6 +513,46 @@ static void centred_text(cairo_t *cr, const gchar *str, gdouble px,
     cairo_move_to(cr, cx - logical.width / 2.0, cy - logical.height / 2.0);
     pango_cairo_show_layout(cr, l);
     g_object_unref(l);
+}
+
+/* Text whose digits all take the same room, so a clock doesn't shake when
+   they change. Returns its width; draws it centred on cy, in the current
+   colour, when asked to. */
+static gdouble steady_text(cairo_t *cr, const gchar *str, gdouble px,
+                           PangoWeight weight, gdouble x, gdouble cy,
+                           gboolean draw)
+{
+    gdouble x0 = x, cell = 0;
+    const gchar *c;
+    PangoLayout *l = text(cr, "", px, weight);
+    PangoRectangle r;
+
+    for (c = "0123456789"; *c; ++c) {
+        pango_layout_set_text(l, c, 1);
+        pango_layout_get_extents(l, NULL, &r);
+        cell = MAX(cell, (gdouble)r.width / PANGO_SCALE);
+    }
+    cell = ceil(cell);
+    for (c = str; *c; ) {
+        /* what is between digits goes together */
+        gint n = 1;
+        gdouble w;
+        if (!g_ascii_isdigit(*c))
+            while (c[n] && !g_ascii_isdigit(c[n])) ++n;
+        pango_layout_set_text(l, c, n);
+        pango_layout_get_extents(l, NULL, &r);
+        w = (gdouble)r.width / PANGO_SCALE;
+        if (draw) {
+            gdouble off = g_ascii_isdigit(*c) ? (cell - w) / 2.0 : 0;
+            cairo_move_to(cr, x + off,
+                          cy - (gdouble)r.height / PANGO_SCALE / 2.0);
+            pango_cairo_show_layout(cr, l);
+        }
+        x += g_ascii_isdigit(*c) ? cell : w;
+        c += n;
+    }
+    g_object_unref(l);
+    return x - x0;
 }
 
 /* Lucide-style glyphs, 24 unit grid drawn with a 2 unit round stroke. */
@@ -1041,6 +1084,49 @@ static void lan_poll(void)
     S.lan_at = now;
 }
 
+/* What a strftime format says now; the usual when there is none */
+static void time_text(gchar *buf, gsize n, const gchar *format,
+                      const gchar *usual, const struct tm *tm)
+{
+    if (!format || !*format || !strftime(buf, n, format, tm) ||
+        !g_utf8_validate(buf, -1, NULL))
+        strftime(buf, n, usual, tm);
+}
+
+static void clock_text(gchar *buf, gsize n, const struct tm *tm)
+{
+    time_text(buf, n, config_shelf_clock, "%H:%M", tm);
+}
+
+static void date_text(gchar *buf, gsize n, const struct tm *tm)
+{
+    time_text(buf, n, config_shelf_date, "%a %-d %b", tm);
+}
+
+static gint clock_width(void)
+{
+    cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_A8, 1, 1);
+    cairo_t *cr = cairo_create(s);
+    time_t now = time(NULL);
+    gchar buf[64];
+    struct tm tm;
+    PangoLayout *l;
+    gdouble w;
+    gint dw;
+
+    localtime_r(&now, &tm);
+    clock_text(buf, sizeof buf, &tm);
+    w = steady_text(cr, buf, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD, 0, 0, FALSE);
+    date_text(buf, sizeof buf, &tm);
+    l = text(cr, buf, DATE_PX, PANGO_WEIGHT_MEDIUM);
+    pango_layout_get_pixel_size(l, &dw, NULL);
+    g_object_unref(l);
+    cairo_destroy(cr);
+    cairo_surface_destroy(s);
+    /* some air at the sides of a text wider than the usual ones */
+    return MAX(CLOCK_W, (gint)ceil(MAX(w, dw)) + 10);
+}
+
 static gint tray_w(void)
 {
     return S.tray_n * TRAY_W;
@@ -1165,7 +1251,8 @@ static void layout(void)
     net_poll();
     lan_poll();
     S.tray_n = config_shelf_tray ? tray_count() : 0;
-    S.status_w = 2 * PAD + CLOCK_W + DIVIDER_W + tray_w() + battery_w() +
+    S.clock_w = clock_width();
+    S.status_w = 2 * PAD + S.clock_w + DIVIDER_W + tray_w() + battery_w() +
         lan_w() +
         (S.show_net ? 3 : 2) * col_w();
     row_w = S.dock_w + ISLAND_GAP + S.status_w;
@@ -1446,7 +1533,7 @@ static void paint(void)
     gint i, y = S.island_y;
     time_t now = time(NULL);
     struct tm tm;
-    gchar tbuf[32], dbuf[32];
+    gchar tbuf[64], dbuf[64];
     gdouble cx;
 
     if (!S.ready || !S.shown) return;
@@ -1546,16 +1633,19 @@ static void paint(void)
 
     /* the status island: clock, rule, glyphs */
     localtime_r(&now, &tm);
-    strftime(tbuf, sizeof tbuf, "%H:%M", &tm);
-    strftime(dbuf, sizeof dbuf, "%a %-d %b", &tm);
-    cx = S.status_x + PAD + CLOCK_W / 2.0;
-    centred_text(cr, tbuf, 21, PANGO_WEIGHT_SEMIBOLD, cx, y + 17, m->ink, 1);
-    centred_text(cr, dbuf, 11, PANGO_WEIGHT_MEDIUM, cx, y + ISLAND_H - 17,
+    clock_text(tbuf, sizeof tbuf, &tm);
+    date_text(dbuf, sizeof dbuf, &tm);
+    cx = S.status_x + PAD + S.clock_w / 2.0;
+    set_rgb(cr, m->ink, 1);
+    steady_text(cr, tbuf, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD,
+                cx - steady_text(cr, tbuf, CLOCK_PX, PANGO_WEIGHT_SEMIBOLD, 0,
+                                 0, FALSE) / 2.0, y + 17, TRUE);
+    centred_text(cr, dbuf, DATE_PX, PANGO_WEIGHT_MEDIUM, cx, y + ISLAND_H - 17,
                  m->ink, 0.62);
     {
-        gdouble dx = S.status_x + PAD + CLOCK_W + 8;
+        gdouble dx = S.status_x + PAD + S.clock_w + 8;
         gint cw = col_w();
-        gdouble gx = S.status_x + PAD + CLOCK_W + DIVIDER_W;
+        gdouble gx = S.status_x + PAD + S.clock_w + DIVIDER_W;
         gchar *bt = S.batt_pct >= 0 ?
                     g_strdup_printf("%d%%", S.batt_pct) : NULL;
         gchar *nt = net_text(), *vt = vol_text();
@@ -1704,10 +1794,12 @@ static gchar *signature(void)
     GList *it;
     time_t now = time(NULL);
     struct tm tm;
-    gchar buf[16];
+    gchar buf[64];
 
     localtime_r(&now, &tm);
-    strftime(buf, sizeof buf, "%H:%M", &tm);
+    clock_text(buf, sizeof buf, &tm);
+    g_string_append(g, buf);
+    date_text(buf, sizeof buf, &tm);
     g_string_append(g, buf);
     battery_poll();
     g_string_append_printf(g, "|%d|%d|%u|b:%d%d", covered_by_fullscreen(),
@@ -2080,7 +2172,7 @@ static gint hit(gint x, gint y)
     }
     if (y >= S.island_y + PAD && y < S.island_y + PAD + TILE) {
         gint cw = col_w();
-        gint gx = S.status_x + PAD + CLOCK_W + DIVIDER_W;
+        gint gx = S.status_x + PAD + S.clock_w + DIVIDER_W;
         if (x >= gx && x < gx + tray_w())
             return HIT_TRAY - (x - gx) / TRAY_W;
         gx += tray_w();
@@ -2779,7 +2871,17 @@ gboolean shelf_input(const ObInputEvent *e)
         break;
     case OB_INPUT_BUTTON_PRESS:
         h = hit(e->x, e->y);
-        if (h == 0 && e->button == 1) {
+        if (h == 0 && e->button == 1 && config_shelf_launcher &&
+            *config_shelf_launcher) {
+            /* where to open: over the tile, above the shelf */
+            gchar *cmd = g_strdup_printf("export LUMEN_SHELF_X=%d "
+                                         "LUMEN_SHELF_Y=%d; %s",
+                                         S.wx + S.dock_x,
+                                         S.wy + S.island_y - MENU_GAP,
+                                         config_shelf_launcher);
+            launch(cmd);
+            g_free(cmd);
+        } else if (h == 0 && (e->button == 1 || e->button == 3)) {
             show_menu("root-menu", S.wx + S.dock_x,
                       S.wy + S.island_y - MENU_GAP, NULL);
         } else if (h <= HIT_NET && h >= HIT_LAN) {

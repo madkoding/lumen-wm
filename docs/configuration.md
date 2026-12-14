@@ -218,6 +218,11 @@ Sun|67°|cloud
     <body></body><text></text><hover></hover><accent></accent>
   </colors>
   <font></font>                       <!-- empty = the system's sans font -->
+  <clock>%H:%M</clock>                <!-- strftime formats: %H:%M:%S shows seconds, -->
+  <date>%a %-d %b</date>              <!-- %a %-d %b %Y the year -->
+  <launcher></launcher>               <!-- the first tile's command; empty = the root menu, which the right
+                                           button always opens. $LUMEN_SHELF_X and $LUMEN_SHELF_Y tell it
+                                           where: its bottom left corner -->
   <iconTheme></iconTheme>             <!-- where bare icon names are looked up -->
 
   <pins>
