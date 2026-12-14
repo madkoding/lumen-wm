@@ -1,0 +1,97 @@
+!! Lumen-Nord, from Lumen-Amber, based on Onyx by Dana Jansens
+!! inspired by "Carbon" by p0ng, and the ever so popular Vista glass look
+
+!! Menu background
+menu.items.bg: flat solid
+menu.items.bg.color: #2e3440
+menu.items.bg.colorTo: #2e3440
+
+!! Menu text
+menu.items.text.color: #e5e9f0
+menu.items.justify: left
+menu.items.disabled.text.color: #8893a8
+
+!! Menu headers
+menu.title.bg: flat solid
+menu.title.bg.color: #2e3440
+menu.title.bg.colorTo: #2e3440
+menu.title.text.color: #8fd0e0
+menu.title.text.justify: center
+
+!! Selected menu item
+menu.items.active.bg: flat solid
+menu.items.active.bg.color: #88c0d0
+menu.items.active.bg.colorTo: #88c0d0
+menu.items.active.text.color: #20262f
+
+!! Titlebar
+window.active.title.bg: flat solid
+window.active.title.bg.color: #2e3440
+window.active.title.bg.colorTo: #2e3440
+window.inactive.title.bg: flat solid
+window.inactive.title.bg.color: #272c36
+window.inactive.title.bg.colorTo: #272c36
+
+!! Titlebar text
+window.label.text.justify: center
+window.active.label.bg: parentrelative
+window.active.label.text.color: #eceff4
+window.inactive.label.bg: parentrelative
+window.inactive.label.text.color: #8f9bb0
+
+!! Window buttons
+window.*.button.*.bg: parentrelative
+window.active.button.*.hover.bg: flat solid
+window.inactive.button.*.hover.bg: parentrelative
+window.*.button.*.pressed.bg: flat splitvertical gradient border
+
+window.active.button.*.hover.bg.color: #88c0d0
+window.active.button.*.hover.bg.colorTo: #88c0d0
+window.active.button.*.hover.bg.border.color: #88c0d0
+
+window.active.button.*.pressed.bg.color: #5e9aab
+window.active.button.*.pressed.bg.colorTo: #5e9aab
+window.active.button.*.pressed.image.color: #20262f
+window.active.button.*.pressed.bg.border.color: #5e9aab
+window.inactive.button.*.pressed.bg.color: #434c5e
+window.inactive.button.*.pressed.bg.colorTo: #434c5e
+window.inactive.button.*.pressed.image.color: #eceff4
+window.inactive.button.*.pressed.bg.border.color: #434c5e
+
+window.active.button.*.image.color: #d8dee9
+window.active.button.disabled.image.color: #66718a
+window.inactive.button.*.image.color: #8f9bb0
+window.inactive.button.disabled.image.color: #566078
+
+!! Borders
+window.active.border.color: #88c0d0
+window.inactive.border.color: #434c5e
+window.inactive.title.separator.color: #272c36
+border.width: 1
+padding.width: 6
+window.handle.width: 0
+window.active.client.color: #2e3440
+window.inactive.client.color: #272c36
+window.client.padding.width: 0
+window.client.padding.height: 0
+menu.overlap: 0
+
+!! Font shadows
+menu.items.font:shadow=y:shadowtint=30
+
+!! On-screen displays
+osd.bg: flat solid
+osd.bg.color: #2e3440
+osd.bg.colorTo: #2e3440
+window.active.button.*.pressed.bg: flat solid
+window.active.button.hover.image.color: #20262f
+padding.height: 5
+focus.cycle.border.color: #88c0d0
+focus.cycle.bg.color: #2e3440
+
+!! the frame is the accent; menus, the shelf and popups stay quiet
+menu.border.width: 1
+menu.border.color: #434c5e
+osd.border.width: 1
+osd.border.color: #434c5e
+window.active.title.separator.color: #434c5e

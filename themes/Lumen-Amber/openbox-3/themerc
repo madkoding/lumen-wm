@@ -1,0 +1,97 @@
+!! Lumen-Amber, based on Onyx by Dana Jansens
+!! inspired by "Carbon" by p0ng, and the ever so popular Vista glass look
+
+!! Menu background
+menu.items.bg: flat solid
+menu.items.bg.color: #21252b
+menu.items.bg.colorTo: #21252b
+
+!! Menu text
+menu.items.text.color: #e7e9e8
+menu.items.justify: left
+menu.items.disabled.text.color: #7c838c
+
+!! Menu headers
+menu.title.bg: flat solid
+menu.title.bg.color: #21252b
+menu.title.bg.colorTo: #21252b
+menu.title.text.color: #ffd27a
+menu.title.text.justify: center
+
+!! Selected menu item
+menu.items.active.bg: flat solid
+menu.items.active.bg.color: #f59e42
+menu.items.active.bg.colorTo: #f59e42
+menu.items.active.text.color: #1b1410
+
+!! Titlebar
+window.active.title.bg: flat solid
+window.active.title.bg.color: #21252b
+window.active.title.bg.colorTo: #21252b
+window.inactive.title.bg: flat solid
+window.inactive.title.bg.color: #181a20
+window.inactive.title.bg.colorTo: #181a20
+
+!! Titlebar text
+window.label.text.justify: center
+window.active.label.bg: parentrelative
+window.active.label.text.color: #f0f3f6
+window.inactive.label.bg: parentrelative
+window.inactive.label.text.color: #8b929b
+
+!! Window buttons
+window.*.button.*.bg: parentrelative
+window.active.button.*.hover.bg: flat solid
+window.inactive.button.*.hover.bg: parentrelative
+window.*.button.*.pressed.bg: flat splitvertical gradient border
+
+window.active.button.*.hover.bg.color: #f59e42
+window.active.button.*.hover.bg.colorTo: #f59e42
+window.active.button.*.hover.bg.border.color: #f59e42
+
+window.active.button.*.pressed.bg.color: #c97a2b
+window.active.button.*.pressed.bg.colorTo: #c97a2b
+window.active.button.*.pressed.image.color: #1b1410
+window.active.button.*.pressed.bg.border.color: #c97a2b
+window.inactive.button.*.pressed.bg.color: #343941
+window.inactive.button.*.pressed.bg.colorTo: #343941
+window.inactive.button.*.pressed.image.color: #f0f3f6
+window.inactive.button.*.pressed.bg.border.color: #343941
+
+window.active.button.*.image.color: #e0e0e0
+window.active.button.disabled.image.color: #5a6068
+window.inactive.button.*.image.color: #8b929b
+window.inactive.button.disabled.image.color: #4a5058
+
+!! Borders
+window.active.border.color: #f59e42
+window.inactive.border.color: #3a3f47
+window.inactive.title.separator.color: #181a20
+border.width: 1
+padding.width: 6
+window.handle.width: 0
+window.active.client.color: #21252b
+window.inactive.client.color: #181a20
+window.client.padding.width: 0
+window.client.padding.height: 0
+menu.overlap: 0
+
+!! Font shadows
+menu.items.font:shadow=y:shadowtint=30
+
+!! On-screen displays
+osd.bg: flat solid
+osd.bg.color: #21252b
+osd.bg.colorTo: #21252b
+window.active.button.*.pressed.bg: flat solid
+window.active.button.hover.image.color: #1b1410
+padding.height: 5
+focus.cycle.border.color: #f59e42
+focus.cycle.bg.color: #21252b
+
+!! the frame is the accent; menus, the shelf and popups stay quiet
+menu.border.width: 1
+menu.border.color: #3a3f47
+osd.border.width: 1
+osd.border.color: #3a3f47
+window.active.title.separator.color: #3a3f47
