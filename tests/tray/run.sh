@@ -91,6 +91,12 @@ click "$(icon_x 1)" 1
 shows 2; ok $? "an application that hangs doesn't show nor get in the way"
 kill $third
 
+"$ITEM" fourth huge >>"$WORK/calls" 2>&1 &
+fourth=$!
+until_ shows 3; ok $? "an icon of 786 pixels shows"
+kill $fourth
+until_ shows 2
+
 "$PREFIX/bin/lumen-wm" --reconfigure; sleep 2
 until_ shows 2; ok $? "they stay when Lumen is reconfigured"
 "$PREFIX/bin/lumen-wm" --restart; sleep 2
