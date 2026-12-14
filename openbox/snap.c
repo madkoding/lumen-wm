@@ -45,6 +45,10 @@ static struct {
     ObInternalWindow preview_win, bar_win;
 } S;
 
+/* where the drag began, and whether it may call the bar yet */
+static gint from_y;
+static gboolean armed;
+
 static void canvas_make(ObInternalWindow *w)
 {
     w->type = OB_WINDOW_CLASS_INTERNAL;
@@ -213,6 +217,12 @@ static void show(ObClient *c, guint monitor)
     paint_bar();
 }
 
+void snap_drag_start(gint y)
+{
+    from_y = y;
+    armed = FALSE;
+}
+
 /* the cell of a drawing under x, y */
 static void under(gint x, gint y, gint *layout, gint *cell)
 {
@@ -247,6 +257,7 @@ void snap_drag_motion(ObClient *c, gint x, gint y)
     Rect at;
 
     if (!config_snap_enabled || c->fullscreen ||
+        c->type != OB_CLIENT_TYPE_NORMAL || c->modal ||
         !(c->functions & OB_CLIENT_FUNC_RESIZE) ||
         !(c->functions & OB_CLIENT_FUNC_MAXIMIZE))
         return;
@@ -264,8 +275,12 @@ void snap_drag_motion(ObClient *c, gint x, gint y)
 
     if (S.shown && S.monitor != monitor)
         snap_drag_end();
+    /* a window taken by a title bar that is already at the top is not being
+       brought there: the pointer has to leave the top first, or go up */
+    if (y >= mon->y + TRIGGER || y <= from_y - 8)
+        armed = TRUE;
     if (y < mon->y + TRIGGER) {
-        if (!S.shown) show(c, monitor);
+        if (!S.shown && armed) show(c, monitor);
     }
     else if (S.shown && !(x >= S.bar.x && x < S.bar.x + S.bar.width &&
                           y < S.bar.y + S.bar.height))

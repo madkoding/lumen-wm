@@ -24,6 +24,9 @@
 
 struct _ObClient;
 
+/*! A drag begins with the pointer at this height. */
+void snap_drag_start(gint y);
+
 /*! The snap layouts, offered while a window is dragged with the pointer: the
   pointer is now at x, y. Shows the bar near the top of a monitor, lights up
   the zone under the pointer and shows where the window would go, or hides. */

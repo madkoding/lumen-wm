@@ -268,6 +268,8 @@ void moveresize_start(ObClient *c, gint x, gint y, guint b, ObMoveResize cnr)
         cur_h = c->snapped_from.height;
     }
 
+    snap_drag_start(y);
+
     moveresize_in_progress = TRUE;
     waiting_for_sync = 0;
 
@@ -893,7 +895,7 @@ gboolean moveresize_event(const ObInputEvent *e)
                    returns there */
                 moveresize_end(TRUE);
                 if (whole)
-                    client_maximize(c, TRUE, 0);
+                    client_snap_maximize(c, &frame);
                 else
                     client_snap(c, &frame);
             }

@@ -549,6 +549,10 @@ void client_maximize(ObClient *self, gboolean max, gint dir);
   it first */
 void client_snap(ObClient *self, const Rect *frame);
 
+/*! Maximize a window on the monitor of frame, so that restoring it returns it
+  where it is now */
+void client_snap_maximize(ObClient *self, const Rect *frame);
+
 /*! Whether it still has the size it was snapped to */
 gboolean client_snapped(ObClient *self);
 

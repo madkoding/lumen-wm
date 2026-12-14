@@ -217,5 +217,37 @@ drag 700 400
 window 300 300; drag $TOP $LEFT; drag $TOP $RIGHT; drag 700 400
 [ "$(size)" = "$small" ]; ok $? "snapped twice, it still remembers the first size"
 
+# ---- found in review
+rc; start $ONE 900x1400+1200+0
+window 300 300; before=$(frame); drag 1650 20 1725 50
+check "the whole of another monitor maximises there" 1208 8 884 1384
+key super+m
+check "and restoring goes back to where the drag began" $before
+gtk tall 900; drag 1650 20 1575 65
+read -r x y w h <<<"$(frame)"
+[ $((y + h)) -le 1392 ]; ok $? "too tall for the lower half, it stays on its monitor ($(frame))"
+rc; start $ONE
+gtk min 1000; drag $TOP $RIGHT
+read -r x y w h <<<"$(frame)"
+[ "$x" -ge 0 ] && [ $((x + w)) -le 1192 ]; ok $? "nor past the right edge ($(frame))"
+gtk dialog; hold $TOP
+[ "$(pixel 400 40)" = "$bg" ]; ok $? "a dialog has no bar"
+release
+# a window already at the top, taken sideways
+window 300 0
+read -r x y w h <<<"$(frame)"
+move $((x + 60)) $((y + 10)); xdotool mousedown 1
+move 600 $((y + 14)); move 700 $((y + 12))
+[ "$(pixel 400 40)" = "$bg" ]; ok $? "dragging a window at the top does not call the bar"
+move 700 300; move 600 20
+[ "$(pixel 400 40)" != "$bg" ]; ok $? "leaving the top and coming back does"
+release
+window 300 0
+read -r x y w h <<<"$(frame)"
+move $((x + 60)) $((y + 16)); xdotool mousedown 1
+move 500 $((y + 16)); move 600 2
+[ "$(pixel 400 40)" != "$bg" ]; ok $? "and so does pushing it up"
+release
+
 echo "1..$n"
 [ "$fails" = 0 ]

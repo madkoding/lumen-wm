@@ -3170,24 +3170,55 @@ gboolean client_snapped(ObClient *self)
         !self->max_horz && !self->max_vert;
 }
 
-void client_snap(ObClient *self, const Rect *frame)
+/* moves and sizes its frame into a zone, keeping it on the zone's monitor
+   when its own limits make it larger */
+static void client_fit(ObClient *self, const Rect *frame)
 {
-    gint x, y, w, h, lw, lh;
-    Rect from;
+    gint x, y, w, h, lw, lh, fw, fh;
+    Rect *area;
 
-    client_maximize(self, FALSE, 0);
-    /* from one zone to another, the size before the first is the one to
-       give back */
-    from = client_snapped(self) ? self->snapped_from : self->area;
     x = frame->x;
     y = frame->y;
     w = frame->width - self->frame->size.left - self->frame->size.right;
     h = frame->height - self->frame->size.top - self->frame->size.bottom;
     frame_frame_gravity(self->frame, &x, &y);
     client_try_configure(self, &x, &y, &w, &h, &lw, &lh, TRUE);
+
+    fw = w + self->frame->size.left + self->frame->size.right;
+    fh = h + self->frame->size.top + self->frame->size.bottom;
+    area = screen_area(self->desktop, screen_find_monitor(frame), NULL);
+    screen_pad_area(area, config_snap_gap);
+    x = MAX(area->x, MIN(frame->x, area->x + area->width - fw));
+    y = MAX(area->y, MIN(frame->y, area->y + area->height - fh));
+    g_slice_free(Rect, area);
+
+    frame_frame_gravity(self->frame, &x, &y);
     client_configure(self, x, y, w, h, TRUE, TRUE, FALSE);
+}
+
+void client_snap(ObClient *self, const Rect *frame)
+{
+    Rect from;
+
+    client_maximize(self, FALSE, 0);
+    /* from one zone to another, the size before the first is the one to
+       give back */
+    from = client_snapped(self) ? self->snapped_from : self->area;
+    client_fit(self, frame);
     self->snapped_from = from;
     self->snapped_to = self->area;
+}
+
+void client_snap_maximize(ObClient *self, const Rect *frame)
+{
+    Rect from;
+
+    client_maximize(self, FALSE, 0);
+    from = self->area;
+    /* maximizing fills the monitor the window is on */
+    client_fit(self, frame);
+    client_maximize(self, TRUE, 0);
+    self->pre_max_area = from;
 }
 
 void client_maximize(ObClient *self, gboolean max, gint dir)
