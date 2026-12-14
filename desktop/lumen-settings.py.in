@@ -51,7 +51,7 @@ class Settings(Gtk.Application):
             sys.excepthook = hook
             self.ui.window.connect("delete-event", lambda *a: self.ui.flush())
             self.ui.window.show_all()
-        if args and args[0] in self.ui.pages:
+        if args and lumen_ui.ALIASES.get(args[0], args[0]) in self.ui.pages:
             self.ui.show(args[0])
         self.ui.window.present()
         return 0

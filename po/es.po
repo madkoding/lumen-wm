@@ -1657,3 +1657,57 @@ msgstr "El archivo cambió en disco mientras tanto: copia tu texto y vuelve a ab
 
 msgid "The file changed on disk meanwhile, so nothing was written. The page shows it as it is now."
 msgstr "El archivo cambió en disco mientras tanto, así que no se escribió nada. La página ya lo muestra como está ahora."
+
+msgid "Fill"
+msgstr "Llenar"
+
+msgid "Stretch"
+msgstr "Estirar"
+
+msgid "Fit"
+msgstr "Ajustar"
+
+msgid "Centred"
+msgstr "Centrada"
+
+msgid "Tiled"
+msgstr "Mosaico"
+
+msgid "Off"
+msgstr "Apagado"
+
+msgid "No monitors were found."
+msgstr "No se encontraron monitores."
+
+msgid "Drag the monitors to where they are on your desk."
+msgstr "Arrastra los monitores a donde están en tu escritorio."
+
+msgid "Discard"
+msgstr "Descartar"
+
+msgid "Monitor %(n)d: %(name)s"
+msgstr "Monitor %(n)d: %(name)s"
+
+msgid "Turn the monitor on and apply before giving it a picture."
+msgstr "Enciende el monitor y aplica antes de ponerle un fondo."
+
+msgid "The same on every monitor"
+msgstr "El mismo en todos los monitores"
+
+msgid "Off: only the one selected on the map"
+msgstr "Desactivado: solo en el elegido en el mapa"
+
+msgid "How it fits"
+msgstr "Cómo se ajusta"
+
+msgid "Another picture…"
+msgstr "Otra imagen…"
+
+msgid "There are no pictures in your Pictures folder yet."
+msgstr "Todavía no hay imágenes en tu carpeta de imágenes."
+
+msgid "Displays and wallpaper"
+msgstr "Pantallas y fondo"
+
+msgid "screen monitor resolution refresh rotation orientation background picture image wallpaper"
+msgstr "pantalla monitor resolución frecuencia rotación orientación fondo imagen wallpaper"

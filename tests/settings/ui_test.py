@@ -111,6 +111,40 @@ class Case(unittest.TestCase):
         self.assertEqual(w["key:0"].get_label(), "Ctrl + Alt + ←")
         self.assertIn("izquierda", k.describe([("GoToDesktop", {"to": "left"})]))
 
+    def test_screens_and_wallpaper_are_one_page(self):
+        ids = [p.id for p in lumen_pages.PAGES]
+        self.assertNotIn("wallpaper", ids)
+        app.show("wallpaper")                    # the old name still leads there
+        spin()
+        self.assertEqual(app.page_id, "displays")
+
+    def test_picking_a_picture_for_one_screen_or_all(self):
+        open(os.environ["CALLS"], "w").close()
+        app.build("displays")
+        spin(1)
+        w = app.widgets
+        w["map"].select("DP-0")
+        spin()
+        app.widgets["pic:0"].clicked()
+        spin()
+        self.assertIn("--head=1", calls())       # DP-0 is monitor 1
+        self.assertNotIn("--head=0", calls())
+        app.widgets["pic-all"].set_active(True)
+        app.widgets["pic:0"].clicked()
+        spin()
+        self.assertIn("--head=0", calls())
+
+    def test_dragging_a_screen_in_the_map(self):
+        app.build("displays")
+        spin(1)
+        m = app.widgets["map"]
+        self.assertEqual(m.selected, "DP-2")     # the main one, to begin with
+        self.assertFalse(app.widgets["displays:apply"].get_sensitive())
+        m.drop("DP-0", 4500, 0)
+        spin()
+        self.assertTrue(app.widgets["displays:apply"].get_sensitive())
+        self.assertNotIn("xrandr --output", calls().split("--listmonitors")[-1])
+
     def test_sound(self):
         w = self.open("sound")
         w["volume:38"].set_value(70)

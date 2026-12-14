@@ -10,6 +10,7 @@ from lumen_system import have, run
 from lumen_theme import theme
 
 _ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+ALIASES = {"wallpaper": "displays"}      # pages that were joined
 CONF = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 LATER = 200     # ms a slider or a number rests before its value is taken
 
@@ -33,6 +34,7 @@ window.settings, .settings .page, .settings .page viewport { background: %(bg)s;
 .settings entry:focus { border-color: %(accent)s; }
 .settings button { background: alpha(%(fg)s,.08); color: %(fg)s; border: 1px solid alpha(%(fg)s,.1);
   border-radius: 8px; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; padding: 4px 10px; }
+.settings button:disabled { opacity: .35; }
 .settings button:hover { background: alpha(%(fg)s,.15); }
 .settings button.suggested { background: %(accent)s; }
 .settings button.suggested label { color: %(on)s; }
@@ -200,6 +202,7 @@ class App:
             self.build(row.page.id)
 
     def show(self, ident):
+        ident = ALIASES.get(ident, ident)
         for row in self.list.get_children():
             if row.page.id == ident:
                 self.list.select_row(row)

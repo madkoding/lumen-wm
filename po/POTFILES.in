@@ -21,6 +21,7 @@ desktop/lumen-notify.py.in
 desktop/lumen-settings.py.in
 desktop/lumen_pages_keys.py.in
 desktop/lumen_pages_look.py.in
+desktop/lumen_pages_screens.py.in
 desktop/lumen_pages_system.py.in
 desktop/lumen_pages_wm.py.in
 desktop/lumen_ui.py.in

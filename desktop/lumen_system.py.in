@@ -90,16 +90,93 @@ def parse_xrandr(text):
     return outputs
 
 
-def arrange(outputs, order):
-    """Side by side in this order, each one centred on the tallest."""
-    by_name = {o.name: o for o in outputs}
-    row = [by_name[n] for n in order if by_name[n].on]
-    tallest = max((o.size()[1] for o in row), default=0)
-    x = 0
-    for out in row:
-        w, h = out.size()
-        out.x, out.y = x, (tallest - h) // 2
-        x += w
+def _overlaps(x, y, w, h, other):
+    ow, oh = other.size()
+    return x < other.x + ow and other.x < x + w and y < other.y + oh and other.y < y + h
+
+
+def _against(out, others, x, y):
+    """The place nearest x, y where out touches one of others and covers none."""
+    w, h = out.size()
+    best = None
+    for o in others:
+        ow, oh = o.size()
+        along = min(max(y, o.y - h + 1), o.y + oh - 1)
+        across = min(max(x, o.x - w + 1), o.x + ow - 1)
+        for value in (o.y, o.y + oh - h, o.y + (oh - h) // 2):     # nearly in line: in line
+            if abs(along - value) <= min(h, oh) // 10:
+                along = value
+                break
+        for value in (o.x, o.x + ow - w, o.x + (ow - w) // 2):
+            if abs(across - value) <= min(w, ow) // 10:
+                across = value
+                break
+        for px, py in ((o.x - w, along), (o.x + ow, along), (across, o.y - h), (across, o.y + oh)):
+            far = (px - x) ** 2 + (py - y) ** 2
+            if (best is None or far < best[0]) and not any(_overlaps(px, py, w, h, n) for n in others):
+                best = (far, px, py)
+    if best:
+        out.x, out.y = best[1], best[2]
+
+
+def _to_origin(outputs):
+    on = [o for o in outputs if o.on]
+    left = min((o.x for o in on), default=0)
+    top = min((o.y for o in on), default=0)
+    for o in on:
+        o.x, o.y = o.x - left, o.y - top
+
+
+def place(outputs, name, x, y):
+    """Puts a screen as near x, y as it can be while touching the others."""
+    out = next(o for o in outputs if o.name == name)
+    others = [o for o in outputs if o.on and o is not out]
+    if others:
+        _against(out, others, x, y)
+    settle(outputs)
+
+
+def settle(outputs):
+    """No screen over another, none apart from the rest."""
+    done = []
+    for out in sorted((o for o in outputs if o.on), key=lambda o: (o.x, o.y)):
+        if done:
+            _against(out, done, out.x, out.y)
+        done.append(out)
+    _to_origin(outputs)
+
+
+def parse_monitors(text):
+    """`xrandr --listmonitors`: name -> the number wallpaper tools give it."""
+    return {name: int(n) for n, name in re.findall(r"^\s*(\d+): \S+ \S+\s+(\S+)$", text, re.M)}
+
+
+# ---- pictures
+
+def parse_wallpapers(text):
+    """nitrogen's record: monitor number -> (picture, mode)."""
+    found = {}
+    for number, body in re.findall(r"\[xin_(\d+)\]\n((?:(?!\[).*\n?)*)", text):
+        values = dict(re.findall(r"^(\w+)=(.*)$", body, re.M))
+        if values.get("file"):
+            found[int(number)] = (values["file"], int(values.get("mode", "5") or 5))
+    return found
+
+
+def find_pictures(dirs, limit=60, depth=2):
+    """The pictures in these folders and the ones just inside them."""
+    found = []
+    for top in dirs:
+        for root, folders, files in os.walk(top):
+            if root[len(top):].count(os.sep) >= depth - 1:
+                folders[:] = []
+            folders.sort()
+            for name in sorted(files):
+                if name.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".bmp")):
+                    found.append(os.path.join(root, name))
+                    if len(found) >= limit:
+                        return found
+    return found
 
 
 def xrandr_command(outputs):

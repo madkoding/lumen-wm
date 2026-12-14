@@ -1,7 +1,7 @@
-"""Appearance, wallpaper and displays."""
-import copy, os, re
+"""Appearance."""
+import os, re
 
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
+from gi.repository import Gtk, Pango
 
 import lumen_system as sysm
 from lumen_ui import CONF, Card, Page, _, box, label
@@ -11,7 +11,6 @@ DATA = os.environ.get("XDG_DATA_HOME") or HOME + "/.local/share"
 THEME_DIRS = [HOME + "/.themes", DATA + "/themes", "@themedir@", "/usr/local/share/themes", "/usr/share/themes"]
 ICON_DIRS = [HOME + "/.icons", DATA + "/icons", "/usr/local/share/icons", "/usr/share/icons"]
 PICOM = CONF + "/picom/picom.conf"
-WALL_DIRS = [HOME + "/Imágenes", HOME + "/Pictures", DATA + "/backgrounds", "/usr/share/backgrounds"]
 
 
 # ---- XFCE's settings daemon, which applies the look of GTK programs
@@ -161,180 +160,7 @@ def appearance(app, page):
         card.row(text, app.remember("xs:" + prop, w))
 
 
-# ---- wallpaper
-
-def monitors():
-    display = Gdk.Display.get_default()
-    found = []
-    for i in range(display.get_n_monitors()):
-        m = display.get_monitor(i)
-        g = m.get_geometry()
-        found.append((i, m.get_model() or "", g.width, g.height))
-    return found
-
-
-def saved_wallpapers():
-    """nitrogen's record: monitor number -> picture."""
-    text = sysm._read(CONF + "/nitrogen/bg-saved.cfg")
-    return {int(n): f for n, f in re.findall(r"\[xin_(\d+)\]\s*\nfile=(.*)", text)}
-
-
-def wallpaper(app, page):
-    if not app.need(page, "nitrogen"):
-        return
-    saved = saved_wallpapers()
-
-    def pick(heads):
-        d = Gtk.FileChooserDialog(title=_("Choose a picture"), transient_for=app.window,
-                                  action=Gtk.FileChooserAction.OPEN)
-        d.add_buttons(_("Cancel"), Gtk.ResponseType.CANCEL, _("Use it"), Gtk.ResponseType.OK)
-        only = Gtk.FileFilter()
-        only.set_name(_("Pictures"))
-        only.add_pixbuf_formats()
-        d.add_filter(only)
-        start = next((w for w in WALL_DIRS if os.path.isdir(w)), HOME)
-        d.set_current_folder(start)
-        preview = Gtk.Image()
-        d.set_preview_widget(preview)
-
-        def show(*a):
-            path = d.get_preview_filename()
-            try:
-                preview.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(path, 260, 200))
-                d.set_preview_widget_active(True)
-            except (GLib.Error, TypeError):
-                d.set_preview_widget_active(False)
-
-        d.connect("update-preview", show)
-        path = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
-        d.destroy()
-        if path:
-            for head in heads:
-                sysm.run(["nitrogen", "--set-zoom-fill", "--save", "--head=%d" % head, path])
-            app.refresh()
-
-    mons = monitors()
-    card = Card(page, _("Each monitor"))
-    for i, model, w, h in mons:
-        image = Gtk.Image.new_from_icon_name("image-missing", Gtk.IconSize.DIALOG)
-        if i in saved and os.path.isfile(saved[i]):
-            try:
-                image.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_scale(saved[i], 160, 90, True))
-            except GLib.Error:
-                pass
-        text = _("Monitor %(n)d — %(w)d × %(h)d") % {"n": i + 1, "w": w, "h": h}
-        card.row(text, box(image, app.button("wall:%d" % i, _("Change…"), lambda i=i: pick([i])), spacing=14),
-                 os.path.basename(saved.get(i, "")) or None)
-    card.row(_("The same on all of them"), app.button("wall:all", _("Choose…"), lambda: pick([m[0] for m in mons])))
-
-
-# ---- displays
-
-def displays(app, page):
-    if not app.need(page, "xrandr"):
-        return
-    outputs = sysm.parse_xrandr(sysm.run(["xrandr", "--query"]) or "")
-    before = copy.deepcopy(outputs)
-    order = [o.name for o in sorted(outputs, key=lambda o: (not o.on, o.x, o.y))]
-    moved = [False]
-    rotations = [("normal", _("Landscape")), ("left", _("Portrait, turned left")),
-                 ("right", _("Portrait, turned right")), ("inverted", _("Upside down"))]
-
-    def primary(name, on):
-        for o in outputs:
-            o.primary = (o.name == name) if on else (o.primary and o.name != name)
-
-    def power(o, on):
-        o.on = on
-        moved[0] = True     # it needs a place of its own, or leaves a gap to close
-
-    def shift(name, step):
-        i = order.index(name)
-        if 0 <= i + step < len(order):
-            order[i], order[i + step] = order[i + step], order[i]
-            moved[0] = True
-            where.set_text(_("From left to right: %s") % " · ".join(order))
-
-    for out in [next(o for o in outputs if o.name == n) for n in order]:
-        card = Card(page, out.name)
-        rate = Gtk.ComboBoxText()
-
-        def rates(o=out, rate=rate):
-            rate.remove_all()
-            for r in o.modes.get(o.mode, []):
-                rate.append(r, "%s Hz" % r)
-            if o.rate not in o.modes.get(o.mode, []):
-                o.rate = o.modes.get(o.mode, [""])[0]
-            rate.set_active_id(o.rate)
-
-        def mode(value, o=out, rates=rates):
-            o.mode = value
-            rates(o)
-
-        card.row(_("On"), app.switch("on:" + out.name, out.on, lambda v, o=out: power(o, v)))
-        card.row(_("Main monitor"), app.switch("primary:" + out.name, out.primary,
-                                               lambda v, o=out: primary(o.name, v)))
-        card.row(_("Resolution"), app.combo("mode:" + out.name, [(m, m) for m in out.modes], out.mode, mode))
-        rates()
-        rate.connect("changed", lambda w, o=out: w.get_active_id() and setattr(o, "rate", w.get_active_id()))
-        card.row(_("Refresh rate"), app.remember("rate:" + out.name, rate))
-        card.row(_("Orientation"), app.combo("turn:" + out.name, rotations, out.rotation,
-                                             lambda v, o=out: (setattr(o, "rotation", v),
-                                                               moved.__setitem__(0, True))))
-        card.row(_("Position"), box(app.button(None, "←", lambda n=out.name: shift(n, -1)),
-                                    app.button(None, "→", lambda n=out.name: shift(n, 1))))
-
-    where = label(_("From left to right: %s") % " · ".join(order), "hint")
-
-    def apply():
-        if moved[0]:
-            sysm.arrange(outputs, order)
-        if not any(o.on for o in outputs):
-            return app.error(_("At least one monitor has to stay on."))
-        cmd = sysm.xrandr_command(outputs)
-        if cmd == sysm.xrandr_command(before):
-            return
-        if sysm.run(cmd) is None:
-            sysm.run(sysm.xrandr_command(before))
-            return app.error(_("The monitors did not accept that setting."))
-        if keep_or_revert(app):
-            sysm.keep_layout(cmd, CONF + "/lumen/monitors.sh", CONF + "/lumen/autostart")
-        else:
-            sysm.run(sysm.xrandr_command(before))
-        app.refresh()
-
-    page.pack_start(where, False, False, 0)
-    page.pack_start(box(app.button("displays:apply", _("Apply"), apply, suggested=True)), False, False, 0)
-
-
-def keep_or_revert(app, seconds=15):
-    """True if the user says the screens look right before the time is up."""
-    d = Gtk.MessageDialog(transient_for=app.window, modal=True, text=_("Keep this arrangement?"))
-    d.add_button(_("Go back"), Gtk.ResponseType.CANCEL)
-    d.add_button(_("Keep it"), Gtk.ResponseType.OK)
-    left = [seconds]
-
-    def tick():
-        d.format_secondary_text(_("It goes back by itself in %d s.") % left[0])
-        left[0] -= 1
-        if left[0] < 0:
-            d.response(Gtk.ResponseType.CANCEL)
-            return False
-        return True
-
-    tick()
-    timer = GLib.timeout_add_seconds(1, tick)
-    answer = d.run() == Gtk.ResponseType.OK
-    if left[0] >= 0:
-        GLib.source_remove(timer)
-    d.destroy()
-    return answer
-
-
 PAGES = [
     Page("appearance", _("Appearance"), "preferences-desktop-theme",
          _("theme colors font icons cursor corners shadow blur animation frame border"), appearance),
-    Page("wallpaper", _("Wallpaper"), "preferences-desktop-wallpaper", _("background picture image"), wallpaper),
-    Page("displays", _("Displays"), "video-display",
-         _("screen monitor resolution refresh rotation orientation"), displays),
 ]

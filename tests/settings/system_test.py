@@ -88,10 +88,47 @@ class Case(unittest.TestCase):
         self.assertIn("--output DP-2 --mode 3440x1440 --rate 74.98 --rotate normal --pos 900x0 --primary", text)
         self.assertIn("--output HDMI-0 --off", text)
 
-    def test_screens_in_a_row(self):
-        outs = ls.parse_xrandr(XRANDR)[:2]
-        ls.arrange(outs, ["DP-2", "DP-0"])
-        self.assertEqual([(o.name, o.x, o.y) for o in outs], [("DP-0", 3440, 0), ("DP-2", 0, 80)])
+    def three(self):
+        return ls.parse_xrandr(XRANDR)[:2]          # DP-0 900x1600 at 0,102; DP-2 3440x1440 at 900,0
+
+    def test_a_dropped_screen_sticks_to_a_side(self):
+        outs = self.three()
+        ls.place(outs, "DP-0", 4500, 30)            # let go to the right of the wide one
+        dp0, dp2 = outs
+        self.assertEqual((dp2.x, dp0.x), (0, 3440))
+        self.assertGreaterEqual(dp0.y, 0)
+        ls.place(outs, "DP-0", 1200, -1700)         # and above it
+        self.assertEqual((dp0.y, dp2.y), (0, 1600))
+
+    def test_it_lines_up_when_nearly_in_line(self):
+        outs = self.three()
+        ls.place(outs, "DP-0", -880, 40)            # nearly level with the other's top
+        self.assertEqual([(o.x, o.y) for o in outs], [(0, 0), (900, 0)])
+
+    def test_screens_never_overlap_nor_float(self):
+        outs = self.three()
+        outs[0].rotation = "normal"                 # 1600x900 now, over its neighbour
+        ls.settle(outs)
+        a, b = outs
+        self.assertEqual(a.x + a.size()[0], b.x)
+
+    def test_monitor_numbers(self):
+        text = ("Monitors: 2\n 0: +*DP-2 3440/797x1440/333+900+0  DP-2\n"
+                " 1: +DP-0 900/249x1600/443+0+102  DP-0\n")
+        self.assertEqual(ls.parse_monitors(text), {"DP-2": 0, "DP-0": 1})
+
+    def test_saved_wallpapers(self):
+        text = "[xin_0]\nfile=/a b.jpg\nmode=5\nbgcolor=#000000\n\n[xin_1]\nfile=/c.png\nmode=2\n"
+        self.assertEqual(ls.parse_wallpapers(text), {0: ("/a b.jpg", 5), 1: ("/c.png", 2)})
+
+    def test_pictures_of_the_folders(self):
+        self.file("p/a.jpg", "x")
+        self.file("p/sub/b.PNG", "x")
+        self.file("p/sub/deeper/further/c.png", "x")
+        self.file("p/notes.txt", "x")
+        found = ls.find_pictures([self.dir + "/p", self.dir + "/none"])
+        self.assertEqual([os.path.basename(f) for f in found], ["a.jpg", "b.PNG"])
+        self.assertEqual(len(ls.find_pictures([self.dir + "/p"], limit=1)), 1)
 
     def test_the_screen_layout_is_kept_for_the_next_session(self):
         start = self.file("autostart", "lumen-monitors\nnitrogen --restore &\nxfsettingsd &\n")
