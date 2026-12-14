@@ -272,6 +272,66 @@ until_ count "1 notification"; ok $? "do not disturb still counts them"
 lumen-notify --dnd off >/dev/null
 fresh
 
+# ---- clicking a notification goes to its program
+active() { [ "$(xdotool getactivewindow getwindowname 2>/dev/null)" = "$1" ]; }
+listed() { click_icon; until_ open_; sleep 0.5; }
+# the newest row, away from its x
+click_row() { xdotool mousemove $(($(pgeo X) + 150)) $(($(pgeo Y) + 80)) click 1; }
+open_app() {       # open_app [--own]: a program that sends a notification of its own
+    python3 "$ROOT/tests/notify/app.py" notify Chat "a message" "$@" >"$WORK/app" 2>>"$WORK/err" &
+    APP=$!
+    until_ grep -q '^id ' "$WORK/app"
+    nid=$(sed -n 's/^id //p' "$WORK/app")
+}
+elsewhere() {      # another program's window, in front
+    python3 "$ROOT/tests/notify/app.py" window Elsewhere elsewhere 2>>"$WORK/err" &
+    FRONT=$!
+    until_ active Elsewhere
+}
+quit_() { kill "$@" 2>/dev/null; wait "$@" 2>/dev/null; }
+
+fresh
+open_app; elsewhere; sleep 0.8
+! grep -q '^closed' "$WORK/app" && count "1 notification"
+ok $? "one with a click action is not reported closed while it is pending"
+listed; click_row
+until_ grep -qx "invoked $nid default" "$WORK/app"; ok $? "a click on its row tells its program"
+until_ active Chat; ok $? "and brings up the program's window"
+until_ shut_ && until_ count "No notifications" && until_ grep -qx "closed $nid 2" "$WORK/app"
+ok $? "the list shuts, and it is pending no more"
+quit_ "$APP" "$FRONT"
+
+fresh
+open_app --own; elsewhere; sleep 0.8
+listed; click_row; until_ active Inbox; sleep 1
+active Inbox; ok $? "a program that brings up its own window is left to it"
+quit_ "$APP" "$FRONT"
+
+fresh
+open_app; sleep 0.5
+call CloseNotification "$nid" >/dev/null
+until_ grep -qx "closed $nid 3" "$WORK/app"; ok $? "its program can still close a pending one"
+quit_ "$APP"
+
+fresh
+python3 "$ROOT/tests/notify/app.py" window Messages org.probe.Messenger 2>>"$WORK/err" &
+MSG=$!
+until_ active Messages; elsewhere
+x=$(send "Ana" "hi" 200 "" "{'desktop-entry': <'org.probe.Messenger'>}"); until_ closed "$x" 1
+listed; click_row; until_ active Messages; ok $? "without a click action, the window of its application comes up"
+quit_ "$FRONT"; elsewhere
+x=$(send "Bea" "hi" 0 "" "{'desktop-entry': <'org.probe.Messenger'>}"); until_ shown Bea; sleep 0.5
+xdotool mousemove $(($(geo Bea X) + 150)) $(($(geo Bea Y) + 75)) click 1
+until_ active Messages && until_ gone Bea; ok $? "so does a click on its card"
+quit_ "$MSG" "$FRONT"
+
+fresh
+send "Nowhere" "hi" 200 >/dev/null; sleep 0.6
+listed; click_row; sleep 0.5
+open_ && count "1 notification"; ok $? "with nowhere to go, the row stays"
+click_icon; until_ shut_
+fresh
+
 # nothing composites here: solid cards, nothing behind them
 backs() { xwininfo -root -tree | grep -c '("lumen-notify" "lumen-backdrop")'; }
 x=$(send Solid "" 0); until_ shown Solid; [ "$(backs)" = 0 ]; ok $? "without a compositor there is nothing to blur"
