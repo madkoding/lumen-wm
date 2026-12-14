@@ -219,7 +219,9 @@ cards are as translucent as the taskbar, and blurred.
 A bell among the status icons (with `<tray>` on) counts what is pending. A click on it opens the list, to dismiss
 them one by one or all at once.
 
-Run `lumen-notify &` from your autostart, and no other notification daemon. `lumen-notify --dnd toggle` switches "do
+Run `lumen-notify &` from your autostart, and no other notification daemon. If one is installed, D-Bus may
+start it for a notification sent before `lumen-notify` runs: copy the
+[service file](../desktop/examples/org.freedesktop.Notifications.service) to `~/.local/share/dbus-1/services/`. `lumen-notify --dnd toggle` switches "do
 not disturb", when only critical ones show. The list keeps the last 50 until you log out; volume and brightness ones
 are not kept.
 

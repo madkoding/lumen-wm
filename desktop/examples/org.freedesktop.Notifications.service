@@ -1,0 +1,6 @@
+# Starts lumen-notify for whoever sends a notification before it runs, so that
+# another daemon that is installed (xfce4-notifyd) does not take its place.
+# Copy to ~/.local/share/dbus-1/services/ with the path where it is installed.
+[D-BUS Service]
+Name=org.freedesktop.Notifications
+Exec=/usr/local/bin/lumen-notify

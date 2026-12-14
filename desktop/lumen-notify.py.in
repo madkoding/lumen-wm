@@ -7,6 +7,7 @@ and prints how it was left."""
 import gettext, json, os, re, subprocess, sys, warnings
 from urllib.parse import unquote, urlparse
 
+import cairo
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
@@ -86,6 +87,11 @@ def set_dnd(on):
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     with open(STATE, "w") as f:
         json.dump({"dnd": on}, f)
+
+
+def one_paragraph(text):
+    """Line breaks that stay breaks, in one paragraph: a label limits the lines of each paragraph, not of all."""
+    return "\u2028".join(text.strip().splitlines())
 
 
 def markup(text):
@@ -262,9 +268,9 @@ class Card(Gtk.Window):
     def update(self, n):
         self.set_title("lumen-notify: " + n["summary"])
         for w, text in ((self.app, n["app"]), (self.summary, n["summary"])):
-            w.set_text(text)
+            w.set_text(one_paragraph(text))
             w.set_visible(bool(text))
-        self.body.set_markup(markup(n["body"]))
+        self.body.set_markup(markup(one_paragraph(n["body"])))
         self.body.set_visible(bool(n["body"]))
         hints = n["hints"]
         self.resident = bool(hints.get("resident"))
@@ -380,9 +386,12 @@ class Card(Gtk.Window):
         x, y = self.spot
         Gtk.Widget.set_opacity(self, self.slid)        # the window's own is deprecated
         y += round((1 - self.slid) * RISE)
+        __, size = self.get_preferred_size()
+        card = MARGIN, MARGIN, size.width - 2 * MARGIN, size.height - MARGIN - BELOW
+        # only the card takes the pointer: its shadow lets it through
+        self.input_shape_combine_region(cairo.Region(cairo.RectangleInt(*card)))
         if self.back:
-            __, size = self.get_preferred_size()
-            self.back.put(x + MARGIN, y + MARGIN, size.width - 2 * MARGIN, size.height - MARGIN - BELOW)
+            self.back.put(x + MARGIN, y + MARGIN, card[2], card[3])
         self.move(x, y)
 
 
@@ -448,9 +457,9 @@ class Center(Gtk.Window):
         head = label("dim", 1)
         head.set_text("  ·  ".join(t for t in (n["app"], n["time"]) if t))
         summary = label("summary", 2)
-        summary.set_text(n["summary"])
+        summary.set_text(one_paragraph(n["summary"]))
         body = label("body", 3)
-        body.set_markup(markup(n["body"]))
+        body.set_markup(markup(one_paragraph(n["body"])))
         for w, text in ((head, True), (summary, n["summary"]), (body, n["body"])):
             w.set_visible(bool(text))
             column.pack_start(w, False, False, 0)

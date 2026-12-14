@@ -550,7 +550,8 @@ endforeach
 install_data('desktop/lumen-media', install_dir: bindir,
              install_mode: 'rwxr-xr-x')
 install_data('desktop/examples/autostart', 'desktop/examples/picom.conf',
-             'desktop/examples/uca.xml', install_dir: docdir / 'examples')
+             'desktop/examples/uca.xml',
+             'desktop/examples/org.freedesktop.Notifications.service', install_dir: docdir / 'examples')
 
 install_subdir('themes', install_dir: themedir, strip_directory: true,
                exclude_files: 'Makefile')

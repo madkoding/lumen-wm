@@ -217,6 +217,15 @@ r=$?
 x=$(send Back "" 0); until_ shown Back && [ $r = 0 ]; ok $? "and can be switched off"
 shut "$x" Back
 
+away
+x=$(send Lines "$(printf 'line %s\n' $(seq 30))" 0); until_ shown Lines; sleep 0.4
+[ "$(geo Lines HEIGHT)" -lt 260 ]; ok $? "many lines are cut like one long one"
+shut "$x" Lines
+x=$(send Edge "" 0 "['default', 'Show']"); until_ shown Edge; sleep 0.5
+xdotool mousemove $(($(geo Edge X) + 6)) $(($(geo Edge Y) + 6)) click 1; sleep 0.5
+! invoked "$x" default && shown Edge; ok $? "the shadow around a card takes no clicks"
+shut "$x" Edge
+
 # ---- the icon on the taskbar and the list of what is pending
 item() { gdbus call --session -d org.freedesktop.Notifications -o /StatusNotifierItem -m "$@" 2>>"$WORK/err"; }
 count() { item org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierItem ToolTip | grep -q "'$1'"; }
