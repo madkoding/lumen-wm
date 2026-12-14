@@ -83,8 +83,9 @@ jobs:
           out=lumen-build
           mkdir -p "$out"
           tar -cf "$out/prefix.tar" -C "$(dirname "$PREFIX")" "$(basename "$PREFIX")"
-          tar -cf "$out/contract.tar" build/contract-x11 build/contract-wayland
-          find "$PREFIX" build/contract-x11 build/contract-wayland -type f \
+          tar -cf "$out/contract.tar" build/contract-x11 build/contract-wayland \
+              build/tray-item
+          find "$PREFIX" build/contract-x11 build/contract-wayland build/tray-item -type f \
               \( -perm -u+x -o -name '*.so*' \) -exec ldd {} + 2>/dev/null |
             awk '/=> \//{print $3}' | sort -u | xargs -r readlink -f |
             xargs -r dpkg -S 2>/dev/null | cut -d: -f1 | sort -u \
@@ -125,6 +126,7 @@ jobs:
         run: |
           if [ "${{ matrix.backend }}" = x11 ]; then
             tests/contract/run.sh "$PREFIX"
+            tests/tray/run.sh "$PREFIX"
           else
             tests/contract/run-wayland.sh "$PREFIX"
           fi

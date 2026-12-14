@@ -218,6 +218,8 @@ extern GSList *config_shelf_power;
 /*! Show the battery, when the machine has one (a /sys/class/power_supply
   entry of type Battery) */
 extern gboolean config_shelf_battery;
+/*! Show the applications' status icons */
+extern gboolean config_shelf_tray;
 /*! Show the wired network's speed while a cable is connected */
 extern gboolean config_shelf_lan;
 /*! Where to look for it; NULL for /sys/class/net */

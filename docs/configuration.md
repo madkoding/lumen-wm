@@ -101,6 +101,11 @@ wireless card shows no wifi icon, unless `<network>` gives a `<list>`.
 **A wired network shows its speed.** While a cable is connected there is a network icon with the download and upload
 rates beside it; click it for the interface, the link speed and the address. `<lan>no</lan>` hides it.
 
+**Applications put their status icons there too** (Discord, Steam, Unity Hub, Bluetooth…), beside the clock. Left click
+opens the application, right click its menu. Lumen shows the ones that use the StatusNotifierItem protocol, what
+KDE, Qt, Electron and libappindicator speak; old applications that only know the XEmbed tray need a separate one, such as
+`stalonetray`. `<tray>no</tray>` turns it off, for instance to use another panel's.
+
 ### Wifi
 
 Click the wifi icon to see nearby networks and connect to one. The default is the `<list>` and `<connect>`
@@ -242,6 +247,7 @@ Sun|67°|cloud
   </power>
   <battery>yes</battery>              <!-- default yes with the shelf on -->
   <lan>yes</lan>                      <!-- default yes with the shelf on -->
+  <tray>yes</tray>                    <!-- status icons; default yes with the shelf on -->
   <lanDir></lanDir>                   <!-- default: found in /sys/class/net -->
   <batteryDir></batteryDir>           <!-- default: found in /sys/class/power_supply -->
 

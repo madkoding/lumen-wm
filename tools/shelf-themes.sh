@@ -75,7 +75,7 @@ s = s.replace('</shelf>',
               '<network><list>%s/wifi</list><connect>true</connect>'
               '<secured>true</secured><password>true</password></network>'
               '<volume><level>%s/level</level><up>true</up><down>true</down>'
-              '<toggle>true</toggle></volume><lan>no</lan>'
+              '<toggle>true</toggle></volume><lan>no</lan><tray>no</tray>'
               '<menuRadius>%s</menuRadius><menuPadding>%s</menuPadding>'
               '<power><item><name>Log out</name><command>true</command></item>'
               '<item><name>Shut down</name><command>true</command></item>'
