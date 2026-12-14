@@ -3163,11 +3163,22 @@ void client_iconify(ObClient *self, gboolean iconic, gboolean curdesk,
     }
 }
 
+gboolean client_snapped(ObClient *self)
+{
+    return self->snapped_to.width == self->area.width &&
+        self->snapped_to.height == self->area.height &&
+        !self->max_horz && !self->max_vert;
+}
+
 void client_snap(ObClient *self, const Rect *frame)
 {
     gint x, y, w, h, lw, lh;
+    Rect from;
 
     client_maximize(self, FALSE, 0);
+    /* from one zone to another, the size before the first is the one to
+       give back */
+    from = client_snapped(self) ? self->snapped_from : self->area;
     x = frame->x;
     y = frame->y;
     w = frame->width - self->frame->size.left - self->frame->size.right;
@@ -3175,6 +3186,8 @@ void client_snap(ObClient *self, const Rect *frame)
     frame_frame_gravity(self->frame, &x, &y);
     client_try_configure(self, &x, &y, &w, &h, &lw, &lh, TRUE);
     client_configure(self, x, y, w, h, TRUE, TRUE, FALSE);
+    self->snapped_from = from;
+    self->snapped_to = self->area;
 }
 
 void client_maximize(ObClient *self, gboolean max, gint dir)

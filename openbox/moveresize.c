@@ -50,6 +50,7 @@ static gboolean moving = FALSE; /* TRUE - moving, FALSE - resizing */
 /* starting geometry for the window being moved/resized, so it can be
    restored */
 static gint start_x, start_y, start_cx, start_cy, start_cw, start_ch;
+static gint move_cx;     /* start_cx, as the pointer drags it */
 static gboolean was_max_horz, was_max_vert;
 static Rect pre_max_area;
 static gint cur_x, cur_y, cur_w, cur_h;
@@ -256,6 +257,16 @@ void moveresize_start(ObClient *c, gint x, gint y, guint b, ObMoveResize cnr)
     cur_y = start_cy;
     cur_w = start_cw;
     cur_h = start_ch;
+
+    /* dragged out of its zone, a snapped window is its own size again, with
+       the pointer as far along it as it was.  only cancelling goes back */
+    move_cx = start_cx;
+    if (cnr == OB_MOVERESIZE_MOVE && client_snapped(c)) {
+        move_cx = x - (x - start_cx) * c->snapped_from.width / start_cw;
+        cur_x = move_cx;
+        cur_w = c->snapped_from.width;
+        cur_h = c->snapped_from.height;
+    }
 
     moveresize_in_progress = TRUE;
     waiting_for_sync = 0;
@@ -892,7 +903,7 @@ gboolean moveresize_event(const ObInputEvent *e)
         }
     } else if (e->type == OB_INPUT_MOTION) {
         if (moving) {
-            cur_x = start_cx + e->root_x - start_x;
+            cur_x = move_cx + e->root_x - start_x;
             cur_y = start_cy + e->root_y - start_y;
             do_move(FALSE, 0);
             if (corner == OB_MOVERESIZE_MOVE)

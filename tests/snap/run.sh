@@ -196,5 +196,26 @@ within 1208 8 884 688; ok $? "a portrait monitor stacks its halves (is $(frame))
 window 300 300; drag 1650 20 1575 65
 within 1208 704 884 688; ok $? "the lower one too (is $(frame))"
 
+# ---- dragging a snapped window away
+size() { frame | cut -d' ' -f3,4; }
+rc; start $ONE
+window 300 300; small=$(size); drag $TOP $LEFT
+snapped=$(frame)
+drag 700 400 800 450
+[ "$(size)" = "$small" ]; ok $? "dragged away, it gets its size back (is $(size), was $small)"
+read -r x y w h <<<"$(frame)"
+[ 800 -ge "$x" ] && [ 800 -lt $((x + w)) ]; ok $? "and stays under the pointer ($(frame))"
+window 300 300; drag $TOP $LEFT; snapped=$(frame)
+hold 700 400; key Escape; release
+check "Escape returns it to its zone" $snapped
+drag 700 400
+[ "$(size)" = "$small" ]; ok $? "from where it can be dragged away again"
+window 300 300; drag $TOP $LEFT
+xdotool windowsize "$W" 400 300; sleep 0.4; resized=$(size)
+drag 700 400
+[ "$(size)" = "$resized" ]; ok $? "a size given to it since is kept"
+window 300 300; drag $TOP $LEFT; drag $TOP $RIGHT; drag 700 400
+[ "$(size)" = "$small" ]; ok $? "snapped twice, it still remembers the first size"
+
 echo "1..$n"
 [ "$fails" = 0 ]
