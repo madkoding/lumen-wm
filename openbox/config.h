@@ -167,6 +167,8 @@ extern gchar   *config_shelf_clock;
 extern gchar   *config_shelf_date;
 /*! Run by the shelf's first tile; empty for the root menu */
 extern gchar   *config_shelf_launcher;
+/*! Written on the island of the marked windows; NULL or empty for none */
+extern gchar   *config_shelf_marked_label;
 /*! The icon theme (a folder of icon directories) that pin icons given as a
   bare name are looked up in */
 extern gchar   *config_shelf_icon_theme;

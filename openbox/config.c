@@ -95,6 +95,7 @@ gboolean        config_shelf_previews;
 gchar          *config_shelf_clock;
 gchar          *config_shelf_date;
 gchar          *config_shelf_launcher;
+gchar          *config_shelf_marked_label;
 gchar          *config_shelf_icon_theme;
 GSList         *config_shelf_pins;
 gchar          *config_shelf_pins_file;
@@ -1334,6 +1335,10 @@ static void parse_shelf(xmlNodePtr node, gpointer d)
         g_free(config_shelf_date);
         config_shelf_date = obt_xml_node_string(n);
     }
+    if ((n = obt_xml_find_node(node, "markedLabel"))) {
+        g_free(config_shelf_marked_label);
+        config_shelf_marked_label = obt_xml_node_string(n);
+    }
     if ((n = obt_xml_find_node(node, "launcher"))) {
         g_free(config_shelf_launcher);
         config_shelf_launcher = obt_xml_node_string(n);
@@ -1598,6 +1603,8 @@ void config_startup(ObtXmlInst *i)
     config_shelf_date = NULL;
     g_free(config_shelf_launcher);
     config_shelf_launcher = NULL;
+    g_free(config_shelf_marked_label);
+    config_shelf_marked_label = NULL;
     g_free(config_shelf_icon_theme);
     config_shelf_icon_theme = g_strdup("");
     free_shelf_pins();
