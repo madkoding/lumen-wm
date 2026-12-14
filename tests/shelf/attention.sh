@@ -121,7 +121,26 @@ until_ marked 1; ok $? "a window on another desktop shows to ask for it"
 xdotool mousemove "$(marks | head -1)" 380 click 1; sleep 1
 [ "$(xdotool get_desktop)" = 1 ]; ok $? "a click goes there"
 
+# a web application: the browser's class, and a name with a desktop file
 xdotool set_desktop 0; sleep 0.5
+mkdir -p "$HOME/.local/share/applications"
+printf '[Desktop Entry]\nType=Application\nName=Web chat\nExec=true --app %%u\nStartupWMClass=%s\n' \
+    chrome-abc-Default >"$HOME/.local/share/applications/chrome-abc-Default.desktop"
+xterm -name chrome-abc-Default -class my-chat -geometry 20x4+50+200 & web=$!
+sleep 1.5
+xdotool windowactivate "$(win two)"; sleep 0.5
+notify "My chat" "my-chat" "Hello"
+until_ marked 1; ok $? "a web application isn't taken for its browser"
+at=$(marks | head -1)
+xdotool set_window --urgency 1 "$(win chrome-abc-Default)"
+until_ marked 2; ok $? "it has a tile of its own"
+xdotool mousemove "$(marks | grep -vx "$at" | head -1)" 380 click 1; sleep 1
+[ "$(xdotool getactivewindow)" = "$(win chrome-abc-Default)" ]
+ok $? "which goes to its window"
+kill $web
+xdotool windowactivate "$(win two)"
+xdotool mousemove "$at" 380 click 1; sleep 0.5
+
 xterm -name three -class Three -geometry 20x4+50+50 & three=$!
 sleep 1.5
 xdotool windowactivate "$(win two)"; sleep 0.5
