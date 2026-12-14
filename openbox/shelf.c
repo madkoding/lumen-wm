@@ -401,6 +401,7 @@ static struct {
     guint            tick_id;
     guint            snap_id;
     cairo_surface_t *bg;         /* what the wallpaper looks like under us */
+    GHashTable      *icons;      /* what icon_scaled() drew */
     cairo_surface_t *islands;    /* what islands() drew, and for which sizes */
     gint             islands_x[4], islands_w[4];
     const Material  *m;
@@ -669,14 +670,12 @@ static void glyph_apps(cairo_t *cr, gdouble cx, gdouble cy, Rgb ink)
     }
 }
 
-/* The picture of an icon that suits a size, as a premultiplied cairo surface. */
-static cairo_surface_t *icon_surface(RrImage *image, gint size)
+/* The picture of an icon that suits a size */
+static RrImagePic *icon_pic(RrImage *image, gint size)
 {
     RrImagePic *best = NULL;
     RrImageSet *set;
-    cairo_surface_t *s;
-    guint32 *dst;
-    gint i, n;
+    gint i;
 
     if (!image || !(set = image->set)) return NULL;
     for (i = 0; i < set->n_original; ++i) {
@@ -686,7 +685,18 @@ static cairo_surface_t *icon_surface(RrImage *image, gint size)
             (p->width >= size && p->width < best->width))
             best = p;
     }
-    if (!best || best->width < 1 || best->height < 1) return NULL;
+    return best && best->width > 0 && best->height > 0 ? best : NULL;
+}
+
+/* The same as a premultiplied cairo surface */
+static cairo_surface_t *icon_surface(RrImage *image, gint size)
+{
+    RrImagePic *best = icon_pic(image, size);
+    cairo_surface_t *s;
+    guint32 *dst;
+    gint i, n;
+
+    if (!best) return NULL;
     s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
                                    best->width, best->height);
     dst = (guint32*)cairo_image_surface_get_data(s);
@@ -700,6 +710,58 @@ static cairo_surface_t *icon_surface(RrImage *image, gint size)
                  (b * a / 255);
     }
     cairo_surface_mark_dirty(s);
+    return s;
+}
+
+/* An icon drawn at a size, centred in a square of it or stretched over it.
+   Kept, since every repaint wants the same ones and shrinking a large picture
+   is slow; by what the picture is, as applications change theirs. The surface
+   stays ours. */
+#define ICONS_KEPT 128
+
+static cairo_surface_t *icon_scaled(RrImage *image, gint size, gint from,
+                                    gboolean stretch)
+{
+    RrImagePic *pic = icon_pic(image, from);
+    cairo_surface_t *src, *s;
+    cairo_t *cr;
+    gdouble kx, ky;
+    guint64 hash = G_GUINT64_CONSTANT(14695981039346656037);
+    gsize i, n;
+    gchar *key;
+
+    if (!pic) return NULL;
+    /* pic->sum is the same for the frames of an icon that turns */
+    n = (gsize)pic->width * pic->height;
+    for (i = 0; i < n; ++i)
+        hash = (hash ^ pic->data[i]) * G_GUINT64_CONSTANT(1099511628211);
+    key = g_strdup_printf("%" G_GINT64_MODIFIER "x:%dx%d:%d:%d", hash,
+                          pic->width, pic->height, size, stretch);
+    if (!S.icons)
+        S.icons = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
+                                        (GDestroyNotify)cairo_surface_destroy);
+    if ((s = g_hash_table_lookup(S.icons, key))) {
+        g_free(key);
+        return s;
+    }
+    if (g_hash_table_size(S.icons) >= ICONS_KEPT)
+        g_hash_table_remove_all(S.icons);
+
+    src = icon_surface(image, from);
+    kx = (gdouble)size / pic->width;
+    ky = (gdouble)size / pic->height;
+    if (!stretch) kx = ky = MIN(kx, ky);
+    s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
+    cr = cairo_create(s);
+    cairo_translate(cr, (size - pic->width * kx) / 2.0,
+                    (size - pic->height * ky) / 2.0);
+    cairo_scale(cr, kx, ky);
+    cairo_set_source_surface(cr, src, 0, 0);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    cairo_surface_destroy(src);
+    g_hash_table_insert(S.icons, key, s);
     return s;
 }
 
@@ -717,18 +779,15 @@ static void draw_tile(cairo_t *cr, const Tile *t, gdouble x, gdouble y,
 {
     ObClient *c = t->client;
     gboolean iconic = c && c->iconic;
-    cairo_surface_t *ic = icon_surface(t->pin_icon ? t->pin_icon :
-                                       c ? c->icon_set : NULL, TILE);
+    cairo_surface_t *ic = icon_scaled(t->pin_icon ? t->pin_icon :
+                                      c ? c->icon_set : NULL, TILE, TILE,
+                                      TRUE);
 
     cairo_save(cr);
     rrect(cr, x, y, TILE, TILE, TILE_RADIUS);
     cairo_clip(cr);
     if (ic) {
-        gint w = cairo_image_surface_get_width(ic);
-        gint h = cairo_image_surface_get_height(ic);
-        cairo_scale(cr, (gdouble)TILE / w, (gdouble)TILE / h);
-        cairo_set_source_surface(cr, ic, x * w / TILE, y * h / TILE);
-        cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+        cairo_set_source_surface(cr, ic, x, y);
         cairo_paint_with_alpha(cr, iconic ? 0.5 : 1.0);
     } else {
         gchar init[8] = "?";
@@ -744,7 +803,6 @@ static void draw_tile(cairo_t *cr, const Tile *t, gdouble x, gdouble y,
                      y + TILE / 2.0, m->ink, iconic ? 0.5 : 1);
     }
     cairo_restore(cr);
-    if (ic) cairo_surface_destroy(ic);
 }
 
 /* A status icon, centred in its column; its first letter when the
@@ -753,8 +811,8 @@ static void draw_tray_item(cairo_t *cr, const ObTrayItem *it, gdouble x,
                            gdouble y, gboolean hover, const Material *m)
 {
     gboolean symbolic;
-    cairo_surface_t *ic = icon_surface(tray_item_icon(it, &symbolic),
-                                       2 * TRAY_ICON);
+    cairo_surface_t *ic = icon_scaled(tray_item_icon(it, &symbolic), TRAY_ICON,
+                                      2 * TRAY_ICON, FALSE);
     gdouble ox = x + (TRAY_W - TRAY_ICON) / 2.0, oy = y - TRAY_ICON / 2.0;
 
     if (hover) {
@@ -764,24 +822,13 @@ static void draw_tray_item(cairo_t *cr, const ObTrayItem *it, gdouble x,
     }
     cairo_save(cr);
     if (ic) {
-        gint w = cairo_image_surface_get_width(ic);
-        gint h = cairo_image_surface_get_height(ic);
-        gdouble k = (gdouble)TRAY_ICON / MAX(w, h);
-        cairo_pattern_t *p = cairo_pattern_create_for_surface(ic);
-
-        cairo_pattern_set_filter(p, CAIRO_FILTER_BEST);
-        cairo_translate(cr, ox + (TRAY_ICON - w * k) / 2.0,
-                        oy + (TRAY_ICON - h * k) / 2.0);
-        cairo_scale(cr, k, k);
         if (symbolic) {
             set_rgb(cr, m->ink, 1);
-            cairo_mask(cr, p);
+            cairo_mask_surface(cr, ic, ox, oy);
         } else {
-            cairo_set_source(cr, p);
+            cairo_set_source_surface(cr, ic, ox, oy);
             cairo_paint(cr);
         }
-        cairo_pattern_destroy(p);
-        cairo_surface_destroy(ic);
     } else {
         gchar init[8] = "";
         init[g_unichar_to_utf8(g_unichar_toupper(
@@ -2174,6 +2221,7 @@ void shelf_shutdown(gboolean reconfig)
     ob_backend->canvas_free(S.win);
     if (S.bg) cairo_surface_destroy(S.bg);
     if (S.islands) cairo_surface_destroy(S.islands);
+    if (S.icons) g_hash_table_destroy(S.icons);
     if (S.tiles) g_array_free(S.tiles, TRUE);
     if (sys_cmds) { g_ptr_array_free(sys_cmds, TRUE); sys_cmds = NULL; }
     stop_feeds();
