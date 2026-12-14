@@ -152,6 +152,10 @@ extern gchar   *config_shelf_color_accent;
 extern gchar   *config_shelf_font;
 /*! How opaque the islands are, in percent */
 extern gint     config_shelf_opacity;
+/*! Mark the tiles of windows that ask for attention, and of applications that
+  send notifications */
+extern gboolean config_shelf_attention;
+extern gboolean config_shelf_notifications;
 /*! What the shelf's clock says, as strftime formats */
 extern gchar   *config_shelf_clock;
 extern gchar   *config_shelf_date;

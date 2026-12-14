@@ -27,6 +27,9 @@
 
 typedef struct _ObTrayItem ObTrayItem;
 
+/*! Whether there is a session bus, without starting one */
+gboolean tray_have_bus(void);
+
 /*! Starts listening, or when it already does looks the icons up again. Does
   nothing without a session bus. */
 void tray_startup(void);

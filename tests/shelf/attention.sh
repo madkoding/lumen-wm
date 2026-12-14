@@ -1,0 +1,139 @@
+#!/bin/bash
+# Test the marks of the shelf's tiles that want attention: windows that ask
+# for it and applications that send a notification. Runs Lumen on Xvfb and a
+# session bus of its own.
+#
+#   tests/shelf/attention.sh [PREFIX]
+#
+# PREFIX is where Lumen is installed (default /usr/local). ITEM is the
+# tray-item binary (default: build/tray-item), here the notification server.
+# Needs Xvfb,
+# dbus-run-session, gdbus, xterm, xdotool and ImageMagick.
+set -u
+if [ -z "${SHELF_TEST_BUS:-}" ]; then
+    exec env SHELF_TEST_BUS=1 dbus-run-session -- "$0" "$@"
+fi
+PREFIX=${1:-/usr/local}
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+ITEM=${ITEM:-$ROOT/build/tray-item}
+export DISPLAY=${DISP:-:93}
+WORK=$(mktemp -d)
+trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
+[ -x "$ITEM" ] || { echo "Bail out! no $ITEM"; exit 2; }
+mkdir -p "$WORK/home"
+export HOME=$WORK/home XDG_CONFIG_HOME=$WORK/home/.config
+
+n=0
+fails=0
+ok() {
+    n=$((n + 1))
+    if [ "$1" = 0 ]; then echo "ok $n - $2"
+    else echo "not ok $n - $2"; fails=$((fails + 1)); fi
+}
+until_() {
+    local i
+    for i in $(seq 25); do "$@" && return 0; sleep 0.1; done
+    return 1
+}
+# the mark's colour on the shelf: the middle of each run of it, one a line
+marks() {
+    import -window root -crop 1000x3+0+401 +repage "$WORK/shot.png"
+    convert "$WORK/shot.png" -crop 1000x1+0+1 +repage -fuzz 12% \
+        -fill '#ff00ff' -opaque '#ffb040' txt:- | awk -F'[,:]' '
+        /#FF00FF/ { if ($1 != last + 1) { if (first != "") print first
+                                          first = $1 + 13 }
+                    last = $1 }
+        END { if (first != "") print first }'
+}
+marked() { [ "$(marks | wc -l)" = "$1" ]; }
+# it comes and goes: none in two seconds and a half
+unmarked() {
+    local i
+    for i in $(seq 25); do marked 0 || return 1; sleep 0.1; done
+}
+notify() {  # app desktop-entry title
+    gdbus call --session -d org.freedesktop.Notifications \
+        -o /org/freedesktop/Notifications \
+        -m org.freedesktop.Notifications.Notify \
+        "'$1'" "uint32 0" "''" "'$3'" "''" "@as []" \
+        "{'desktop-entry': <'$2'>}" "int32 1000" \
+        >/dev/null 2>&1
+}
+win() { xdotool search --classname "^$1\$" 2>/dev/null | tail -1; }
+
+cat >"$WORK/media" <<'X'
+#!/bin/sh
+printf 'Playing\nMidnight City\nM83\n\n'
+X
+chmod +x "$WORK/media"
+sed "0,/<enabled>no</s//<enabled>yes</
+     s|<material>theme<|<material>dark<|
+     s|</shelf>|<lan>no</lan><battery>no</battery><tray>no</tray><network></network><media><command>$WORK/media</command></media></shelf>|" \
+    "$ROOT/data/rc.xml" |
+    python3 -c '
+import re, sys
+print(re.sub(r"(<shelf>.*?)<pins>.*?</pins>",
+             r"\1<pins><pin><name>Chat</name><command>true</command>"
+             r"<class>my-chat</class></pin></pins>",
+             sys.stdin.read(), count=1, flags=re.S))' >"$WORK/rc.xml"
+
+Xvfb "$DISPLAY" -screen 0 1000x420x24 -nolisten tcp >/dev/null 2>&1 &
+"$ITEM" server &
+sleep 1
+"$PREFIX/bin/lumen-wm" --sm-disable --config-file "$WORK/rc.xml" \
+    2>"$WORK/wm.log" &
+wm=$!
+sleep 1
+xterm -name one -class One -geometry 20x4+50+50 &
+sleep 1
+xterm -name two -class Two -geometry 20x4+400+50 &
+sleep 2
+unmarked; ok $? "nothing is marked to begin with"
+
+xdotool set_window --urgency 1 "$(win one)"
+until_ marked 1; ok $? "a window that asks for attention is marked"
+sleep 2.5
+until_ marked 1; ok $? "and stays so"
+xdotool mousemove "$(marks | head -1)" 380 click 1; sleep 1
+[ "$(xdotool getactivewindow)" = "$(win one)" ]
+ok $? "a click goes to it"
+unmarked; ok $? "and the mark goes away"
+
+notify "Two" "org.example.Two" "Hello"
+until_ marked 1; ok $? "a notification marks its application"
+xdotool windowactivate "$(win two)"; sleep 0.5
+unmarked; ok $? "until it is used"
+notify "Two" "" "Hello"
+unmarked; ok $? "one from the application in use marks nothing"
+notify "My chat" "my-chat" "Hello"
+until_ marked 1; ok $? "a pin that isn't running is marked too"
+xdotool mousemove "$(marks | head -1)" 380 click 1; sleep 0.5
+unmarked; ok $? "until it is clicked"
+notify "Nobody" "nobody" "Hello"
+notify "One" "one" "Midnight City"
+unmarked; ok $? "strangers and a player's new track mark nothing"
+
+# from another desktop
+xdotool set_desktop_for_window "$(win one)" 1; sleep 0.5
+xdotool set_window --urgency 0 "$(win one)"; sleep 0.5
+xdotool set_window --urgency 1 "$(win one)"
+until_ marked 1; ok $? "a window on another desktop shows to ask for it"
+xdotool mousemove "$(marks | head -1)" 380 click 1; sleep 1
+[ "$(xdotool get_desktop)" = 1 ]; ok $? "a click goes there"
+
+xdotool set_desktop 0; sleep 0.5
+xterm -name three -class Three -geometry 20x4+50+50 & three=$!
+sleep 1.5
+xdotool windowactivate "$(win two)"; sleep 0.5
+xdotool set_window --urgency 1 "$(win three)"; sleep 0.3
+kill $three; sleep 1
+kill -0 $wm 2>/dev/null; ok $? "one that closes while it hops does no harm"
+"$PREFIX/bin/lumen-wm" --reconfigure; sleep 1.5
+notify "One" "one" "Hello"
+until_ marked 1; ok $? "notifications still count after reconfiguring"
+
+echo "1..$n"
+if [ $fails != 0 ]; then
+    sed 's/^/# wm: /' "$WORK/wm.log"
+    exit 1
+fi

@@ -166,15 +166,53 @@ Click for a menu, scroll to change the volume, middle click to mute. The default
 
 ### Music player
 
-The player shows what your music app is playing. Save this script as `~/.local/bin/shelf-media` and make it
-executable (`chmod +x`):
+The player shows what your music app is playing, whichever it is (it has to support MPRIS; most do, browsers too).
+Save this script as `~/.local/bin/shelf-media` and make it executable (`chmod +x`). It needs `playerctl`, `curl` and
+ImageMagick:
 
 ```sh
 #!/bin/bash
-# prints: status, title, artist, cover
-status=$(playerctl status 2>/dev/null) || exit 0
-echo "$status"
-playerctl metadata --format $'{{title}}\n{{artist}}\n{{mpris:artUrl}}' | sed 's|^file://||'
+# What the shelf's player shows, and its buttons:
+#   shelf-media                        prints status, title, artist, cover
+#   shelf-media previous|play-pause|next
+# It is about the player that is playing or, when none is, the last one that was.
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/shelf-media
+mkdir -p "$cache"
+
+player=$(playerctl -a status -f '{{status}} {{playerInstance}}' 2>/dev/null |
+         awk '$1 == "Playing" { print $2; exit }')
+if [ -n "$player" ]; then
+    [ "$player" = "$(cat "$cache/last" 2>/dev/null)" ] || echo "$player" >"$cache/last"
+else
+    player=$(cat "$cache/last" 2>/dev/null)
+fi
+[ -n "$player" ] || exit 0
+[ $# -gt 0 ] && exec playerctl -p "$player" "$1"
+
+meta() { playerctl -p "$player" metadata -f "{{$1}}" 2>/dev/null | head -1; }
+status=$(playerctl -p "$player" status 2>/dev/null) || exit 0
+printf '%s\n%s\n%s\n' "$status" "$(meta title)" "$(meta artist)"
+
+# the cover, small, kept in a file; a new one shows the next time
+url=$(meta mpris:artUrl)
+[ -n "$url" ] || exit 0
+file=$cache/$(printf %s "$url" | md5sum | cut -d' ' -f1).png
+if [ -s "$file" ]; then
+    echo "$file"
+elif mkdir "$file.part" 2>/dev/null; then
+    (
+        case $url in
+        https://*) curl -fsSL --proto =https --max-time 10 --max-filesize 10M -o "$file.part/a" -- "$url" ;;
+        file://*) path=${url#file://}
+            printf -v path '%b' "${path//%/\\x}"
+            head -c 10M -- "$path" >"$file.part/a" ;;
+        esac && convert "$file.part/a[0]" -resize 96x96^ -gravity center -extent 96x96 "png:$file.part/b" &&
+            mv "$file.part/b" "$file"
+        rm -rf "$file.part"
+        # the last hundred are enough
+        ls -t "$cache"/*.png 2>/dev/null | tail -n +101 | xargs -r -d '\n' rm -f
+    ) >/dev/null 2>&1 &
+fi
 ```
 
 Then add:
@@ -182,11 +220,26 @@ Then add:
 ```xml
 <media>
   <command>~/.local/bin/shelf-media</command>
-  <previous>playerctl previous</previous>
-  <toggle>playerctl play-pause</toggle>
-  <next>playerctl next</next>
+  <previous>~/.local/bin/shelf-media previous</previous>
+  <toggle>~/.local/bin/shelf-media play-pause</toggle>
+  <next>~/.local/bin/shelf-media next</next>
+  <interval>2</interval>
 </media>
 ```
+
+### Attention
+
+When a window asks for attention, or its application sends a notification, its tile in the dock hops for a moment and
+keeps an orange mark until you use it. A window on another desktop shows in the dock to do so, and clicking it takes you
+there. The notifications of a music player that only tell the new track don't count.
+
+```xml
+<attention>yes</attention>          <!-- no: no marks at all -->
+<notifications>yes</notifications>  <!-- no: only windows that ask for it, not notifications -->
+```
+
+An application is recognised by its name or that of its desktop file, which has to match its windows' class or its
+pin. Lumen only looks at who sent a notification and its title, and keeps neither.
 
 ### Weather
 
@@ -231,6 +284,8 @@ Sun|67°|cloud
   <enabled>yes</enabled>              <!-- off by default -->
   <material>theme</material>          <!-- theme | dark | light -->
   <opacity>100</opacity>              <!-- of the islands, in percent -->
+  <attention>yes</attention>          <!-- mark the tiles of windows that ask for attention... -->
+  <notifications>yes</notifications>  <!-- ...and of applications that send notifications -->
   <colors>                            <!-- optional #rrggbb; empty keeps the material's -->
     <body></body><text></text><hover></hover><accent></accent>
   </colors>
@@ -278,9 +333,9 @@ Sun|67°|cloud
 
   <media>
     <command>~/.local/bin/shelf-media</command>
-    <previous>playerctl previous</previous>
-    <toggle>playerctl play-pause</toggle>
-    <next>playerctl next</next>
+    <previous>~/.local/bin/shelf-media previous</previous>
+    <toggle>~/.local/bin/shelf-media play-pause</toggle>
+    <next>~/.local/bin/shelf-media next</next>
     <interval>3</interval>            <!-- seconds -->
   </media>
   <weather>
