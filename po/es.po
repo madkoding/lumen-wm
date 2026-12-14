@@ -638,3 +638,15 @@ msgstr "No existe la imagen %s"
 #, python-format
 msgid "Could not show the image: %s"
 msgstr "No se pudo poner la imagen: %s"
+
+#: openbox/shelf.c
+msgid "New window"
+msgstr "Nueva ventana"
+
+#: openbox/shelf.c
+msgid "Pin to dock"
+msgstr "Fijar en la barra"
+
+#: openbox/shelf.c
+msgid "Unpin from dock"
+msgstr "Quitar de la barra"
