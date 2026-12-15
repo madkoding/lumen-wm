@@ -28,6 +28,7 @@
 - The settings window (`desktop/lumen-settings.py.in` and its `lumen_*` modules): `tests/settings/run.sh $PREFIX`
   (`SHOTS=dir` keeps a picture of each page).
 - The start menu, the wallpaper and the player's script, in `desktop/`: `tests/desktop/run.sh $PREFIX`.
+- The first setup (`desktop/lumen-setup.py.in`): `tests/setup/run.sh $PREFIX`.
 - Snap layouts and the gap around maximised windows (`openbox/snap.c`): `tests/snap/run.sh $PREFIX` (the zones alone:
   `meson test -C build`).
 - Notifications (`desktop/lumen-notify.py.in`): `tests/notify/run.sh $PREFIX` (its position over the shelf needs picom; HTML in them: `markup_test.py`).

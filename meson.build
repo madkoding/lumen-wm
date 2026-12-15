@@ -554,11 +554,13 @@ foreach m : ['lumen_theme', 'lumen_tray', 'lumen_markup', 'lumen_config', 'lumen
 endforeach
 install_data('data/lumen-settings.desktop',
              install_dir: get_option('datadir') / 'applications')
-foreach t : ['lumen-start', 'lumen-wallpaper', 'lumen-notify', 'lumen-settings']
+foreach t : ['lumen-start', 'lumen-wallpaper', 'lumen-notify', 'lumen-settings', 'lumen-setup']
   configure_file(input: 'desktop' / t + '.py.in', output: t,
                  configuration: tools, install_dir: bindir,
                  install_mode: 'rwxr-xr-x')
 endforeach
+install_data('desktop/examples/autostart', 'desktop/examples/picom.conf',
+             install_dir: pkgdatadir / 'setup')
 install_data('desktop/lumen-media', install_dir: bindir,
              install_mode: 'rwxr-xr-x')
 install_data('desktop/examples/autostart', 'desktop/examples/picom.conf',
