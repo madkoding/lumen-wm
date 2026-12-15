@@ -1,0 +1,196 @@
+#!/usr/bin/python3 -I
+"""lumen-setup [--force]: writes a first configuration for Lumen (shelf, theme,
+start menu, shortcuts, compositor) using only what this machine has. It leaves a
+configuration of your own alone; --force replaces it and keeps copies."""
+import importlib.util, os, re, shutil, subprocess, sys
+
+sys.path.insert(0, "@pkgdatadir@")
+import lumen_config
+
+SHARE = "@pkgdatadir@/setup"
+CONF = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+OURS = ["lumen/rc.xml", "lumen/autostart", "lumen/menu.xml"]
+
+# the first that is installed is pinned: command, window class
+PINS = [
+    ("Terminal", "utilities-terminal", [("xfce4-terminal", "Xfce4-terminal"), ("kitty", "kitty"),
+                                        ("alacritty", "Alacritty"), ("gnome-terminal", "Gnome-terminal"),
+                                        ("konsole", "konsole"), ("xterm", "XTerm")]),
+    ("Files", "system-file-manager", [("thunar", "Thunar"), ("nautilus", "org.gnome.Nautilus"),
+                                      ("dolphin", "dolphin"), ("pcmanfm", "Pcmanfm"), ("nemo", "Nemo")]),
+    ("Browser", "web-browser", [("firefox", "firefox"), ("firefox-esr", "firefox-esr"),
+                                ("chromium", "Chromium"), ("chromium-browser", "Chromium-browser"),
+                                ("google-chrome", "Google-chrome"), ("brave-browser", "Brave-browser")]),
+]
+
+# the programs whose own icon is not named as the command
+OWN_ICONS = {"xfce4-terminal": "org.xfce.terminal", "thunar": "org.xfce.thunar",
+             "nautilus": "org.gnome.Nautilus", "gnome-terminal": "org.gnome.Terminal",
+             "konsole": "utilities-terminal", "dolphin": "system-file-manager"}
+
+# the Debian package of each thing that is worth having
+PACKAGES = [("picom", "picom"), ("nitrogen", "nitrogen"), ("xfsettingsd", "xfce4-settings"),
+            ("xcape", "xcape"), ("xdotool", "xdotool"), ("thunar", "thunar"),
+            ("xfce4-terminal", "xfce4-terminal")]
+ICONS = ("Papirus-Dark", "papirus-icon-theme")
+
+
+def output(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def picom_is_new_enough():
+    found = re.search(r"v?(\d+)\.", output("picom", "--version")) if shutil.which("picom") else None
+    return bool(found) and int(found.group(1)) >= 12
+
+
+def has_icon_theme(name):
+    home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    dirs = [home] + (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
+    return any(os.path.isdir("%s/icons/%s" % (d, name)) for d in dirs)
+
+
+def system_file(name):
+    dirs = ["@sysconfdir@/xdg"] + (os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(":")
+    for d in dirs:
+        path = "%s/openbox/%s" % (d, name)
+        if os.path.isfile(path):
+            return path
+    sys.exit("lumen-setup: no %s in %s" % (name, ", ".join(dirs)))
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def keep_copy(path):
+    n = 1
+    while os.path.exists("%s.before-setup-%d" % (path, n)):
+        n += 1
+    shutil.copy2(path, "%s.before-setup-%d" % (path, n))
+
+
+def write(name, text):
+    path = "%s/%s" % (CONF, name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.exists(path):
+        keep_copy(path)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    print("  " + path)
+    return path
+
+
+def autostart(compositor, start_menu):
+    """The example's commands whose program is here, each with its comment."""
+    kept = ["# What Lumen starts with the session. Written by lumen-setup.\n"]
+    for block in read(SHARE + "/autostart").split("\n\n")[1:]:
+        lines = [l for l in block.strip().split("\n") if l and not l.startswith("#")]
+        if not lines:
+            continue
+        program = lines[0].split()[0]
+        if not shutil.which(program) or (program == "picom" and not compositor) \
+                or (program in ("lumen-start", "xcape") and not start_menu):
+            continue
+        kept.append(block.strip() + "\n")
+    return "\n".join(kept)
+
+
+def rc(path, compositor, start_menu):
+    config = lumen_config.Config(path)
+    config.set("theme/name", "Lumen-Mocha")
+    config.set("shelf/enabled", "yes")
+    config.set("shelf/opacity", "65" if compositor else "100")
+    config.set("shelf/launcher", "lumen-start" if start_menu else "")
+    if "Sansation" in output("fc-list", ":", "family"):
+        config.set("shelf/font", "Sansation")
+        for place in ("ActiveWindow", "InactiveWindow", "MenuHeader", "MenuItem",
+                      "ActiveOnScreenDisplay", "InactiveOnScreenDisplay"):
+            __, size, weight = config.font(place)
+            config.set_font(place, "Sansation", size, weight)
+    if compositor:
+        config.set("animateIconify", "no")          # picom animates it
+
+    # the shelf finds an icon only in the theme it is told
+    papirus = has_icon_theme("Papirus-Dark")
+    config.set("shelf/iconTheme", "Papirus-Dark" if papirus else "hicolor")
+    pins = []
+    for name, icon, choices in PINS:
+        for command, wm_class in choices:
+            if shutil.which(command):
+                own = OWN_ICONS.get(command, command)
+                pins.append({"name": name, "icon": icon if papirus else own,
+                             "command": command, "class": wm_class})
+                break
+    config.set_records("shelf/pins", "pin", pins)
+
+    used = {bind.key for bind in config.keybinds()}
+    keys = [("W-Return", p["command"]) for p in pins if p["name"] == "Terminal"]
+    if start_menu:
+        keys.append(("C-A-space", "lumen-start"))   # what xcape makes of the Super key
+    for key, command in keys:
+        if key not in used:
+            config.add_keybind(key, [("Execute", {"command": command})])
+
+
+def menu():
+    text = read(system_file("menu.xml"))
+    if not shutil.which("lumen-settings"):
+        return text
+    item = '  <item label="Lumen Settings">\n    <action name="Execute"><command>lumen-settings</command>' \
+           '</action>\n  </item>\n'
+    start = text.find('<menu id="root-menu"')
+    end = text.find('<item label="Log Out"', start)
+    if start < 0 or end < 0:
+        return text
+    at = text.rfind("\n", 0, end) + 1
+    return text[:at] + item + text[at:]
+
+
+def main():
+    args = sys.argv[1:]
+    if args not in ([], ["--force"]):
+        sys.exit(__doc__)
+    there = [p for p in ("%s/%s" % (CONF, n) for n in OURS) if os.path.exists(p)]
+    if there and not args:
+        sys.exit("lumen-setup: you already have a configuration, nothing was changed:\n  %s\n"
+                 "lumen-setup --force replaces it and keeps a copy of each file." % "\n  ".join(there))
+
+    compositor = picom_is_new_enough()
+    start_menu = bool(shutil.which("lumen-start")) and importlib.util.find_spec("gi") is not None
+
+    print("Lumen was set up:")
+    source = read(system_file("rc.xml"))
+    path = write("lumen/rc.xml", source)
+    rc(path, compositor, start_menu)
+    # the settings' own safety copy, of a file that was never the user's
+    if os.path.exists(path + ".antes-ajustes"):
+        os.remove(path + ".antes-ajustes")
+    write("lumen/autostart", autostart(compositor, start_menu))
+    write("lumen/menu.xml", menu())
+    if compositor:
+        if os.path.exists(CONF + "/picom/picom.conf") and not args:
+            print("  (kept your picom.conf)")
+        else:
+            write("picom/picom.conf", read(SHARE + "/picom.conf"))
+
+    missing = [package for program, package in PACKAGES if not shutil.which(program)]
+    if shutil.which("picom") and not compositor:
+        print("\nThis picom is older than 12: no blur, shadows or round corners.")
+        missing = [p for p in missing if p != "picom"]
+    if not has_icon_theme(ICONS[0]):
+        missing.append(ICONS[1])
+    if missing:
+        print("\nFor the whole look, install these and run lumen-setup --force:\n"
+              "  sudo apt install " + " ".join(missing))
+    if os.environ.get("DISPLAY") and shutil.which("lumen-wm"):
+        subprocess.run(["lumen-wm", "--reconfigure"], capture_output=True)
+    print("\nLog into Lumen (or log out and in again).")
+
+
+if __name__ == "__main__":
+    main()

@@ -69,6 +69,22 @@ meson compile -C build && sudo meson install -C build
 Pick **Lumen** or **Lumen (Wayland)** in your display manager, or run `lumen-wm`. It runs on X11 when `DISPLAY`
 is set and as a Wayland compositor otherwise; `LUMEN_BACKEND=x11` or `wayland` forces one.
 
+## First setup
+
+For the desktop of the picture above, on X11, install what it uses and run `lumen-setup` once, as your user:
+
+```sh
+sudo apt-get install picom nitrogen xfce4-settings xcape xdotool thunar xfce4-terminal \
+  papirus-icon-theme python3-gi gir1.2-gtk-3.0
+lumen-setup
+```
+
+It turns on the shelf with a terminal, a file manager and a browser pinned, picks the Lumen-Mocha theme, puts the
+start menu on the Super key and writes the autostart, the menu and picom's configuration. It uses only what is
+installed, and leaves a configuration of your own alone (`lumen-setup --force` replaces it, keeping copies).
+
+### By hand
+
 Turn the shelf on in `~/.config/lumen/rc.xml` (copy `/etc/xdg/openbox/rc.xml` if you don't have it) and apply:
 
 ```xml

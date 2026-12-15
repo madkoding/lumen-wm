@@ -4,8 +4,9 @@
 # The wallpaper lumen-wallpaper set
 nitrogen --restore &
 
-# Shadows, rounded windows and blur (see picom.conf beside this file)
-picom -b
+# Shadows, rounded windows and blur (see picom.conf beside this file). The
+# shelf looks for a compositor when it is made, so Lumen is told once there is one
+picom -b && lumen-wm --reconfigure
 
 # Themes, fonts, keyboard, mouse and displays
 xfsettingsd &
