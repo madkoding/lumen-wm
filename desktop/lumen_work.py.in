@@ -1,0 +1,147 @@
+"""The work environment: applications apart from one's own files, run by the
+`work` command (bubblewrap, user systemd units). This only drives it: its rules
+and menu, its hours, and what it opens."""
+import os, re, shutil
+
+import lumen_system as sysm
+
+CLASSES = ("com.slack.Slack", "TeamsWork", "WorkChrome", "WorkTerm")
+OLD_CLASSES = ("Slack",)          # taken out with the others
+MACHINE = "trabajo"               # what runs inside says it is on this computer
+APPS = ("slack", "teams", "web", "term", "files")
+TIMERS = ["work-start.timer", "work-stop.timer"]
+DEFAULTS = {"APPS": "slack teams", "COLOR": "#ff8800", "WS": "1", "DAYS": "12345", "FROM": "0900", "TO": "1800",
+            "SCHEDULE": ""}
+NAME = "Trabajo"                  # the desktop's, as the area's installer calls it
+
+
+def command():
+    """The `work` command, or None where the environment is not installed."""
+    found = shutil.which("work") or os.path.expanduser("~/.local/bin/work")
+    return found if os.access(found, os.X_OK) else None
+
+
+# ---- what was chosen (the `work` command reads it too)
+
+def read_conf(path):
+    values = dict(DEFAULTS)
+    values.update(re.findall(r"^([A-Z]+)=(.*)$", sysm._read(path), re.M))
+    if values["APPS"] == "none":
+        values["APPS"] = ""
+    return values
+
+
+def write_conf(path, values):
+    lines = ["# Written by Lumen Settings (Work environment); `work` reads it."]
+    lines += ["%s=%s" % (k, v if v or k != "APPS" else "none") for k, v in values.items()]
+    sysm._write(path, "\n".join(lines) + "\n")
+
+
+# ---- the rules of rc.xml
+
+def _ours(rule):
+    return rule.get("class") in CLASSES + OLD_CLASSES or rule.get("machine") == MACHINE
+
+
+def enabled(cfg):
+    return any(r.get("mark") and _ours(r) for r in cfg.rules())
+
+
+def mark_windows(cfg, color, desktop):
+    """The work windows wear the colour and open on their desktop (from 1)."""
+    rules = cfg.rules()
+    for name in CLASSES:
+        rule = next((r for r in rules if r.get("class") == name), None)
+        if rule is None:
+            rules.append({"class": name})
+            rule = rules[-1]
+        rule.update(desktop=str(desktop), mark=color)
+    rule = next((r for r in rules if r.get("machine") == MACHINE), None)
+    if rule is None:
+        rules.append({"machine": MACHINE})
+        rule = rules[-1]
+    rule["mark"] = color
+    cfg.set_rules(rules)
+
+
+def unmark_windows(cfg):
+    for index, rule in reversed(list(enumerate(cfg.rules()))):
+        if _ours(rule):
+            cfg.remove_rule(index)
+
+
+def move_desktop_name(cfg, old, new):
+    """The work desktop's name goes where the work goes."""
+    names = cfg.names()
+    names += [""] * (max(old, new) - len(names))
+    if names[old - 1] in (NAME, ""):
+        names[old - 1] = ""
+    names[new - 1] = NAME
+    cfg.set_names(names)
+
+
+# ---- the menu
+
+def _menu(work):
+    def item(text, what):
+        return ('  <item label="%s"><action name="Execute"><command>%s %s</command></action></item>\n'
+                % (text, work, what))
+
+    return ('<menu id="work-menu" label="Trabajo">\n' + item("Abrir el entorno", "open") + item("Slack", "slack")
+            + item("Teams", "teams") + item("Navegador", "web") + item("Terminal", "term")
+            + item("Archivos", "files") + "  <separator/>\n" + item("Cerrar todo lo de trabajo", "close")
+            + "</menu>\n")
+
+
+def menu_on(path, work):
+    text = sysm._read(path)
+    if not text or 'id="work-menu"' in text or '<menu id="root-menu"' not in text:
+        return
+    text = text.replace('<menu id="root-menu"', _menu(work) + '<menu id="root-menu"', 1)
+    text = re.sub(r'(<menu id="root-menu"[^>]*>\n)', r'\1  <menu id="work-menu"/>\n', text, count=1)
+    sysm._write(path, text)
+
+
+def menu_off(path):
+    text = sysm._read(path)
+    new = re.sub(r'<menu id="work-menu" label=.*?</menu>\n', "", text, flags=re.S)
+    new = re.sub(r'[ \t]*<menu id="work-menu"\s*/>\n', "", new)
+    if new != text:
+        sysm._write(path, new)
+
+
+# ---- the hours
+
+def calendar(days, at):
+    """For a systemd timer: days "12345" (Monday is 1), at "0900"."""
+    names = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    return "%s *-*-* %s:%s:00" % (",".join(names[int(d) - 1] for d in days), at[:2], at[2:])
+
+
+def schedule(on, days, start, stop, unit_dir, run=sysm.run):
+    """Sets the hours the two timers ring, and turns them on or off."""
+    systemctl = ["systemctl", "--user"]
+    on = on and bool(days)
+    if days:
+        for name, at, more in (("work-start", start, ""), ("work-stop", stop, "Persistent=false\n")):
+            sysm._write(os.path.join(unit_dir, name + ".timer.d", "lumen.conf"),
+                        "[Timer]\nOnCalendar=\nOnCalendar=%s\n%s" % (calendar(days, at), more))
+    run(systemctl + ["daemon-reload"])
+    if on:
+        run(systemctl + ["enable"] + TIMERS)
+        run(systemctl + ["restart"] + TIMERS)
+    else:
+        run(systemctl + ["disable", "--now"] + TIMERS)
+
+
+def scheduled(run=sysm.run):
+    return (run(["systemctl", "--user", "is-enabled", TIMERS[0]]) or "").strip() == "enabled"
+
+
+def running(units, flatpaks):
+    """Which of its applications are up, from `systemctl list-units` and `flatpak ps`."""
+    names = {"chrome-teams": "teams", "chrome-web": "web", "term": "term", "files": "files", "slack": "slack"}
+    found = {names[n] for n in re.findall(r"work-(chrome-teams|chrome-web|term|files|slack)-", units)}
+    if "com.slack.Slack" in flatpaks.split():
+        found.add("slack")
+    return [a for a in APPS if a in found]

@@ -673,3 +673,1331 @@ msgid "%d notification"
 msgid_plural "%d notifications"
 msgstr[0] "%d notificación"
 msgstr[1] "%d notificaciones"
+
+msgid "Lumen Settings"
+msgstr "Ajustes de Lumen"
+
+msgid "Search"
+msgstr "Buscar"
+
+msgid "Undo changes"
+msgstr "Deshacer cambios"
+
+msgid "Puts rc.xml back as it was when this window opened"
+msgstr "Deja rc.xml como estaba al abrir esta ventana"
+
+msgid "This page could not be shown: %s"
+msgstr "No se pudo mostrar esta página: %s"
+
+msgid "Install %s to change this."
+msgstr "Instala %s para cambiar esto."
+
+msgid "Accept"
+msgstr "Aceptar"
+
+msgid "Run a command"
+msgstr "Ejecutar un comando"
+
+msgid "Open a menu"
+msgstr "Abrir un menú"
+
+msgid "Close the window"
+msgstr "Cerrar la ventana"
+
+msgid "Minimize"
+msgstr "Minimizar"
+
+msgid "Maximize or restore"
+msgstr "Maximizar o restaurar"
+
+msgid "Maximize"
+msgstr "Maximizar"
+
+msgid "Restore"
+msgstr "Restaurar"
+
+msgid "Full screen"
+msgstr "Pantalla completa"
+
+msgid "Roll up or down"
+msgstr "Enrollar o desenrollar"
+
+msgid "Show or hide the frame"
+msgstr "Mostrar u ocultar el marco"
+
+msgid "Show on all desktops"
+msgstr "Mostrar en todos los escritorios"
+
+msgid "Keep above"
+msgstr "Mantener encima"
+
+msgid "Bring to the front"
+msgstr "Traer al frente"
+
+msgid "Send to the back"
+msgstr "Enviar al fondo"
+
+msgid "Focus"
+msgstr "Enfocar"
+
+msgid "Move"
+msgstr "Mover"
+
+msgid "Resize"
+msgstr "Cambiar tamaño"
+
+msgid "Go to a desktop"
+msgstr "Ir a un escritorio"
+
+msgid "Send to a desktop"
+msgstr "Enviar a un escritorio"
+
+msgid "Show the desktop"
+msgstr "Mostrar el escritorio"
+
+msgid "Next window"
+msgstr "Ventana siguiente"
+
+msgid "Previous window"
+msgstr "Ventana anterior"
+
+msgid "Reload Lumen"
+msgstr "Recargar Lumen"
+
+msgid "Restart Lumen"
+msgstr "Reiniciar Lumen"
+
+msgid "Shortcut"
+msgstr "Atajo"
+
+msgid "Press the keys…"
+msgstr "Pulsa las teclas…"
+
+msgid "Press the new shortcut, or turn that off to type it (C = Ctrl, A = Alt, S = Shift, W = Super)."
+msgstr "Pulsa el atajo nuevo, o desactiva esa opción para escribirlo (C = Ctrl, A = Alt, S = Mayús, W = Super)."
+
+msgid "Something else (XML)"
+msgstr "Otra cosa (XML)"
+
+msgid "Command"
+msgstr "Comando"
+
+msgid "Menu's id"
+msgstr "Identificador del menú"
+
+msgid "Number, left, right, next or previous"
+msgstr "Número, left, right, next o previous"
+
+msgid "That is not valid: %s"
+msgstr "Eso no es válido: %s"
+
+msgid "Search by key or action"
+msgstr "Buscar por tecla o acción"
+
+msgid "New shortcut…"
+msgstr "Nuevo atajo…"
+
+msgid "Action…"
+msgstr "Acción…"
+
+msgid "%(keys)s already does: %(what)s. Take it away from there?"
+msgstr "%(keys)s ya hace: %(what)s. ¿Quitarlo de ahí?"
+
+msgid "Shortcut in use"
+msgstr "Atajo en uso"
+
+msgid "Replace"
+msgstr "Reemplazar"
+
+msgid "This one is a chain of keys: change it on the Advanced page."
+msgstr "Este es una cadena de teclas: cámbialo en la página Avanzado."
+
+msgid "Anywhere on a window"
+msgstr "En cualquier parte de una ventana"
+
+msgid "Title bar"
+msgstr "Barra de título"
+
+msgid "Inside a window"
+msgstr "Dentro de una ventana"
+
+msgid "Desktop"
+msgstr "Escritorio"
+
+msgid "Empty screen"
+msgstr "Pantalla vacía"
+
+msgid "Maximize button"
+msgstr "Botón maximizar"
+
+msgid "Close button"
+msgstr "Botón cerrar"
+
+msgid "Minimize button"
+msgstr "Botón minimizar"
+
+msgid "Window icon"
+msgstr "Icono de la ventana"
+
+msgid "Shade button"
+msgstr "Botón enrollar"
+
+msgid "All-desktops button"
+msgstr "Botón de todos los escritorios"
+
+msgid "press"
+msgstr "pulsar"
+
+msgid "click"
+msgstr "clic"
+
+msgid "double click"
+msgstr "doble clic"
+
+msgid "release"
+msgstr "soltar"
+
+msgid "drag"
+msgstr "arrastrar"
+
+msgid "Timing"
+msgstr "Tiempos"
+
+msgid "Double click time (ms)"
+msgstr "Tiempo del doble clic (ms)"
+
+msgid "Pixels before a drag starts"
+msgstr "Píxeles antes de empezar a arrastrar"
+
+msgid "Time at a screen edge before switching desktops (ms)"
+msgstr "Tiempo en el borde antes de cambiar de escritorio (ms)"
+
+msgid "Button: Left, Middle, Right, Up, Down, with C- A- S- W- in front"
+msgstr "Botón: Left, Middle, Right, Up, Down, con C- A- S- W- delante"
+
+msgid "New mouse action"
+msgstr "Nueva acción del ratón"
+
+msgid "New mouse action…"
+msgstr "Nueva acción del ratón…"
+
+msgid "Monitor"
+msgstr "Monitor"
+
+msgid "Maximized"
+msgstr "Maximizada"
+
+msgid "Minimized"
+msgstr "Minimizada"
+
+msgid "With frame"
+msgstr "Con marco"
+
+msgid "Focused"
+msgstr "Con foco"
+
+msgid "Layer"
+msgstr "Capa"
+
+msgid "Rolled up"
+msgstr "Enrollada"
+
+msgid "Left out of the taskbar"
+msgstr "Fuera de la barra de tareas"
+
+msgid "Window class"
+msgstr "Clase de ventana"
+
+msgid "Window name"
+msgstr "Nombre de ventana"
+
+msgid "Title"
+msgstr "Título"
+
+msgid "* matches anything. Leave a setting empty to not force it."
+msgstr "* coincide con cualquier cosa. Deja vacío lo que no quieras forzar."
+
+msgid "Rule"
+msgstr "Regla"
+
+msgid "A rule needs a window class, name or title."
+msgstr "Una regla necesita clase, nombre o título de ventana."
+
+msgid "How chosen applications open"
+msgstr "Cómo se abren las aplicaciones elegidas"
+
+msgid "Edit…"
+msgstr "Editar…"
+
+msgid "New rule…"
+msgstr "Nueva regla…"
+
+msgid "Keyboard shortcuts"
+msgstr "Atajos de teclado"
+
+msgid "keys keybinding hotkey"
+msgstr "teclas atajos keybinding"
+
+msgid "Mouse actions"
+msgstr "Acciones del ratón"
+
+msgid "click title bar double click wheel drag"
+msgstr "clic barra de título doble clic rueda arrastrar"
+
+msgid "Application rules"
+msgstr "Reglas por aplicación"
+
+msgid "window class desktop maximized per app"
+msgstr "ventana clase escritorio maximizada aplicación"
+
+msgid "Window theme"
+msgstr "Tema de ventanas"
+
+msgid "Window frames"
+msgstr "Marcos de ventana"
+
+msgid "Rounded corners"
+msgstr "Esquinas redondeadas"
+
+msgid "Frame width"
+msgstr "Grosor del marco"
+
+msgid "Of the Lumen themes"
+msgstr "De los temas Lumen"
+
+msgid "Keep the frame on undecorated windows"
+msgstr "Mantener el marco en ventanas sin decoración"
+
+msgid "Title bar buttons"
+msgstr "Botones de la barra de título"
+
+msgid "In order: N icon, L title, I minimize, M maximize, C close, S shade, D all desktops"
+msgstr "En orden: N icono, L título, I minimizar, M maximizar, C cerrar, S enrollar, D todos los escritorios"
+
+msgid "Animate minimizing"
+msgstr "Animar al minimizar"
+
+msgid "Effects"
+msgstr "Efectos"
+
+msgid "Shadows"
+msgstr "Sombras"
+
+msgid "Shadow size"
+msgstr "Tamaño de la sombra"
+
+msgid "Blur behind the taskbar"
+msgstr "Desenfoque tras la barra"
+
+msgid "Window animations"
+msgstr "Animaciones de ventanas"
+
+msgid "There is no compositor configuration (%s)"
+msgstr "No hay configuración del compositor (%s)"
+
+msgid "Menus"
+msgstr "Menús"
+
+msgid "Rounded menus"
+msgstr "Menús redondeados"
+
+msgid "Space around menu entries"
+msgstr "Espacio alrededor de las entradas"
+
+msgid "Fonts"
+msgstr "Fuentes"
+
+msgid "Window titles"
+msgstr "Títulos de ventana"
+
+msgid "Menu headings"
+msgstr "Encabezados de menú"
+
+msgid "Pop-ups"
+msgstr "Avisos emergentes"
+
+msgid "Applications (GTK)"
+msgstr "Aplicaciones (GTK)"
+
+msgid "Application theme"
+msgstr "Tema de las aplicaciones"
+
+msgid "Icons"
+msgstr "Iconos"
+
+msgid "Cursor"
+msgstr "Cursor"
+
+msgid "Cursor size"
+msgstr "Tamaño del cursor"
+
+msgid "Application font"
+msgstr "Fuente de las aplicaciones"
+
+msgid "Fixed-width font"
+msgstr "Fuente de ancho fijo"
+
+msgid "Choose a picture"
+msgstr "Elegir una imagen"
+
+msgid "Use it"
+msgstr "Usarla"
+
+msgid "Pictures"
+msgstr "Imágenes"
+
+msgid "Each monitor"
+msgstr "Cada monitor"
+
+msgid "Monitor %(n)d — %(w)d × %(h)d"
+msgstr "Monitor %(n)d — %(w)d × %(h)d"
+
+msgid "Change…"
+msgstr "Cambiar…"
+
+msgid "The same on all of them"
+msgstr "La misma en todos"
+
+msgid "Choose…"
+msgstr "Elegir…"
+
+msgid "Landscape"
+msgstr "Horizontal"
+
+msgid "Portrait, turned left"
+msgstr "Vertical, girado a la izquierda"
+
+msgid "Portrait, turned right"
+msgstr "Vertical, girado a la derecha"
+
+msgid "Upside down"
+msgstr "Invertido"
+
+msgid "From left to right: %s"
+msgstr "De izquierda a derecha: %s"
+
+msgid "On"
+msgstr "Encendido"
+
+msgid "Main monitor"
+msgstr "Monitor principal"
+
+msgid "Resolution"
+msgstr "Resolución"
+
+msgid "Refresh rate"
+msgstr "Frecuencia"
+
+msgid "Orientation"
+msgstr "Orientación"
+
+msgid "Position"
+msgstr "Posición"
+
+msgid "At least one monitor has to stay on."
+msgstr "Al menos un monitor tiene que quedar encendido."
+
+msgid "The monitors did not accept that setting."
+msgstr "Los monitores no aceptaron ese ajuste."
+
+msgid "Apply"
+msgstr "Aplicar"
+
+msgid "Keep this arrangement?"
+msgstr "¿Conservar esta disposición?"
+
+msgid "Go back"
+msgstr "Volver atrás"
+
+msgid "Keep it"
+msgstr "Conservar"
+
+msgid "It goes back by itself in %d s."
+msgstr "Vuelve solo en %d s."
+
+msgid "Appearance"
+msgstr "Apariencia"
+
+msgid "theme colors font icons cursor corners shadow blur animation frame border"
+msgstr "tema colores fuente iconos cursor esquinas sombra desenfoque animación marco borde"
+
+msgid "background picture image"
+msgstr "fondo imagen wallpaper"
+
+msgid "Displays"
+msgstr "Pantallas"
+
+msgid "screen monitor resolution refresh rotation orientation"
+msgstr "pantalla monitor resolución frecuencia rotación orientación"
+
+msgid "Mouse and touchpad"
+msgstr "Ratón y panel táctil"
+
+msgid "Pointer speed"
+msgstr "Velocidad del puntero"
+
+msgid "Left-handed"
+msgstr "Para zurdos"
+
+msgid "Double click time in applications (ms)"
+msgstr "Doble clic en las aplicaciones (ms)"
+
+msgid "Natural scrolling"
+msgstr "Desplazamiento natural"
+
+msgid "Keyboard"
+msgstr "Teclado"
+
+msgid "Layouts"
+msgstr "Distribuciones"
+
+msgid "Like es, us or latam; several separated by commas"
+msgstr "Como es, us o latam; varias separadas por comas"
+
+msgid "Wait before a key repeats (ms)"
+msgstr "Espera antes de repetir una tecla (ms)"
+
+msgid "Repeats per second"
+msgstr "Repeticiones por segundo"
+
+msgid "Num Lock on at start"
+msgstr "Bloq Num activado al inicio"
+
+msgid "Output"
+msgstr "Salida"
+
+msgid "Input"
+msgstr "Entrada"
+
+msgid "No devices"
+msgstr "No hay dispositivos"
+
+msgid "Device"
+msgstr "Dispositivo"
+
+msgid "It did not work. Is the device on and in pairing mode?"
+msgstr "No funcionó. ¿El dispositivo está encendido y en modo de emparejamiento?"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "Switching…"
+msgstr "Cambiando…"
+
+msgid "Look for new devices"
+msgstr "Buscar dispositivos nuevos"
+
+msgid "Search (10 s)"
+msgstr "Buscar (10 s)"
+
+msgid "Searching…"
+msgstr "Buscando…"
+
+msgid "Devices"
+msgstr "Dispositivos"
+
+msgid "Pair"
+msgstr "Emparejar"
+
+msgid "Pairing…"
+msgstr "Emparejando…"
+
+msgid "New"
+msgstr "Nuevo"
+
+msgid "Connect"
+msgstr "Conectar"
+
+msgid "One moment…"
+msgstr "Un momento…"
+
+msgid "Forget"
+msgstr "Olvidar"
+
+msgid "Connected"
+msgstr "Conectado"
+
+msgid "Paired"
+msgstr "Emparejado"
+
+msgid "Screen (minutes, 0 = never)"
+msgstr "Pantalla (minutos, 0 = nunca)"
+
+msgid "Blank the screen after"
+msgstr "Poner en negro tras"
+
+msgid "Put the monitors to sleep after"
+msgstr "Suspender los monitores tras"
+
+msgid "Turn the monitors off after"
+msgstr "Apagar los monitores tras"
+
+msgid "Computer"
+msgstr "Equipo"
+
+msgid "Suspend when idle after"
+msgstr "Suspender en reposo tras"
+
+msgid "Power button"
+msgstr "Botón de encendido"
+
+msgid "Do nothing"
+msgstr "No hacer nada"
+
+msgid "Suspend"
+msgstr "Suspender"
+
+msgid "Hibernate"
+msgstr "Hibernar"
+
+msgid "Ask"
+msgstr "Preguntar"
+
+msgid "Now"
+msgstr "Ahora"
+
+msgid "Do not disturb"
+msgstr "No molestar"
+
+msgid "Only urgent ones show; the rest wait on the list"
+msgstr "Solo aparecen las urgentes; las demás esperan en la lista"
+
+msgid "Mark applications with notifications on the taskbar"
+msgstr "Marcar en la barra las aplicaciones con notificaciones"
+
+msgid "Try one"
+msgstr "Probar"
+
+msgid "Send a test"
+msgstr "Enviar una de prueba"
+
+msgid "This is how a notification looks."
+msgstr "Así se ve una notificación."
+
+msgid "Programs that start on their own"
+msgstr "Programas que arrancan solos"
+
+msgid "Lumen's start script"
+msgstr "Script de inicio de Lumen"
+
+msgid "It runs at the next login"
+msgstr "Se ejecuta en el próximo inicio de sesión"
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "Web browser"
+msgstr "Navegador web"
+
+msgid "Mail"
+msgstr "Correo"
+
+msgid "File manager"
+msgstr "Gestor de archivos"
+
+msgid "Text editor"
+msgstr "Editor de texto"
+
+msgid "Videos"
+msgstr "Vídeos"
+
+msgid "Music"
+msgstr "Música"
+
+msgid "PDF"
+msgstr "PDF"
+
+msgid "Open with"
+msgstr "Abrir con"
+
+msgid "%s, for what has no control here. It is saved only if it is valid XML; the first change keeps a copy."
+msgstr "%s, para lo que no tiene control aquí. Solo se guarda si es XML válido; el primer cambio deja una copia."
+
+msgid "Not saved, it is not valid: %s"
+msgstr "No se guardó, no es válido: %s"
+
+msgid "Saved."
+msgstr "Guardado."
+
+msgid "Keyboard and mouse"
+msgstr "Teclado y ratón"
+
+msgid "pointer speed touchpad layout repeat scrolling numlock"
+msgstr "puntero velocidad panel táctil distribución repetición desplazamiento numérico"
+
+msgid "Sound"
+msgstr "Sonido"
+
+msgid "volume speakers microphone audio mute"
+msgstr "volumen altavoces micrófono audio silencio"
+
+msgid "headphones devices pair"
+msgstr "auriculares dispositivos emparejar"
+
+msgid "Power"
+msgstr "Energía"
+
+msgid "energy sleep suspend screen off lock"
+msgstr "energía reposo suspender pantalla apagar bloquear"
+
+msgid "do not disturb quiet"
+msgstr "no molestar silencio"
+
+msgid "Startup programs"
+msgstr "Programas al inicio"
+
+msgid "autostart login session"
+msgstr "autoarranque inicio sesión"
+
+msgid "Default applications"
+msgstr "Aplicaciones predeterminadas"
+
+msgid "browser mail open with"
+msgstr "navegador correo abrir con"
+
+msgid "Advanced"
+msgstr "Avanzado"
+
+msgid "xml file rc raw edit"
+msgstr "xml archivo rc texto editar"
+
+msgid "Snap layouts and spacing"
+msgstr "Distribuciones y separación"
+
+msgid "Offer layouts when a window is dragged to the top"
+msgstr "Ofrecer distribuciones al arrastrar una ventana arriba"
+
+msgid "Space around maximized and snapped windows"
+msgstr "Separación de las ventanas maximizadas y acomodadas"
+
+msgid "Focus new windows"
+msgstr "Enfocar las ventanas nuevas"
+
+msgid "Focus follows the mouse"
+msgstr "El foco sigue al ratón"
+
+msgid "Delay before it follows (ms)"
+msgstr "Espera antes de seguirlo (ms)"
+
+msgid "Raise the window it focuses"
+msgstr "Traer al frente la ventana que enfoca"
+
+msgid "Focus under the mouse after changes"
+msgstr "Enfocar bajo el ratón tras los cambios"
+
+msgid "Return to the last used window on a desktop"
+msgstr "Volver a la última ventana usada del escritorio"
+
+msgid "New windows"
+msgstr "Ventanas nuevas"
+
+msgid "Where they appear"
+msgstr "Dónde aparecen"
+
+msgid "Where there is room"
+msgstr "Donde haya sitio"
+
+msgid "Under the mouse"
+msgstr "Bajo el ratón"
+
+msgid "Centred in the free space"
+msgstr "Centradas en el espacio libre"
+
+msgid "On which monitor"
+msgstr "En qué monitor"
+
+msgid "The main one"
+msgstr "El principal"
+
+msgid "Where the mouse is"
+msgstr "Donde esté el ratón"
+
+msgid "Where the active window is"
+msgstr "Donde esté la ventana activa"
+
+msgid "Any"
+msgstr "Cualquiera"
+
+msgid "Moving and resizing"
+msgstr "Mover y cambiar tamaño"
+
+msgid "Resistance against other windows"
+msgstr "Resistencia contra otras ventanas"
+
+msgid "Resistance at screen edges"
+msgstr "Resistencia en los bordes de la pantalla"
+
+msgid "Redraw contents while resizing"
+msgstr "Redibujar el contenido al cambiar el tamaño"
+
+msgid "Show the size while resizing"
+msgstr "Mostrar el tamaño al redimensionar"
+
+msgid "Always"
+msgstr "Siempre"
+
+msgid "Only for terminals"
+msgstr "Solo en terminales"
+
+msgid "Never"
+msgstr "Nunca"
+
+msgid "Reserved screen edges (pixels)"
+msgstr "Bordes reservados de la pantalla (píxeles)"
+
+msgid "Top"
+msgstr "Arriba"
+
+msgid "Bottom"
+msgstr "Abajo"
+
+msgid "Left"
+msgstr "Izquierda"
+
+msgid "Right"
+msgstr "Derecha"
+
+msgid "How many"
+msgstr "Cuántos"
+
+msgid "Time the desktop's name shows when switching (ms)"
+msgstr "Cuánto se ve el nombre al cambiar de escritorio (ms)"
+
+msgid "Names"
+msgstr "Nombres"
+
+msgid "Desktop %d"
+msgstr "Escritorio %d"
+
+msgid "Add an application"
+msgstr "Añadir una aplicación"
+
+msgid "Add"
+msgstr "Añadir"
+
+msgid "Add…"
+msgstr "Añadir…"
+
+msgid "Taskbar"
+msgstr "Barra de tareas"
+
+msgid "Show the taskbar"
+msgstr "Mostrar la barra"
+
+msgid "Background"
+msgstr "Fondo"
+
+msgid "From the theme"
+msgstr "El del tema"
+
+msgid "Dark"
+msgstr "Oscuro"
+
+msgid "Light"
+msgstr "Claro"
+
+msgid "Opacity (%)"
+msgstr "Opacidad (%)"
+
+msgid "Font"
+msgstr "Fuente"
+
+msgid "Empty: the system's"
+msgstr "Vacía: la del sistema"
+
+msgid "Icon theme"
+msgstr "Tema de iconos"
+
+msgid "Start button command"
+msgstr "Comando del botón de inicio"
+
+msgid "Empty: the root menu"
+msgstr "Vacío: el menú raíz"
+
+msgid "Time format"
+msgstr "Formato de la hora"
+
+msgid "%H:%M:%S shows seconds"
+msgstr "%H:%M:%S muestra los segundos"
+
+msgid "Date format"
+msgstr "Formato de la fecha"
+
+msgid "What it shows"
+msgstr "Qué muestra"
+
+msgid "Status icons"
+msgstr "Iconos de estado"
+
+msgid "Battery"
+msgstr "Batería"
+
+msgid "Wired network"
+msgstr "Red por cable"
+
+msgid "Window previews"
+msgstr "Vistas previas de ventanas"
+
+msgid "Mark windows that ask for attention"
+msgstr "Marcar las ventanas que piden atención"
+
+msgid "Mark applications with notifications"
+msgstr "Marcar las aplicaciones con notificaciones"
+
+msgid "Colours (#rrggbb, empty keeps the background's)"
+msgstr "Colores (#rrggbb, vacío conserva los del fondo)"
+
+msgid "Islands"
+msgstr "Islas"
+
+msgid "Text"
+msgstr "Texto"
+
+msgid "Running mark"
+msgstr "Marca de abierta"
+
+msgid "Weather and music"
+msgstr "Clima y música"
+
+msgid "Weather command"
+msgstr "Comando del clima"
+
+msgid "Weather refresh (s)"
+msgstr "Actualizar el clima cada (s)"
+
+msgid "Player command"
+msgstr "Comando del reproductor"
+
+msgid "Pinned applications"
+msgstr "Aplicaciones fijadas"
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "Icon"
+msgstr "Icono"
+
+msgid "snap gap spacing focus placement resistance margins move resize"
+msgstr "separación distribuciones foco ubicación resistencia márgenes mover tamaño"
+
+msgid "workspaces number names"
+msgstr "escritorios número nombres espacios"
+
+msgid "shelf panel clock date tray pins weather battery power opacity"
+msgstr "barra panel reloj fecha bandeja fijadas clima batería encendido opacidad"
+
+msgid "Keyboard focus"
+msgstr "Foco"
+
+msgid "yes"
+msgstr "sí"
+
+msgid "no"
+msgstr "no"
+
+msgid "horizontal"
+msgstr "horizontal"
+
+msgid "vertical"
+msgstr "vertical"
+
+msgid "above"
+msgstr "encima"
+
+msgid "normal"
+msgstr "normal"
+
+msgid "below"
+msgstr "debajo"
+
+msgid "Shift"
+msgstr "Mayús"
+
+msgid "Enter"
+msgstr "Intro"
+
+msgid "Space"
+msgstr "Espacio"
+
+msgid "Print Screen"
+msgstr "Impr Pant"
+
+msgid "Del"
+msgstr "Supr"
+
+msgid "left"
+msgstr "izquierda"
+
+msgid "right"
+msgstr "derecha"
+
+msgid "up"
+msgstr "arriba"
+
+msgid "down"
+msgstr "abajo"
+
+msgid "next"
+msgstr "siguiente"
+
+msgid "previous"
+msgstr "anterior"
+
+msgid "last"
+msgstr "último"
+
+msgid "desktop %d"
+msgstr "escritorio %d"
+
+msgid "Bluetooth is not answering."
+msgstr "Bluetooth no responde."
+
+msgid "The file changed on disk meanwhile: copy your text and open the page again."
+msgstr "El archivo cambió en disco mientras tanto: copia tu texto y vuelve a abrir la página."
+
+msgid "The file changed on disk meanwhile, so nothing was written. The page shows it as it is now."
+msgstr "El archivo cambió en disco mientras tanto, así que no se escribió nada. La página ya lo muestra como está ahora."
+
+msgid "Fill"
+msgstr "Llenar"
+
+msgid "Stretch"
+msgstr "Estirar"
+
+msgid "Fit"
+msgstr "Ajustar"
+
+msgid "Centred"
+msgstr "Centrada"
+
+msgid "Tiled"
+msgstr "Mosaico"
+
+msgid "Off"
+msgstr "Apagado"
+
+msgid "No monitors were found."
+msgstr "No se encontraron monitores."
+
+msgid "Drag the monitors to where they are on your desk."
+msgstr "Arrastra los monitores a donde están en tu escritorio."
+
+msgid "Discard"
+msgstr "Descartar"
+
+msgid "Monitor %(n)d: %(name)s"
+msgstr "Monitor %(n)d: %(name)s"
+
+msgid "Turn the monitor on and apply before giving it a picture."
+msgstr "Enciende el monitor y aplica antes de ponerle un fondo."
+
+msgid "The same on every monitor"
+msgstr "El mismo en todos los monitores"
+
+msgid "Off: only the one selected on the map"
+msgstr "Desactivado: solo en el elegido en el mapa"
+
+msgid "How it fits"
+msgstr "Cómo se ajusta"
+
+msgid "Another picture…"
+msgstr "Otra imagen…"
+
+msgid "There are no pictures in your Pictures folder yet."
+msgstr "Todavía no hay imágenes en tu carpeta de imágenes."
+
+msgid "Displays and wallpaper"
+msgstr "Pantallas y fondo"
+
+msgid "screen monitor resolution refresh rotation orientation background picture image wallpaper"
+msgstr "pantalla monitor resolución frecuencia rotación orientación fondo imagen wallpaper"
+
+msgid "middle"
+msgstr "centro"
+
+msgid "It is the wallpaper of %s. Give it another one first."
+msgstr "Es el fondo de %s. Ponle otro primero."
+
+msgid "Choosing the wallpaper of every monitor"
+msgstr "Eligiendo el fondo de todos los monitores"
+
+msgid "Choosing the wallpaper of monitor %s"
+msgstr "Eligiendo el fondo del monitor %s"
+
+msgid "All of them"
+msgstr "Todos"
+
+msgid "Add a picture…"
+msgstr "Añadir una imagen…"
+
+msgid "Remove from the collection"
+msgstr "Quitar de la colección"
+
+msgid "Terminal"
+msgstr "Terminal"
+
+msgid "Files"
+msgstr "Archivos"
+
+msgid "Space between windows"
+msgstr "Separación entre ventanas"
+
+msgid "Snap layouts"
+msgstr "Distribuciones"
+
+msgid "Programs"
+msgstr "Programas"
+
+msgid "Left, on a title bar"
+msgstr "Izquierdo, en la barra de título"
+
+msgid "Right, on a title bar"
+msgstr "Derecho, en la barra de título"
+
+msgid "Wheel, on a title bar"
+msgstr "Rueda, en la barra de título"
+
+msgid "Type here to try the keyboard"
+msgstr "Escribe aquí para probar el teclado"
+
+msgid "Try it"
+msgstr "Pruébalo"
+
+msgid "Black screen"
+msgstr "Pantalla en negro"
+
+msgid "Monitors sleep"
+msgstr "Monitores en reposo"
+
+msgid "Monitors off"
+msgstr "Monitores apagados"
+
+msgid "Personalize"
+msgstr "Personalizar"
+
+msgid "Theme, corners, shadows, fonts and window buttons."
+msgstr "Tema, esquinas, sombras, letras y botones de las ventanas."
+
+msgid "Where each screen is, and the picture on it."
+msgstr "Dónde está cada pantalla y qué fondo tiene."
+
+msgid "The bar at the bottom: what it shows and how it looks."
+msgstr "La barra de abajo: qué muestra y cómo se ve."
+
+msgid "How windows are placed, focused and snapped."
+msgstr "Cómo se colocan, se enfocan y se acomodan las ventanas."
+
+msgid "How many desktops there are, and their names."
+msgstr "Cuántos escritorios hay y cómo se llaman."
+
+msgid "How chosen applications open."
+msgstr "Cómo se abren las aplicaciones que elijas."
+
+msgid "Keys that open programs and handle windows."
+msgstr "Teclas que abren programas y manejan las ventanas."
+
+msgid "What clicking does on windows and on the desktop."
+msgstr "Qué hace cada clic en las ventanas y en el escritorio."
+
+msgid "Pointer speed, scrolling, keyboard layout and key repeat."
+msgstr "Velocidad del puntero, desplazamiento, idioma del teclado y repetición."
+
+msgid "Where sound comes out and goes in, and how loud."
+msgstr "Por dónde sale y entra el sonido, y a qué volumen."
+
+msgid "Headphones, keyboards and other wireless devices."
+msgstr "Cascos, teclados y otros aparatos inalámbricos."
+
+msgid "When the screen turns off and the computer sleeps."
+msgstr "Cuándo se apaga la pantalla y se duerme el equipo."
+
+msgid "Whether notifications show up."
+msgstr "Si se muestran las notificaciones."
+
+msgid "Programs that start when you log in."
+msgstr "Programas que arrancan al iniciar sesión."
+
+msgid "Which application opens links, files and pictures."
+msgstr "Con qué se abren los enlaces, archivos e imágenes."
+
+msgid "The configuration files themselves, to edit by hand."
+msgstr "Los archivos de configuración, para editarlos a mano."
+
+msgid "Saved"
+msgstr "Guardado"
+
+msgid "Changes undone"
+msgstr "Cambios deshechos"
+
+msgid "Roll up"
+msgstr "Enrollar"
+
+msgid "Roll down"
+msgstr "Desenrollar"
+
+msgid "Give the focus to another window"
+msgstr "Pasar el foco a otra ventana"
+
+msgid "Depends on the window"
+msgstr "Según la ventana"
+
+msgid "Open the window menu"
+msgstr "Abrir el menú de la ventana"
+
+msgid "Open the main menu"
+msgstr "Abrir el menú principal"
+
+msgid "Open the list of windows"
+msgstr "Abrir la lista de ventanas"
+
+msgid "Title bar, edges and corners"
+msgstr "Barra de título, bordes y esquinas"
+
+msgid "Edges and corners"
+msgstr "Bordes y esquinas"
+
+msgid "Wheel up"
+msgstr "Rueda hacia arriba"
+
+msgid "Wheel down"
+msgstr "Rueda hacia abajo"
+
+
+
+
+
+
+msgid "The system's"
+msgstr "La del sistema"
+
+msgid "Time"
+msgstr "Hora"
+
+msgid "Date"
+msgstr "Fecha"
+
+msgid "left button"
+msgstr "botón izquierdo"
+
+msgid "middle button"
+msgstr "botón central"
+
+msgid "right button"
+msgstr "botón derecho"
+
+msgid "Press the %s"
+msgstr "Pulsar el %s"
+
+msgid "Click with the %s"
+msgstr "Clic con el %s"
+
+msgid "Double click with the %s"
+msgstr "Doble clic con el %s"
+
+msgid "Release the %s"
+msgstr "Soltar el %s"
+
+msgid "Drag with the %s"
+msgstr "Arrastrar con el %s"
+
+msgid "Same on all"
+msgstr "La misma en todas"
+
+msgid "One across all"
+msgstr "Una repartida"
+
+msgid "Choosing a picture to spread across all the monitors"
+msgstr "Eligiendo una imagen para repartir entre todos los monitores"
+
+msgid "That picture could not be read."
+msgstr "No se pudo leer esa imagen."
+
+msgid "It is the picture spread across the screens. Choose another one first."
+msgstr "Es la imagen repartida entre las pantallas. Elige otra primero."
+
+msgid "Identify"
+msgstr "Identificar"
+
+msgid "Writes on each screen its number and name"
+msgstr "Escribe en cada pantalla su número y su nombre"
+
+msgid "Work environment"
+msgstr "Entorno de trabajo"
+
+msgid "Work applications apart from yours, on a desktop and hours of their own."
+msgstr "Las aplicaciones del trabajo aparte de las tuyas, con su escritorio y su horario."
+
+msgid "The work environment is not installed: there is no “work” command."
+msgstr "El entorno de trabajo no está instalado: no existe la orden «work»."
+
+msgid "Work applications apart from your own files, marked so they are told apart"
+msgstr "Aplicaciones de trabajo sin acceso a tus archivos, marcadas para reconocerlas"
+
+msgid "Mon"
+msgstr "Lun"
+
+msgid "Tue"
+msgstr "Mar"
+
+msgid "Wed"
+msgstr "Mié"
+
+msgid "Thu"
+msgstr "Jue"
+
+msgid "Fri"
+msgstr "Vie"
+
+msgid "Sat"
+msgstr "Sáb"
+
+msgid "Sun"
+msgstr "Dom"
+
+msgid "Schedule"
+msgstr "Horario"
+
+msgid "Open and close by itself"
+msgstr "Abrir y cerrar solo"
+
+msgid "Days"
+msgstr "Días"
+
+msgid "Opens at"
+msgstr "Abre a las"
+
+msgid "Closes at"
+msgstr "Cierra a las"
+
+msgid "It has to close later than it opens."
+msgstr "La hora de cierre tiene que ser posterior a la de apertura."
+
+msgid "Opens at the start"
+msgstr "Qué se abre al empezar"
+
+msgid "How it is told apart"
+msgstr "Cómo se reconoce"
+
+msgid "Colour of the mark"
+msgstr "Color de la marca"
+
+msgid "A border on its windows and a ring on its icons"
+msgstr "Un borde en sus ventanas y un aro en sus iconos"
+
+msgid "Its desktop"
+msgstr "Su escritorio"
+
+msgid "Running: %s"
+msgstr "Abierto: %s"
+
+msgid "Nothing of it is running"
+msgstr "No hay nada suyo abierto"
+
+msgid "Close everything"
+msgstr "Cerrar todo"
+
+msgid "Close the work environment"
+msgstr "Cerrar el entorno de trabajo"
+
+msgid "Everything of the work environment is closed. Save what you have open there first."
+msgstr "Se cierra todo lo del entorno de trabajo. Guarda antes lo que tengas abierto ahí."

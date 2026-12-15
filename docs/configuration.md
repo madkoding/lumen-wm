@@ -6,6 +6,26 @@ have one, copy `/etc/xdg/openbox/rc.xml`. The shelf options go inside `<shelf>`;
 
 How the shelf is built (sizes, islands, drawing without a compositor) is in [`doc/shelf.md`](../doc/shelf.md).
 
+## The settings window
+
+`lumen-settings` holds it all in one window, in the theme's colours: appearance, wallpaper, displays,
+windows, desktops, the taskbar, keyboard shortcuts and mouse actions, application rules, keyboard and
+mouse, sound, Bluetooth, power, notifications, startup programs and default applications, and an
+**Advanced** page with `rc.xml` itself. `lumen-settings taskbar` opens a given page.
+
+Changes apply at once. **Undo changes** puts `rc.xml` back as it was when the window opened, and the
+first change ever keeps a copy in `rc.xml.antes-ajustes`. A page that needs a program you do not have
+says which: it uses `xrandr`, `nitrogen`, `wpctl`, `bluetoothctl`, `xfconf-query` (XFCE's settings
+daemon) and, if present, `wmctrl` and `xdpyinfo` (to number the screens as the wallpaper does). Everything below can also be written by hand.
+
+With more than one monitor, **Displays and wallpaper** can give each its own picture, the same one to all, or
+**one across all**: the picture is fitted to the whole arrangement and each screen gets its part, cut again when
+you move them. The parts are kept in `~/.local/share/lumen-wm/span/`.
+
+**Work environment** drives the `work` command where it is installed (work applications run apart from your own
+files): turning it on adds its window rules (`<mark>`, its desktop) and its menu, and sets the hours of its
+`work-start.timer` and `work-stop.timer`. What it opens and when is kept in `~/.config/lumen/work.conf`.
+
 ## Make it yours
 
 ### Pick a look

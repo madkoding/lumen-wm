@@ -1,0 +1,475 @@
+"""Keyboard shortcuts, mouse actions and rules for applications."""
+from gi.repository import Gdk, Gio, Gtk
+
+import lumen_previews as show
+from lumen_config import MATCH
+from lumen_ui import Card, Page, _, box, label, plain
+
+# the actions offered by name; each with the one value it needs, if any
+ACTIONS = [
+    ("Execute", _("Run a command"), "command"), ("ShowMenu", _("Open a menu"), "menu"),
+    ("Close", _("Close the window"), None), ("Iconify", _("Minimize"), None),
+    ("ToggleMaximize", _("Maximize or restore"), None), ("Maximize", _("Maximize"), None),
+    ("Unmaximize", _("Restore"), None), ("ToggleFullscreen", _("Full screen"), None),
+    ("ToggleShade", _("Roll up or down"), None), ("ToggleDecorations", _("Show or hide the frame"), None),
+    ("ToggleOmnipresent", _("Show on all desktops"), None), ("ToggleAlwaysOnTop", _("Keep above"), None),
+    ("Raise", _("Bring to the front"), None), ("Lower", _("Send to the back"), None),
+    ("Focus", _("Focus"), None), ("Move", _("Move"), None), ("Resize", _("Resize"), None),
+    ("GoToDesktop", _("Go to a desktop"), "to"), ("SendToDesktop", _("Send to a desktop"), "to"),
+    ("ToggleShowDesktop", _("Show the desktop"), None), ("NextWindow", _("Next window"), None),
+    ("PreviousWindow", _("Previous window"), None), ("Reconfigure", _("Reload Lumen"), None),
+    ("Restart", _("Restart Lumen"), None), ("Exit", _("Log out"), None),
+    ("Shade", _("Roll up"), None), ("Unshade", _("Roll down"), None),
+    ("FocusToBottom", _("Give the focus to another window"), None),
+    ("FocusFallback", _("Give the focus to another window"), None),
+    ("if", _("Depends on the window"), None),
+]
+# these only tidy up after the action they come with
+AFTERWARDS = ("FocusToBottom", "FocusFallback", "Unshade")
+MENUS = {"client-menu": _("Open the window menu"), "root-menu": _("Open the main menu"),
+         "client-list-combined-menu": _("Open the list of windows"), "client-list-menu": _("Open the list of windows")}
+NAMES = {a: t for a, t, p in ACTIONS}
+PARAMS = {a: p for a, t, p in ACTIONS}
+
+
+MODIFIERS = {"C": "Ctrl", "A": "Alt", "S": _("Shift"), "W": "Super", "M": "Meta", "H": "Hyper"}
+KEYS = {"Left": "←", "Right": "→", "Up": "↑", "Down": "↓", "Return": _("Enter"), "space": _("Space"),
+        "Escape": "Esc", "Print": _("Print Screen"), "Delete": _("Del"), "Tab": "Tab"}
+DIRECTIONS = {"left": _("left"), "right": _("right"), "up": _("up"), "down": _("down"), "next": _("next"),
+              "previous": _("previous"), "last": _("last")}
+
+
+def pretty(keys):
+    """rc.xml's shortcut as one reads it; a chain, one after the other."""
+    words = []
+    for step in keys.split():
+        *mods, key = step.split("-") if step != "-" else ["-"]
+        key = KEYS.get(key, key.upper() if len(key) == 1 else key)
+        words.append(" + ".join([MODIFIERS.get(m, m) for m in mods] + [key]))
+    return ", ".join(words)
+
+
+def describe(actions):
+    words = []
+    main = [a for a in actions if a[0] not in AFTERWARDS]
+    for name, params in main or actions:
+        if name == "ShowMenu" and params.get("menu") in MENUS:
+            words.append(MENUS[params["menu"]])
+            continue
+        value = params.get(PARAMS.get(name) or "", "")
+        if PARAMS.get(name) == "to":
+            value = DIRECTIONS.get(value, value)
+        words.append(NAMES.get(name, name) + (": " + value if value else ""))
+    return ", ".join(words) or "—"
+
+
+def keys_of(event):
+    """The shortcut pressed, as rc.xml writes it, or None for a modifier alone."""
+    name = Gdk.keyval_name(Gdk.keyval_to_lower(event.keyval))
+    if name is None or name.split("_")[0] in ("Shift", "Control", "Alt", "Super", "Meta", "ISO", "Hyper"):
+        return None
+    mods = ""
+    for mask, letter in ((Gdk.ModifierType.CONTROL_MASK, "C-"), (Gdk.ModifierType.SHIFT_MASK, "S-"),
+                         (Gdk.ModifierType.MOD1_MASK, "A-"), (Gdk.ModifierType.MOD4_MASK, "W-"),
+                         (Gdk.ModifierType.SUPER_MASK, "W-")):
+        if event.state & mask and letter not in mods:
+            mods += letter
+    return mods + name
+
+
+def capture(app, current=""):
+    """Asks for a shortcut to be pressed; it can also be typed."""
+    d = Gtk.Dialog(title=_("Shortcut"), transient_for=app.window, modal=True)
+    d.get_style_context().add_class("settings")
+    d.add_button(_("Cancel"), Gtk.ResponseType.CANCEL)
+    d.add_button(_("Accept"), Gtk.ResponseType.OK)
+    entry = Gtk.Entry(text=current, width_chars=24)
+    catch = Gtk.ToggleButton(label=_("Press the keys…"), active=True)
+    content = box(label(_("Press the new shortcut, or turn that off to type it (C = Ctrl, A = Alt, "
+                          "S = Shift, W = Super)."), wrap=True), catch, entry, vertical=True)
+    content.set_border_width(14)
+    d.get_content_area().add(content)
+
+    def pressed(w, event):
+        if not catch.get_active():
+            return False
+        keys = keys_of(event)
+        if keys:
+            entry.set_text(keys)
+        return True
+
+    d.connect("key-press-event", pressed)
+    d.show_all()
+    # keys the window manager holds would act instead of arriving here
+    seat = Gdk.Display.get_default().get_default_seat()
+    seat.grab(d.get_window(), Gdk.SeatCapabilities.KEYBOARD, True, None, None, None)
+    answer = d.run()
+    seat.ungrab()
+    text = entry.get_text().strip()
+    d.destroy()
+    return text if answer == Gtk.ResponseType.OK and text else None
+
+
+def action_editor(app, title, bind):
+    """Changes what a shortcut or a mouse action does."""
+    actions = bind.actions
+    simple = len(actions) == 1 and actions[0][0] in NAMES
+    name, params = actions[0] if actions else ("Execute", {})
+    kind = Gtk.ComboBoxText()
+    for ident, text, _param in ACTIONS:
+        kind.append(ident, text)
+    kind.append("", _("Something else (XML)"))
+    kind.set_active_id(name if simple or not actions else "")
+    value = Gtk.Entry(width_chars=40, text=params.get(PARAMS.get(name) or "", ""))
+    view = Gtk.TextView(monospace=True)
+    view.get_buffer().set_text(app.cfg.actions_xml(bind))
+    scroll = Gtk.ScrolledWindow(width_request=480, height_request=180)
+    scroll.add(view)
+    content = box(kind, value, scroll, vertical=True)
+
+    def shape(*a):
+        ident = kind.get_active_id()
+        value.set_visible(bool(PARAMS.get(ident)))
+        value.set_placeholder_text({"command": _("Command"), "menu": _("Menu's id"),
+                                    "to": _("Number, left, right, next or previous")}.get(PARAMS.get(ident), ""))
+        scroll.set_visible(ident == "")
+
+    for w in (value, scroll):
+        w.set_no_show_all(True)
+    view.show()
+    kind.connect("changed", shape)
+    shape()
+    if not app.ask(title, content):
+        return False
+    ident = kind.get_active_id()
+    if ident == "":
+        buf = view.get_buffer()
+        try:
+            app.cfg.set_actions_xml(bind, buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False))
+        except ValueError as e:
+            app.error(_("That is not valid: %s") % e)
+            return False
+    else:
+        param = PARAMS.get(ident)
+        keep = dict(params) if ident == name else {}
+        if param:
+            keep[param] = value.get_text()
+        app.cfg.set_action(bind, ident, keep)
+    return True
+
+
+def filtered(page, rows):
+    """A search box over (row widget, words)."""
+    search = Gtk.SearchEntry(placeholder_text=_("Search by key or action"))
+
+    def apply(*a):
+        want = plain(search.get_text())
+        for line, words in rows:
+            line.set_no_show_all(want not in words)
+            line.set_visible(want in words)
+
+    search.connect("search-changed", apply)
+    page.pack_start(search, False, False, 0)
+    return search
+
+
+GROUPS = [(_("Windows"), "preferences-system-windows", ("Close", "Iconify", "ToggleMaximize", "Maximize",
+           "Unmaximize", "ToggleFullscreen", "ToggleShade", "ToggleDecorations", "ToggleOmnipresent",
+           "ToggleAlwaysOnTop", "Raise", "Lower", "Focus", "Move", "Resize", "NextWindow", "PreviousWindow",
+           "ShowMenu")),
+          (_("Desktops"), "preferences-desktop-workspaces", ("GoToDesktop", "SendToDesktop", "ToggleShowDesktop")),
+          (_("Programs"), "system-run", ("Execute",)),
+          (_("Other"), "preferences-other", ())]
+SYMBOLS = {"Close": "window-close", "Iconify": "window-minimize", "ToggleMaximize": "window-maximize",
+           "Maximize": "window-maximize", "ToggleFullscreen": "view-fullscreen", "ShowMenu": "open-menu",
+           "GoToDesktop": "preferences-desktop-workspaces", "SendToDesktop": "go-jump",
+           "ToggleShowDesktop": "user-desktop", "NextWindow": "go-next", "PreviousWindow": "go-previous",
+           "Reconfigure": "view-refresh", "Restart": "view-refresh", "Exit": "system-log-out",
+           "Move": "transform-move", "Resize": "view-fullscreen"}
+
+
+def group_of(actions):
+    name = actions[0][0] if actions else ""
+    return next((i for i, (_t, _i, names) in enumerate(GROUPS) if name in names), len(GROUPS) - 1)
+
+
+def icon_of(actions):
+    """The program's own icon for a command; a symbol for the rest."""
+    if not actions:
+        return "preferences-other"
+    name, params = actions[0]
+    if name == "Execute":
+        program = (params.get("command", "").split() or [""])[0].rsplit("/", 1)[-1]
+        for info in Gio.AppInfo.get_all():
+            if program and (info.get_executable() or "").rsplit("/", 1)[-1] == program and info.get_icon():
+                return info.get_icon()
+        return program or "system-run"
+    return SYMBOLS.get(name, "preferences-system-windows")
+
+
+def keycaps(keys):
+    """The keys, drawn as keys."""
+    line = Gtk.Box(spacing=4)
+    for n, step in enumerate(pretty(keys).split(", ")):
+        if n:
+            line.pack_start(label("›", "hint"), False, False, 0)
+        for key in step.split(" + "):
+            line.pack_start(label(key, "keycap"), False, False, 0)
+    return line
+
+
+class Shortcuts:
+    def __init__(self, app, page):
+        self.app = app
+        cfg = app.cfg
+        rows = []
+        app.widgets["search"] = filtered(page, rows)
+        page.pack_start(box(app.button("keys:add", _("New shortcut…"), self.add, suggested=True)), False, False, 0)
+        binds = list(enumerate(cfg.keybinds()))
+        for number, (title, symbol, _names) in enumerate(GROUPS):
+            members = [(i, b) for i, b in binds if group_of(b.actions) == number]
+            if not members:
+                continue
+            card = Card(page, title)
+            for i, bind in members:
+                keys = app.button("key:%d" % i, None, lambda i=i: self.rekey(i))
+                keys.add(keycaps(bind.key))
+                keys.set_tooltip_text(pretty(bind.key))
+                keys.get_style_context().add_class("keys")
+                buttons = box(keys, app.button("act:%d" % i, _("Action…"), lambda i=i: self.act(i)),
+                              app.button("del:%d" % i, "✕", lambda i=i: self.remove(i)), spacing=6)
+                text = describe(bind.actions)
+                card.row(text, buttons, icon=app.image(icon_of(bind.actions), 24))
+                rows.append((buttons.get_parent(), plain(bind.key + " " + pretty(bind.key) + " " + text)))
+
+    def used_by(self, keys, but=None):
+        return next((b for b in self.app.cfg.keybinds() if b.key == keys and (but is None or b.node is not but)), None)
+
+    def free(self, keys, but=None):
+        """Frees a shortcut that is taken, if the user agrees."""
+        other = self.used_by(keys, but)
+        if other is None:
+            return True
+        text = label(_("%(keys)s already does: %(what)s. Take it away from there?")
+                     % {"keys": pretty(keys), "what": describe(other.actions)}, wrap=True)
+        if not self.app.ask(_("Shortcut in use"), box(text, vertical=True), _("Replace")):
+            return False
+        self.app.cfg.remove(other)
+        return True
+
+    def rekey(self, i):
+        bind = self.app.cfg.keybinds()[i]
+        if " " in bind.key:
+            return self.app.error(_("This one is a chain of keys: change it on the Advanced page."))
+        keys = capture(self.app, bind.key)
+        if keys and keys != bind.key and self.free(keys, bind.node):
+            self.app.cfg.set_key(bind, keys)
+            self.app.refresh()
+
+    def act(self, i):
+        bind = self.app.cfg.keybinds()[i]
+        if action_editor(self.app, pretty(bind.key), bind):
+            self.app.refresh()
+
+    def remove(self, i):
+        self.app.cfg.remove(self.app.cfg.keybinds()[i])
+        self.app.refresh()
+
+    def add(self):
+        keys = capture(self.app)
+        if keys and self.free(keys):
+            bind = self.app.cfg.add_keybind(keys, [("Execute", {"command": ""})])
+            if not action_editor(self.app, keys, bind):
+                self.app.cfg.remove(bind)
+            self.app.refresh()
+
+
+def shortcuts(app, page):
+    return Shortcuts(app, page)
+
+
+def context_name(context):
+    """Where a mouse action works; rc.xml may name several places at once."""
+    parts = context.split()
+    names = dict(CONTEXTS)
+    edges = {"Top", "Right", "Bottom", "Left", "TLCorner", "TRCorner", "BLCorner", "BRCorner"}
+    if "Titlebar" in parts and edges.intersection(parts):
+        return _("Title bar, edges and corners")
+    if edges.issuperset(parts) and parts:
+        return _("Edges and corners")
+    return ", ".join(names.get(p, p) for p in parts)
+
+
+def click_name(button, event):
+    """A mouse action's button as one says it, with the keys held."""
+    *mods, button = button.split("-")
+    which = {"Left": _("left button"), "Middle": _("middle button"), "Right": _("right button")}.get(button)
+    if button in ("Up", "Down"):
+        text = _("Wheel up") if button == "Up" else _("Wheel down")
+    elif which is None:
+        text = "%s · %s" % (button, dict(EVENTS).get(event, event))
+    else:
+        text = {"Press": _("Press the %s"), "Click": _("Click with the %s"),
+                "DoubleClick": _("Double click with the %s"), "Release": _("Release the %s"),
+                "Drag": _("Drag with the %s")}.get(event, "%s") % which
+    if mods:
+        text = " + ".join([MODIFIERS.get(m, m) for m in mods]) + " + " + text[0].lower() + text[1:]
+    return text
+
+
+CONTEXTS = [("Frame", _("Anywhere on a window")), ("Titlebar", _("Title bar")), ("Client", _("Inside a window")),
+            ("Desktop", _("Desktop")), ("Root", _("Empty screen")), ("Maximize", _("Maximize button")),
+            ("Close", _("Close button")), ("Iconify", _("Minimize button")), ("Icon", _("Window icon")),
+            ("Shade", _("Shade button")), ("AllDesktops", _("All-desktops button"))]
+EVENTS = [("Press", _("press")), ("Click", _("click")), ("DoubleClick", _("double click")),
+          ("Release", _("release")), ("Drag", _("drag"))]
+
+
+def mouse(app, page):
+    cfg = app.cfg
+
+    def does(button):
+        found = [b for b in cfg.mousebinds() if b.button == button and "Titlebar" in b.context.split()]
+        found = [b for b in found if b.event != "Press"] or found     # a press says it, if nothing else does
+        return "; ".join("%s: %s" % (dict(EVENTS).get(b.event, b.event), describe(b.actions))
+                         for b in found) or "—"
+
+    app.remember("mouse-says", does)
+
+    def paint(cr, w, h, colours):
+        return show.mouse(cr, w, h, colours, {b: (t, does(b)) for b, t in (
+            ("Left", _("Left, on a title bar")), ("Right", _("Right, on a title bar")),
+            ("Middle", _("Wheel, on a title bar")))})
+
+    def look_for(button):
+        app.widgets["search"].set_text(button)
+
+    show.show(app, page, 190, paint, look_for)
+    card = Card(page, _("Timing"))
+    card.row(_("Double click time (ms)"), app.cfg_number("mouse/doubleClickTime", 500, 100, 2000))
+    card.row(_("Pixels before a drag starts"), app.cfg_number("mouse/dragThreshold", 1, 0, 100))
+    card.row(_("Time at a screen edge before switching desktops (ms)"),
+             app.cfg_number("mouse/screenEdgeWarpTime", 400, 0, 3000))
+
+    rows = []
+    app.widgets["search"] = filtered(page, rows)
+
+    def edit(i):
+        bind = cfg.mousebinds()[i]
+        if action_editor(app, click_name(bind.button, bind.event), bind):
+            app.refresh()
+
+    def remove(i):
+        cfg.remove(cfg.mousebinds()[i])
+        app.refresh()
+
+    def add():
+        where, button, event = Gtk.ComboBoxText(), Gtk.Entry(text="Left"), Gtk.ComboBoxText()
+        for ident, text in CONTEXTS:
+            where.append(ident, text)
+        for ident, text in EVENTS:
+            event.append(ident, text)
+        where.set_active(1)
+        event.set_active(1)
+        hint = label(_("Button: Left, Middle, Right, Up, Down, with C- A- S- W- in front"), "hint")
+        if app.ask(_("New mouse action"), box(where, button, hint, event, vertical=True)):
+            bind = cfg.add_mousebind(where.get_active_id(), button.get_text().strip(), event.get_active_id(),
+                                     [("Raise", {})])
+            if not action_editor(app, button.get_text(), bind):
+                cfg.remove(bind)
+            app.refresh()
+
+    page.pack_start(box(app.button("mouse:add", _("New mouse action…"), add, suggested=True)), False, False, 0)
+    cards = {}
+    for i, bind in enumerate(cfg.mousebinds()):
+        if bind.context not in cards:
+            cards[bind.context] = Card(page, context_name(bind.context))
+        how = click_name(bind.button, bind.event)
+        buttons = box(app.button("mact:%d" % i, _("Action…"), lambda i=i: edit(i)),
+                      app.button("mdel:%d" % i, "✕", lambda i=i: remove(i)), spacing=4)
+        text = describe(bind.actions)
+        cards[bind.context].row(how, buttons, text)
+        rows.append((buttons.get_parent(), plain(" ".join((bind.button, how, text, context_name(bind.context))))))
+
+
+CHOICES = [("desktop", _("Desktop"), None), ("monitor", _("Monitor"), None),
+           ("maximized", _("Maximized"), ("yes", "no", "horizontal", "vertical")),
+           ("fullscreen", _("Full screen"), ("yes", "no")), ("iconic", _("Minimized"), ("yes", "no")),
+           ("decor", _("With frame"), ("yes", "no")), ("focus", _("Focused"), ("yes", "no")),
+           ("layer", _("Layer"), ("above", "normal", "below")), ("shade", _("Rolled up"), ("yes", "no")),
+           ("skip_taskbar", _("Left out of the taskbar"), ("yes", "no"))]
+
+
+def rules(app, page):
+    cfg = app.cfg
+
+    def edit(i):
+        all_rules = cfg.rules()
+        rule = all_rules[i] if i < len(all_rules) else {}
+        grid = Gtk.Grid(row_spacing=6, column_spacing=10)
+        fields = {}
+        n = 0
+        for key, text in (("class", _("Window class")), ("name", _("Window name")), ("title", _("Title"))):
+            fields[key] = Gtk.Entry(text=rule.get(key, ""), width_chars=26)
+            grid.attach(label(text), 0, n, 1, 1)
+            grid.attach(fields[key], 1, n, 1, 1)
+            n += 1
+        grid.attach(label(_("* matches anything. Leave a setting empty to not force it."), "hint"), 0, n, 2, 1)
+        n += 1
+        for key, text, options in CHOICES:
+            if options:
+                w = Gtk.ComboBoxText()
+                w.append("", "—")
+                for o in options:
+                    w.append(o, _(o))
+                w.set_active_id(rule.get(key, ""))
+            else:
+                w = Gtk.Entry(text=rule.get(key, ""))
+            fields[key] = w
+            grid.attach(label(text), 0, n, 1, 1)
+            grid.attach(w, 1, n, 1, 1)
+            n += 1
+        if not app.ask(_("Rule"), grid):
+            return
+        new = dict(rule)
+        for key, w in fields.items():
+            value = w.get_active_id() if isinstance(w, Gtk.ComboBoxText) else w.get_text().strip()
+            if value:
+                new[key] = value
+            else:
+                new.pop(key, None)
+        if not any(new.get(k) for k in MATCH):
+            return app.error(_("A rule needs a window class, name or title."))
+        all_rules[i:i + 1] = [new]
+        cfg.set_rules(all_rules)
+        app.refresh()
+
+    def remove(i):
+        cfg.remove_rule(i)
+        app.refresh()
+
+    def icon_for(rule):
+        want = (rule.get("class") or rule.get("name") or "").lower().strip("*")
+        for info in Gio.AppInfo.get_all():
+            cls = info.get_startup_wm_class() if hasattr(info, "get_startup_wm_class") else None
+            ident = (info.get_id() or "").lower()
+            if want and ((cls or "").lower() == want or want in ident) and info.get_icon():
+                return info.get_icon()
+        return want or "preferences-other"
+
+    card = Card(page, _("How chosen applications open"))
+    for i, rule in enumerate(cfg.rules()):
+        title = next((rule[k] for k in MATCH if rule.get(k)), "?")
+        does = ", ".join("%s: %s" % (t, rule[k]) for k, t, o in CHOICES if rule.get(k))
+        card.row(title, box(app.button("rule:%d" % i, _("Edit…"), lambda i=i: edit(i)),
+                            app.button("rdel:%d" % i, "✕", lambda i=i: remove(i)), spacing=4), does or None,
+                 icon=app.image(icon_for(rule)))
+    card.row("", app.button("rules:add", _("New rule…"), lambda: edit(len(cfg.rules())), suggested=True))
+
+
+PAGES = [
+    Page("shortcuts", _("Keyboard shortcuts"), "preferences-desktop-keyboard-shortcuts",
+         _("keys keybinding hotkey"), shortcuts),
+    Page("mouse", _("Mouse actions"), "input-mouse", _("click title bar double click wheel drag"), mouse),
+    Page("rules", _("Application rules"), "preferences-other", _("window class desktop maximized per app"), rules),
+]

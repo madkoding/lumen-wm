@@ -1,0 +1,185 @@
+"""Appearance."""
+import os, re
+
+from gi.repository import GLib, Gtk, Pango
+
+import lumen_previews as show
+import lumen_system as sysm
+from lumen_ui import CONF, Card, Page, _, box, label
+
+HOME = os.path.expanduser("~")
+DATA = os.environ.get("XDG_DATA_HOME") or HOME + "/.local/share"
+THEME_DIRS = [HOME + "/.themes", DATA + "/themes", "@themedir@", "/usr/local/share/themes", "/usr/share/themes"]
+ICON_DIRS = [HOME + "/.icons", DATA + "/icons", "/usr/local/share/icons", "/usr/share/icons"]
+PICOM = CONF + "/picom/picom.conf"
+
+
+# ---- XFCE's settings daemon, which applies the look of GTK programs
+
+def xf_get(channel, prop, default=""):
+    out = sysm.run(["xfconf-query", "-c", channel, "-p", prop])
+    return default if out is None or not out.strip() else out.strip()
+
+
+def xf_set(channel, prop, kind, value):
+    if isinstance(value, bool):
+        value = "true" if value else "false"
+    sysm.run(["xfconf-query", "-c", channel, "-p", prop, "-n", "-t", kind, "-s", str(value)])
+
+
+def icon_themes(cursor):
+    found = set()
+    for d in ICON_DIRS:
+        if os.path.isdir(d):
+            for name in os.listdir(d):
+                path = os.path.join(d, name)
+                if cursor:
+                    ok = os.path.isdir(path + "/cursors")
+                else:
+                    ok = os.path.isfile(path + "/index.theme") and bool(
+                        re.search(r"^Directories=\S", sysm._read(path + "/index.theme"), re.M))
+                if ok and name != "default":
+                    found.add(name)
+    return sorted(found, key=str.lower)
+
+
+def font_button(app, key, name, size, weight, changed):
+    w = Gtk.FontButton()
+    w.set_font("%s %s%d" % (name, "Bold " if weight == "bold" else "", size))
+    w.set_show_size(True)
+
+    def take(*a):
+        d = w.get_font_desc()
+        bold = int(d.get_weight()) >= int(Pango.Weight.SEMIBOLD)
+        changed(d.get_family(), max(1, d.get_size() // Pango.SCALE), "bold" if bold else "normal")
+
+    w.connect("font-set", take)
+    return app.remember(key, w)
+
+
+def swatch(colours):
+    """A small window in the theme's colours."""
+    area = Gtk.DrawingArea()
+    area.set_size_request(118, 70)
+
+    def draw(w, cr):
+        def fill(colour, x, y, width, height):
+            cr.set_source_rgb(*[int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)])
+            cr.rectangle(x, y, width, height)
+            cr.fill()
+        fill(colours["bg"], 0, 0, 118, 70)
+        fill(colours["title"], 0, 0, 118, 16)
+        fill(colours["accent"], 100, 5, 6, 6)
+        fill(colours["fg"], 10, 28, 70, 4)
+        fill(colours["fg"], 10, 38, 50, 4)
+        fill(colours["accent"], 10, 50, 40, 10)
+
+    area.connect("draw", draw)
+    return area
+
+
+def appearance(app, page):
+    cfg = app.cfg
+    themes = sysm.window_themes(THEME_DIRS)
+    picom = sysm.Picom(PICOM)
+
+    def paint(cr, w, h, colours):
+        name = cfg.get("theme/name")
+
+        def number(path, default):
+            word = cfg.get(path)
+            return int(word) if word.isdigit() else default
+
+        show.window_and_menu(cr, w, h, colours, {
+            "colours": themes.get(name), "title": name,
+            "radius": int(picom.get("corner-radius", "0") or 0) if picom.exists() else 0,
+            "shadow": picom.get("shadow") == "true", "shadow_size": int(picom.get("shadow-radius", "12") or 12),
+            "border": sysm.border_width(THEME_DIRS, name), "buttons": cfg.get("theme/titleLayout", "NLIMC"),
+            "menu_radius": number("shelf/menuRadius", 12), "menu_padding": number("shelf/menuPadding", 8),
+            "entries": [_("Terminal"), _("Files"), _("Web browser"), _("Log out")]})
+
+    show.show(app, page, 210, paint)
+    now = cfg.get("theme/name")
+    card = Card(page, _("Window theme"))
+    flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=5, column_spacing=6,
+                       row_spacing=6, homogeneous=True)
+    buttons = {}
+
+    def choose(name):
+        cfg.set("theme/name", name)
+        GLib.idle_add(app.repaint)
+        for n, b in buttons.items():
+            (b.get_style_context().add_class if n == name else b.get_style_context().remove_class)("chosen")
+
+    for name in sorted(themes, key=lambda n: (not n.startswith("Lumen-"), n.lower())):
+        b = app.button("theme:" + name, None, lambda n=name: choose(n))
+        b.add(box(swatch(themes[name]), label(name.replace("Lumen-", "")), vertical=True, spacing=4))
+        if name == now:
+            b.get_style_context().add_class("chosen")
+        buttons[name] = b
+        flow.add(b)
+    card.add_wide(flow)
+
+    card = Card(page, _("Window frames"))
+    if picom.exists():
+        card.row(_("Rounded corners"), app.slider("picom:corner-radius", int(picom.get("corner-radius", "0") or 0),
+                                                  0, 30, lambda v: picom.set("corner-radius", v)))
+    card.row(_("Frame width"), app.slider("border", sysm.border_width(THEME_DIRS, now), 0, 12, lambda v: (
+        sysm.set_border_width(THEME_DIRS[:2], v), app.changed())), _("Of the Lumen themes"))
+    card.row(_("Keep the frame on undecorated windows"), app.cfg_switch("theme/keepBorder", True))
+    card.row(_("Title bar buttons"), app.cfg_entry("theme/titleLayout", "NLIMC", 10),
+             _("In order: N icon, L title, I minimize, M maximize, C close, S shade, D all desktops"))
+    card.row(_("Animate minimizing"), app.cfg_switch("theme/animateIconify", True))
+
+    card = Card(page, _("Effects"))
+    if picom.exists():
+        for key, text in (("shadow", _("Shadows")),):
+            card.row(text, app.switch("picom:" + key, picom.get(key) == "true",
+                                      lambda v, k=key: picom.set(k, v)))
+        card.row(_("Shadow size"), app.slider("picom:shadow-radius", int(picom.get("shadow-radius", "12") or 12),
+                                              0, 40, lambda v: picom.set("shadow-radius", v)))
+        card.row(_("Blur behind the taskbar"),
+                 app.slider("picom:blur-strength", int(picom.get("blur-strength", "5") or 5), 1, 20,
+                            lambda v: picom.set("blur-strength", v)))
+        card.row(_("Window animations"), app.switch("picom:animations", picom.animations(), picom.set_animations))
+    else:
+        card.row(_("There is no compositor configuration (%s)") % PICOM)
+
+    card = Card(page, _("Menus"))
+    card.row(_("Rounded menus"), app.cfg_number("shelf/menuRadius", 12, 0, 32, slider=True))
+    card.row(_("Space around menu entries"), app.cfg_number("shelf/menuPadding", 8, 0, 24, slider=True))
+
+    card = Card(page, _("Fonts"))
+    for place, text in (("ActiveWindow", _("Window titles")), ("MenuItem", _("Menus")),
+                        ("MenuHeader", _("Menu headings")), ("ActiveOnScreenDisplay", _("Pop-ups"))):
+        def take(name, size, weight, place=place):
+            cfg.set_font(place, name, size, weight)
+            twin = {"ActiveWindow": "InactiveWindow", "ActiveOnScreenDisplay": "InactiveOnScreenDisplay"}.get(place)
+            if twin:
+                cfg.set_font(twin, name, size, weight)
+        card.row(text, font_button(app, "font:" + place, *cfg.font(place), take))
+
+    if not app.need(page, "xfconf-query"):
+        return
+    card = Card(page, _("Applications (GTK)"))
+    for prop, text, names, kind in (
+            ("/Net/ThemeName", _("Application theme"), sysm.themes_with(THEME_DIRS, "gtk-3.0"), "string"),
+            ("/Net/IconThemeName", _("Icons"), icon_themes(False), "string"),
+            ("/Gtk/CursorThemeName", _("Cursor"), icon_themes(True), "string")):
+        card.row(text, app.combo("xs:" + prop, [(n, n) for n in names], xf_get("xsettings", prop),
+                                 lambda v, p=prop, k=kind: xf_set("xsettings", p, k, v)))
+    size = xf_get("xsettings", "/Gtk/CursorThemeSize", "24")
+    card.row(_("Cursor size"), app.number("xs:cursor-size", int(size or 24), 16, 96,
+                                          lambda v: xf_set("xsettings", "/Gtk/CursorThemeSize", "int", v)))
+    for prop, text, default in (("/Gtk/FontName", _("Application font"), "Sans 10"),
+                                ("/Gtk/MonospaceFontName", _("Fixed-width font"), "Monospace 10")):
+        w = Gtk.FontButton()
+        w.set_font(xf_get("xsettings", prop, default))
+        w.connect("font-set", lambda b, p=prop: xf_set("xsettings", p, "string", b.get_font()))
+        card.row(text, app.remember("xs:" + prop, w))
+
+
+PAGES = [
+    Page("appearance", _("Appearance"), "preferences-desktop-theme",
+         _("theme colors font icons cursor corners shadow blur animation frame border"), appearance),
+]

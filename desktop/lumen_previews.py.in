@@ -1,0 +1,488 @@
+"""The drawings at the top of the pages: what is being set, as it will look."""
+import math
+
+import cairo
+import gi
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango, PangoCairo
+
+from lumen_theme import theme
+from lumen_ui import icon_pixbuf
+
+
+def rgb(colour):
+    try:
+        return tuple(int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    except (ValueError, TypeError):
+        return (.5, .5, .5)
+
+
+def rounded(cr, x, y, w, h, r):
+    r = max(0, min(r, w / 2, h / 2))
+    cr.new_sub_path()
+    for cx, cy, a in ((x + w - r, y + r, -1), (x + w - r, y + h - r, 0), (x + r, y + h - r, 1), (x + r, y + r, 2)):
+        cr.arc(cx, cy, r, a * math.pi / 2, (a + 1) * math.pi / 2)
+    cr.close_path()
+
+
+def box(cr, x, y, w, h, colour, radius=8, alpha=1.0):
+    cr.set_source_rgba(*colour, alpha)
+    rounded(cr, x, y, w, h, radius)
+    cr.fill()
+
+
+def shadow(cr, x, y, w, h, radius, size=8):
+    for step in range(max(0, int(size)), 0, -2):
+        cr.set_source_rgba(0, 0, 0, .28 / (size / 2 + 1))
+        rounded(cr, x - step / 2, y + step / 4, w + step, h + step / 2, radius + step / 2)
+        cr.fill()
+
+
+def outline(cr, x, y, w, h, colour, radius=8, width=1, alpha=1.0):
+    cr.set_source_rgba(*colour, alpha)
+    cr.set_line_width(width)
+    rounded(cr, x, y, w, h, radius)
+    cr.stroke()
+
+
+def text(cr, what, x, y, colour, size=9, bold=False, width=None, align="left", alpha=1.0, family="Sans"):
+    """At x, y; with a width, aligned inside it. Returns how wide it came out."""
+    layout = PangoCairo.create_layout(cr)
+    layout.set_font_description(Pango.FontDescription("%s %s%g" % (family, "Bold " if bold else "", size)))
+    layout.set_text(what, -1)
+    if width is not None:
+        layout.set_width(max(1, int(width)) * Pango.SCALE)
+        layout.set_ellipsize(Pango.EllipsizeMode.END)
+        layout.set_alignment({"left": Pango.Alignment.LEFT, "center": Pango.Alignment.CENTER,
+                              "right": Pango.Alignment.RIGHT}[align])
+    cr.set_source_rgba(*colour, alpha)
+    cr.move_to(x, y)
+    PangoCairo.show_layout(cr, layout)
+    return layout.get_pixel_size()[0]
+
+
+def icon(cr, name, x, y, size):
+    pix = icon_pixbuf(name, size)
+    if pix:
+        Gdk.cairo_set_source_pixbuf(cr, pix, x, y)
+        cr.paint()
+    return bool(pix)
+
+
+class Colours:
+    """The theme's, as numbers."""
+
+    def __init__(self, names=None):
+        names = names or theme()
+        for key in ("bg", "fg", "accent", "on", "border"):
+            setattr(self, key, rgb(names.get(key, "#808080")))
+        self.title = rgb(names.get("title", names.get("bg", "#303030")))
+
+
+def backdrop(cr, w, h, colours, picture=None):
+    """A desktop to stand things on."""
+    cr.save()
+    rounded(cr, 0, 0, w, h, 16)
+    cr.clip()
+    if picture:
+        Gdk.cairo_set_source_pixbuf(cr, picture, 0, 0)
+    else:
+        shade = cairo.LinearGradient(0, 0, w, h)
+        shade.add_color_stop_rgb(0, *[c * .5 for c in colours.accent])
+        shade.add_color_stop_rgb(1, *[c * .6 for c in colours.bg])
+        cr.set_source(shade)
+    cr.paint()
+    cr.restore()
+
+
+class Preview(Gtk.DrawingArea):
+    """paint(cr, width, height, colours) is asked each time; it may return
+    a list of (x, y, w, h, value) that can be clicked."""
+
+    def __init__(self, app, height, paint, picked=None):
+        Gtk.DrawingArea.__init__(self)
+        self.paint, self.picked, self.spots = paint, picked, []
+        self.set_size_request(520, height)
+        self.connect("draw", self.drawn)
+        if picked:
+            self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+            self.connect("button-press-event", self.press)
+        app.previews.append(self)
+        app.remember("preview", self)
+
+    def drawn(self, widget, cr):
+        self.spots = self.paint(cr, self.get_allocated_width(), self.get_allocated_height(), Colours()) or []
+
+    def press(self, widget, event):
+        for x, y, w, h, value in self.spots:
+            if x <= event.x <= x + w and y <= event.y <= y + h:
+                self.pick(value)
+                break
+        return True
+
+    def pick(self, value):
+        self.picked(value)
+
+
+def show(app, page, height, paint, picked=None):
+    preview = Preview(app, height, paint, picked)
+    page.pack_start(preview, False, False, 0)
+    return preview
+
+
+# ---- a window and a menu (Appearance)
+
+def window_and_menu(cr, w, h, colours, look):
+    """look: theme colours, radius, border, shadow, buttons, menu radius and padding."""
+    c = Colours(look["colours"])
+    backdrop(cr, w, h, c)
+    ww, wh = min(w * .56, 360), h - 56
+    x, y = w * .07, 28
+    radius, border = look["radius"], look["border"]
+    if look["shadow"]:
+        shadow(cr, x, y, ww, wh, radius, look["shadow_size"])
+    box(cr, x, y, ww, wh, c.accent, radius)
+    box(cr, x + border, y + border, ww - 2 * border, wh - 2 * border, c.bg, max(0, radius - border))
+    cr.save()
+    rounded(cr, x + border, y + border, ww - 2 * border, wh - 2 * border, max(0, radius - border))
+    cr.clip()
+    cr.set_source_rgb(*c.title)
+    cr.rectangle(x, y, ww, 30 + border)
+    cr.fill()
+    cr.restore()
+    marks = {"I": "–", "M": "▢", "C": "✕", "S": "▴", "D": "•"}
+    layout = look["buttons"]
+    left, right = x + border + 10, x + ww - border - 10
+    before = layout[:layout.index("L")] if "L" in layout else layout
+    after = layout[len(before) + 1:]
+    for letter in before:
+        if letter == "N":
+            box(cr, left, y + border + 8, 14, 14, c.accent, 3)
+        else:
+            text(cr, marks.get(letter, ""), left, y + border + 7, c.fg, 9, True)
+        left += 22
+    for letter in reversed(after):
+        right -= 18
+        text(cr, marks.get(letter, ""), right, y + border + 7, c.fg, 9, True)
+    text(cr, look["title"], left + 4, y + border + 7, c.fg, 9, True, right - left - 8, "center")
+    for i, frac in enumerate((.72, .55, .64, .4)):
+        box(cr, x + 20, y + 50 + i * 16, (ww - 40) * frac, 6, c.fg, 3, .25)
+    box(cr, x + 20, y + wh - 34, 78, 20, c.accent, 6)
+
+    mw, pad, mr = min(w * .26, 170), look["menu_padding"], look["menu_radius"]
+    entries = look["entries"]
+    mh = len(entries) * 24 + 2 * pad
+    mx, my = w - mw - w * .06, max(10, (h - mh) / 2)
+    shadow(cr, mx, my, mw, mh, mr, 10)
+    box(cr, mx, my, mw, mh, c.bg, mr)
+    outline(cr, mx, my, mw, mh, c.fg, mr, 1, .15)
+    for i, entry in enumerate(entries):
+        top = my + pad + i * 24
+        if i == 1:
+            box(cr, mx + pad, top, mw - 2 * pad, 24, c.accent, max(0, mr - pad))
+        text(cr, entry, mx + pad + 10, top + 4, c.on if i == 1 else c.fg, 9, width=mw - 2 * pad - 14)
+
+
+# ---- snap layouts and the gap (Windows)
+
+def snap(cr, w, h, colours, gap, offered, caption, layouts_caption):
+    backdrop(cr, w, h, colours)
+    sx, sy, sw, sh = 24, 34, w * .5 - 24, h - 52
+    text(cr, caption, sx, 10, (1, 1, 1), 9, True)
+    box(cr, sx - 6, sy - 6, sw + 12, sh + 12, (0, 0, 0), 12, .45)
+    g = gap * .5
+    bar = 14
+    area_h = sh - bar
+    half = (sw - 3 * g) / 2
+    for i, x in enumerate((sx + g, sx + 2 * g + half)):
+        box(cr, x, sy + g, max(1, half), max(1, area_h - 2 * g), colours.bg, 6)
+        box(cr, x, sy + g, max(1, half), 14, colours.accent if i == 0 else colours.title, 6)
+    box(cr, sx + sw * .2, sy + sh - bar + 3, sw * .6, bar - 4, colours.bg, 5, .9)
+    text(cr, "%d px" % gap, sx, sy + sh / 2 - 8, (1, 1, 1), 9, True, sw, "center")
+
+    lx = w * .56
+    text(cr, layouts_caption, lx, 10, (1, 1, 1), 9, True)
+    alpha = 1.0 if offered else .25
+    cw, ch = (w - lx - 24 - 10) / 2, (h - 52 - 10) / 2
+    shapes = ([(0, 0, .5, 1), (.5, 0, .5, 1)], [(0, 0, .34, 1), (.34, 0, .32, 1), (.66, 0, .34, 1)],
+              [(0, 0, .66, 1), (.66, 0, .34, 1)], [(0, 0, .5, .5), (.5, 0, .5, .5), (0, .5, .5, .5), (.5, .5, .5, .5)])
+    for n, shape in enumerate(shapes):
+        x, y = lx + (n % 2) * (cw + 10), 34 + (n // 2) * (ch + 10)
+        box(cr, x, y, cw, ch, (0, 0, 0), 8, .45 * alpha)
+        for i, (px, py, pw, ph) in enumerate(shape):
+            box(cr, x + 4 + px * (cw - 8) + 1, y + 4 + py * (ch - 8) + 1, pw * (cw - 8) - 2, ph * (ch - 8) - 2,
+                colours.accent if i == 0 else colours.fg, 4, alpha * (1 if i == 0 else .35))
+
+
+# ---- the desktops
+
+def desktops(cr, w, h, colours, cards, current, screen):
+    """cards: (name, windows as (x, y, w, h)); screen: the desktop's size."""
+    backdrop(cr, w, h, colours)
+    spots = []
+    per_row = min(6, max(1, len(cards)))
+    rows = math.ceil(len(cards) / per_row)
+    cw = (w - 20) / per_row - 10
+    ch = min((h - 16) / rows - 26, cw * screen[1] / screen[0])
+    ch = max(ch, 10)
+    top = (h - rows * (ch + 26)) / 2
+    for i, (name, windows) in enumerate(cards):
+        x = 15 + (i % per_row) * (cw + 10)
+        y = top + (i // per_row) * (ch + 26)
+        box(cr, x, y, cw, ch, colours.bg, 8, .85)
+        scale = min(cw / screen[0], ch / screen[1])
+        for wx, wy, ww, wh in windows:
+            box(cr, x + wx * scale, y + wy * scale, max(3, ww * scale), max(3, wh * scale), colours.fg, 2, .3)
+            box(cr, x + wx * scale, y + wy * scale, max(3, ww * scale), 3, colours.accent, 1)
+        if i == current:
+            outline(cr, x, y, cw, ch, colours.accent, 8, 3)
+        text(cr, name, x, y + ch + 4, (1, 1, 1), 9, i == current, cw, "center")
+        spots.append((x, y, cw, ch + 22, i))
+    return spots
+
+
+# ---- the taskbar
+
+def taskbar(cr, w, h, colours, look):
+    """look: on, opacity, material, custom colours, pins (name, icon), clock,
+    date, tray, picture."""
+    backdrop(cr, w, h, colours, look["picture"])
+    body = {"dark": (.08, .09, .11), "light": (.95, .95, .96)}.get(look["material"], colours.bg)
+    ink = {"dark": (.92, .92, .92), "light": (.1, .1, .12)}.get(look["material"], colours.fg)
+    body = rgb(look["body"]) if look["body"] else body
+    ink = rgb(look["text"]) if look["text"] else ink
+    accent = rgb(look["accent"]) if look["accent"] else colours.accent
+    alpha = look["opacity"] / 100 if look["on"] else .15
+    bh, y = 52, h - 66
+
+    def island(x, width):
+        shadow(cr, x, y, width, bh, 16, 8)
+        box(cr, x, y, width, bh, body, 16, alpha)
+        outline(cr, x, y, width, bh, ink, 16, 1, .12)
+
+    pins = look["pins"][:12]
+    left = 16
+    width = 56 + len(pins) * 42
+    island(left, width)
+    box(cr, left + 8, y + 8, 36, 36, accent, 10)
+    text(cr, "❖", left + 8, y + 15, colours.on, 12, True, 36, "center")
+    x = left + 52
+    for name, pin_icon in pins:
+        if not icon(cr, pin_icon, x + 3, y + 10, 30):
+            box(cr, x + 3, y + 10, 30, 30, ink, 7, .2)
+            text(cr, name[:1].upper(), x + 3, y + 16, ink, 11, True, 30, "center")
+        box(cr, x + 13, y + 44, 10, 3, accent, 2)
+        x += 42
+
+    clock_w = 118
+    island(w - 16 - clock_w, clock_w)
+    text(cr, look["clock"], w - 16 - clock_w, y + 8, ink, 12, True, clock_w, "center")
+    text(cr, look["date"], w - 16 - clock_w, y + 30, ink, 8, width=clock_w, align="center", alpha=.7)
+    if look["tray"]:
+        island(w - 16 - clock_w - 10 - 104, 104)
+        for i, name in enumerate(("audio-volume-high-symbolic", "network-wired-symbolic",
+                                  "preferences-system-notifications-symbolic")):
+            tx = w - 16 - clock_w - 10 - 104 + 14 + i * 28
+            box(cr, tx + 5, y + 21, 10, 10, ink, 5, .75)
+
+
+# ---- the mouse
+
+def mouse(cr, w, h, colours, captions, swapped=False):
+    """captions: button -> (title, what it does). Returns the clickable parts."""
+    backdrop(cr, w, h, colours)
+    mw, mh = 104, min(160, h - 24)
+    x, y = w / 2 - mw / 2, (h - mh) / 2
+    shadow(cr, x, y, mw, mh, 48, 12)
+    box(cr, x, y, mw, mh, colours.bg, 48)
+    main, other = ("Right", "Left") if swapped else ("Left", "Right")
+    for name, bx in ((("Left"), x + 6), (("Right"), x + mw / 2 + 2)):
+        box(cr, bx, y + 6, mw / 2 - 8, mh * .4, colours.accent if name == main else colours.fg, 22,
+            1 if name == main else .2)
+    box(cr, x + mw / 2 - 8, y + 18, 16, 40, colours.title, 8)
+    outline(cr, x + mw / 2 - 8, y + 18, 16, 40, colours.fg, 8, 2, .7)
+    spots = [(x + 6, y + 6, mw / 2 - 16, mh * .4, "Left"), (x + mw / 2 + 10, y + 6, mw / 2 - 16, mh * .4, "Right"),
+             (x + mw / 2 - 8, y + 18, 16, 40, "Middle")]
+    places = {"Left": (20, 22, "right"), "Right": (w - 220, 22, "left"), "Middle": (w - 220, h - 52, "left")}
+    anchors = {"Left": (x + 26, y + 40), "Right": (x + mw - 26, y + 40), "Middle": (x + mw / 2 + 6, y + 50)}
+    for button, (title, what) in captions.items():
+        tx, ty, side = places[button]
+        cr.set_source_rgba(1, 1, 1, .35)
+        cr.set_line_width(1)
+        cr.move_to(tx + 204 if side == "right" else tx - 4, ty + 10)
+        cr.line_to(*anchors[button])
+        cr.stroke()
+        box(cr, tx - 8, ty - 6, 216, 40, (0, 0, 0), 10, .45)
+        text(cr, title, tx, ty - 2, (1, 1, 1), 9, True, 200, side)
+        text(cr, what, tx, ty + 14, (1, 1, 1), 8, width=200, align=side, alpha=.75)
+        spots.append((tx - 8, ty - 6, 216, 40, button))
+    return spots
+
+
+# ---- keyboard and mouse
+
+ROWS = ["` 1 2 3 4 5 6 7 8 9 0 - =", "Q W E R T Y U I O P [ ]", "A S D F G H J K L ; '", "Z X C V B N M , . /"]
+SPANISH = ["º 1 2 3 4 5 6 7 8 9 0 ' ¡", "Q W E R T Y U I O P ` +", "A S D F G H J K L Ñ ´", "Z X C V B N M , . -"]
+
+
+def keyboard(cr, w, h, colours, layout, left_handed, speed):
+    backdrop(cr, w, h, colours)
+    rows = SPANISH if layout.split(",")[0].strip() in ("es", "latam") else ROWS
+    unit = min((w - 220) / 14.5, (h - 30) / 5)
+    kw, kh = unit * 14.5, unit * 5
+    x0, y0 = 20, (h - kh) / 2
+    shadow(cr, x0 - 8, y0 - 8, kw + 16, kh + 16, 12, 10)
+    box(cr, x0 - 8, y0 - 8, kw + 16, kh + 16, colours.bg, 12)
+    for r, row in enumerate(rows):
+        x = x0 + r * unit * .5
+        for key in row.split():
+            box(cr, x + 1.5, y0 + r * unit + 1.5, unit - 3, unit - 3, colours.fg, 4, .12)
+            text(cr, key, x, y0 + r * unit + unit * .22, colours.fg, max(6, unit * .28), width=unit, align="center")
+            x += unit
+    box(cr, x0 + unit * 3.5, y0 + 4 * unit + 1.5, unit * 6, unit - 3, colours.accent, 4, .8)
+    text(cr, layout.upper() or "—", x0 + unit * 3.5, y0 + 4 * unit + unit * .2, colours.on, max(7, unit * .3), True,
+         unit * 6, "center")
+
+    mx, my, mw, mh = w - 140, h / 2 - 66, 76, 112
+    shadow(cr, mx, my, mw, mh, 36, 10)
+    box(cr, mx, my, mw, mh, colours.bg, 36)
+    for i, bx in enumerate((mx + 5, mx + mw / 2 + 2)):
+        main = (i == 1) == left_handed
+        box(cr, bx, my + 5, mw / 2 - 7, mh * .4, colours.accent if main else colours.fg, 18, 1 if main else .18)
+    box(cr, mx + mw / 2 - 5, my + 16, 10, 26, colours.title, 5)
+    for i in range(10):
+        box(cr, w - 148 + i * 9, my + mh + 12, 7, 6, colours.accent if i < round(speed) else colours.fg, 2,
+            1 if i < round(speed) else .2)
+
+
+# ---- sound
+
+def sound(cr, w, h, colours, outputs, inputs):
+    """outputs, inputs: (name, level 0..1.5, muted)."""
+    backdrop(cr, w, h, colours)
+    half = (w - 36) / 2
+    for i, (streams, mic) in enumerate(((outputs, False), (inputs, True))):
+        x = 12 + i * (half + 12)
+        box(cr, x, 12, half, h - 24, colours.bg, 14, .88)
+        name, level, muted = streams[0] if streams else ("—", 0, True)
+        cx, cy = x + 46, h / 2 - 8
+        box(cr, cx - 24, cy - 24, 48, 48, colours.fg if muted else colours.accent, 24, .25 if muted else 1)
+        icon(cr, "audio-input-microphone-symbolic" if mic else "audio-speakers-symbolic", cx - 12, cy - 12, 24)
+        text(cr, "%d %%" % round(level * 100), x + 90, cy - 26, colours.fg, 20, True)
+        text(cr, name, x + 90, cy + 8, colours.fg, 9, width=half - 100, alpha=.7)
+        bars = 30
+        bw = (half - 36) / bars
+        for b in range(bars):
+            tall = 6 + 18 * abs(math.sin(b * .9)) + b * .3
+            lit = not muted and b < level / 1.5 * bars
+            box(cr, x + 18 + b * bw, h - 20 - tall, max(1, bw - 2), tall,
+                colours.accent if lit else colours.fg, 2, 1 if lit else .15)
+
+
+# ---- Bluetooth
+
+def bluetooth(cr, w, h, colours, powered, devices):
+    """devices: (name, icon, connected)."""
+    backdrop(cr, w, h, colours)
+    cx, cy = w / 2, h / 2
+    for i, radius in enumerate((34, 62, 92)):
+        cr.set_source_rgba(1, 1, 1, (.28 - i * .07) if powered else .06)
+        cr.set_line_width(1.5)
+        cr.arc(cx, cy, radius, 0, 2 * math.pi)
+        cr.stroke()
+    box(cr, cx - 24, cy - 24, 48, 48, colours.accent if powered else colours.fg, 24, 1 if powered else .25)
+    icon(cr, "bluetooth-active-symbolic" if powered else "bluetooth-disabled-symbolic", cx - 12, cy - 12, 24)
+    spots = [(-170, -42), (130, -42), (-200, 30), (160, 30), (-90, 62), (50, -70)]
+    for (dx, dy), (name, kind, connected) in zip(spots, devices):
+        x, y = cx + dx, cy + dy
+        if connected:
+            cr.set_source_rgb(*colours.accent)
+            cr.set_line_width(2)
+            cr.move_to(cx, cy)
+            cr.line_to(x + 20, y)
+            cr.stroke()
+        box(cr, x, y - 18, 40, 36, colours.bg, 12)
+        outline(cr, x, y - 18, 40, 36, colours.accent if connected else colours.fg, 12, 2, 1 if connected else .3)
+        if not icon(cr, kind, x + 8, y - 12, 24):
+            text(cr, name[:1].upper(), x, y - 9, colours.fg, 11, True, 40, "center")
+        text(cr, name, x - 30, y + 20, (1, 1, 1), 8, width=100, align="center")
+
+
+# ---- power
+
+def power(cr, w, h, colours, stages):
+    """stages: (label, minutes, icon), 0 minutes for never."""
+    backdrop(cr, w, h, colours)
+    longest = max([m for _, m, _ in stages] + [30])
+    x0, x1, y = 76, w - 88, h / 2 + 8
+    box(cr, 20, 16, w - 40, h - 32, colours.bg, 14, .88)
+    box(cr, x0, y - 3, x1 - x0, 6, colours.fg, 3, .18)
+    reach = max([m for _, m, _ in stages] + [0])
+    box(cr, x0, y - 3, (x1 - x0) * reach / longest, 6, colours.accent, 3)
+    above = True
+    for name, minutes, kind in sorted(stages, key=lambda s: s[1] or 10 ** 6):
+        x = x0 + (x1 - x0) * (minutes / longest if minutes else 1)
+        box(cr, x - 15, y - 15, 30, 30, colours.accent if minutes else colours.title, 15)
+        if not minutes:
+            outline(cr, x - 15, y - 15, 30, 30, colours.fg, 15, 1.5, .4)
+        icon(cr, kind, x - 8, y - 8, 16)
+        ty = y - 56 if above else y + 22
+        text(cr, "%d min" % minutes if minutes else "∞", x - 60, ty, colours.fg, 11, True, 120, "center")
+        text(cr, name, x - 60, ty + 18, colours.fg, 8, width=120, align="center", alpha=.65)
+        above = not above
+
+
+# ---- a notification
+
+def notification(cr, w, h, colours, quiet, title, body, quiet_caption):
+    backdrop(cr, w, h, colours)
+    cw, ch = min(360, w - 60), 84
+    x, y = w - cw - 24, h - ch - 46
+    alpha = .28 if quiet else 1
+    shadow(cr, x, y, cw, ch, 16, 10)
+    box(cr, x, y, cw, ch, colours.bg, 16, .94 * alpha)
+    outline(cr, x, y, cw, ch, colours.fg, 16, 1, .15 * alpha)
+    box(cr, x + 14, y + 18, 40, 40, colours.accent, 12, alpha)
+    text(cr, "✦", x + 14, y + 27, colours.on, 14, True, 40, "center", alpha)
+    text(cr, title, x + 68, y + 16, colours.fg, 10, True, cw - 80, alpha=alpha)
+    text(cr, body, x + 68, y + 38, colours.fg, 9, width=cw - 80, alpha=.75 * alpha)
+    box(cr, x + 14, y + ch - 8, (cw - 28) * .6, 3, colours.accent, 2, alpha)
+    box(cr, 24, h - 34, w - 48, 22, colours.bg, 9, .85)
+    if quiet:
+        text(cr, "☾  " + quiet_caption, 40, 24, (1, 1, 1), 14, True)
+
+
+# ---- the work environment
+
+def work(cr, w, h, colours, values, apps, day_names):
+    """Its mark on windows and icons, and its week."""
+    backdrop(cr, w, h, colours)
+    mark = rgb(values["COLOR"])
+    dx, dw = 20, w * .48 - 20
+    box(cr, dx, 14, dw, h - 28, (0, 0, 0), 12, .4)
+    for i, (x, y, ww, wh) in enumerate(((.05, .08, .56, .56), (.45, .26, .50, .50))):
+        box(cr, dx + x * dw, 14 + y * (h - 28), ww * dw, wh * (h - 28), mark, 9)
+        box(cr, dx + x * dw + 3, 14 + y * (h - 28) + 3, ww * dw - 6, wh * (h - 28) - 6, colours.bg, 7)
+        text(cr, "(trabajo)", dx + x * dw + 10, 14 + y * (h - 28) + 9, colours.fg, 8, i == 1)
+    shown = (apps or ["—"])[:5]
+    bx = dx + (dw - len(shown) * 34) / 2
+    box(cr, bx - 8, h - 52, len(shown) * 34 + 16, 34, colours.bg, 10, .95)
+    for i, name in enumerate(shown):
+        x = bx + i * 34 + 6
+        box(cr, x - 2, h - 48, 26, 26, mark, 13)
+        box(cr, x, h - 46, 22, 22, colours.title, 11)
+        text(cr, name[:1].upper(), x, h - 43, colours.fg, 9, True, 22, "center")
+
+    lx, lw = w * .53, w * .47 - 20
+    box(cr, lx, 14, lw, h - 28, colours.bg, 12, .9)
+    start, stop = (int(values[k][:2]) + int(values[k][2:]) / 60 for k in ("FROM", "TO"))
+    auto = values["SCHEDULE"] == "yes"
+    text(cr, "%s:%s – %s:%s" % (values["FROM"][:2], values["FROM"][2:], values["TO"][:2], values["TO"][2:])
+         if auto else "—", lx, 22, colours.fg, 12, True, lw, "center")
+    cw, top, tall = (lw - 24) / 7, 48, h - 92
+    for i, name in enumerate(day_names):
+        x = lx + 12 + i * cw
+        box(cr, x + 3, top, cw - 6, tall, colours.fg, 5, .10)
+        if auto and str(i + 1) in values["DAYS"]:
+            box(cr, x + 3, top + tall * start / 24, cw - 6, max(3, tall * (stop - start) / 24), mark, 4)
+        text(cr, name, x, top + tall + 6, colours.fg, 8, width=cw, align="center", alpha=.75)

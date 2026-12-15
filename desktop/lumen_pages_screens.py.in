@@ -1,0 +1,607 @@
+"""Displays and wallpaper: a map of the monitors showing their pictures, to
+drag them into place, and a gallery to choose those from."""
+import copy, hashlib, os
+
+import cairo
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango, PangoCairo
+
+import lumen_system as sysm
+from lumen_previews import rgb, rounded
+from lumen_theme import theme
+from lumen_ui import CONF, Card, Page, _, box, label
+
+HOME = os.path.expanduser("~")
+DATA = os.environ.get("XDG_DATA_HOME") or HOME + "/.local/share"
+KEPT = DATA + "/lumen-wm/wallpapers"      # the pictures chosen so far
+BROWSE = [HOME + "/Imágenes", HOME + "/Pictures", "/usr/share/backgrounds"]
+SPAN = DATA + "/lumen-wm/span"           # one picture across the screens: its parts
+SPANNED = SPAN + "/source"              # and which picture it is
+RECORD = CONF + "/nitrogen/bg-saved.cfg"
+# how nitrogen records each way of showing a picture, and the option that asks for it
+FITS = [(5, "--set-zoom-fill", _("Fill")), (4, "--set-scaled", _("Stretch")), (3, "--set-zoom", _("Fit")),
+        (2, "--set-centered", _("Centred")), (1, "--set-tiled", _("Tiled"))]
+THUMB = (176, 100)
+
+_loaded = {}
+
+
+def picture(path, width, height):
+    """The picture covering width x height, or None; kept while it does not change."""
+    try:
+        key = (path, width, height, os.path.getmtime(path))
+        if key not in _loaded:
+            form, w, h = GdkPixbuf.Pixbuf.get_file_info(path)
+            scale = max(width / w, height / h)
+            big = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, max(width, round(w * scale)),
+                                                          max(height, round(h * scale)), False)
+            _loaded[key] = big.new_subpixbuf((big.get_width() - width) // 2, (big.get_height() - height) // 2,
+                                             width, height).copy()
+        return _loaded[key]
+    except (GLib.Error, OSError, TypeError, ZeroDivisionError):
+        return None
+
+
+def words(cr, text, size, x, y, width, bold=False):
+    layout = PangoCairo.create_layout(cr)
+    layout.set_font_description(Pango.FontDescription("Sans %s%d" % ("Bold " if bold else "", size)))
+    layout.set_text(text, -1)
+    layout.set_width(max(1, int(width)) * Pango.SCALE)
+    layout.set_alignment(Pango.Alignment.CENTER)
+    layout.set_ellipsize(Pango.EllipsizeMode.END)
+    cr.move_to(x, y)
+    PangoCairo.show_layout(cr, layout)
+
+
+class Map(Gtk.DrawingArea):
+    """The monitors to scale, each with its picture; click to choose, drag to move."""
+
+    def __init__(self, outputs, pictures, chosen, moved):
+        Gtk.DrawingArea.__init__(self)
+        self.outputs, self.pictures, self.chosen, self.moved = outputs, pictures, chosen, moved
+        on = [o for o in outputs if o.on]
+        self.selected = next((o.name for o in on if o.primary), outputs[0].name if outputs else None)
+        self.all = False      # every monitor is the target
+        self.drag = None
+        self.set_size_request(560, 280)
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
+                        | Gdk.EventMask.POINTER_MOTION_MASK)
+        self.connect("draw", self.draw_map)
+        self.connect("button-press-event", self.press)
+        self.connect("motion-notify-event", self.motion)
+        self.connect("button-release-event", self.release)
+
+    def layout(self):
+        """name -> (x, y, w, h) on the widget, and the scale."""
+        width, height = self.get_allocated_width(), self.get_allocated_height()
+        on = [o for o in self.outputs if o.on]
+        off = [o for o in self.outputs if not o.on]
+        places = {}
+        room = width - (150 if off else 0)
+        left = min((o.x for o in on), default=0)
+        top = min((o.y for o in on), default=0)
+        wide = max((o.x + o.size()[0] for o in on), default=1) - left
+        tall = max((o.y + o.size()[1] for o in on), default=1) - top
+        scale = min((room - 60) / wide, (height - 60) / tall)
+        x0, y0 = (room - wide * scale) / 2, (height - tall * scale) / 2
+        for o in on:
+            w, h = o.size()
+            places[o.name] = (x0 + (o.x - left) * scale, y0 + (o.y - top) * scale, w * scale, h * scale)
+        for i, o in enumerate(off):
+            places[o.name] = (width - 140, 24 + i * 84, 120, 68)
+        return places, scale
+
+    def draw_map(self, widget, cr):
+        colours = theme()
+        fg, accent = rgb(colours["fg"]), rgb(colours["accent"])
+        cr.set_source_rgba(*fg, .04)
+        rounded(cr, 0, 0, self.get_allocated_width(), self.get_allocated_height(), 16)
+        cr.fill()
+        places, scale = self.layout()
+        order = sorted(self.outputs, key=lambda o: bool(self.drag) and o.name == self.drag[0])
+        shown_as = sysm.numbers(self.outputs)
+        for number, o in ((shown_as[o.name], o) for o in order):
+            x, y, w, h = places[o.name]
+            if self.drag and o.name == self.drag[0]:
+                x, y = x + self.drag[3], y + self.drag[4]
+            x, y, w, h = x + 3, y + 3, max(1, w - 6), max(1, h - 6)
+            for spread, alpha in ((6, .10), (3, .18)):        # a soft shadow
+                cr.set_source_rgba(0, 0, 0, alpha)
+                rounded(cr, x - spread / 2, y + spread / 2, w + spread, h + spread / 2, 12)
+                cr.fill()
+            cr.save()
+            rounded(cr, x, y, w, h, 10)
+            cr.clip()
+            path = self.pictures.get(o.name, (None, 0))[0]
+            shown = picture(path, int(w) + 1, int(h) + 1) if path and o.on else None
+            if shown:
+                Gdk.cairo_set_source_pixbuf(cr, shown, x, y)
+                cr.paint()
+            else:
+                shade = cairo.LinearGradient(x, y, x + w, y + h)
+                shade.add_color_stop_rgb(0, *[c * .55 for c in accent])
+                shade.add_color_stop_rgb(1, *rgb(colours["bg"]))
+                cr.set_source(shade if o.on else cairo.SolidPattern(*fg, .08))
+                cr.paint()
+            veil = cairo.LinearGradient(0, y + h - 56, 0, y + h)
+            veil.add_color_stop_rgba(0, 0, 0, 0, 0)
+            veil.add_color_stop_rgba(1, 0, 0, 0, .8)
+            cr.set_source(veil)
+            cr.rectangle(x, y + h - 56, w, 56)
+            cr.fill()
+            cr.restore()
+            cr.set_source_rgb(1, 1, 1)
+            words(cr, "%d · %s%s" % (number, o.name, "  ★" if o.primary else ""), 9, x + 4, y + h - 36, w - 8, True)
+            cr.set_source_rgba(1, 1, 1, .8)
+            words(cr, "%d × %d" % o.size() if o.on else _("Off"), 8, x + 4, y + h - 19, w - 8)
+            chosen = o.name == self.selected or (self.all and o.on)
+            cr.set_line_width(3 if chosen else 1)
+            cr.set_source_rgba(*(accent if chosen else fg), 1 if chosen else .25)
+            rounded(cr, x, y, w, h, 10)
+            cr.stroke()
+
+    def at(self, x, y):
+        for name, (px, py, w, h) in self.layout()[0].items():
+            if px <= x <= px + w and py <= y <= py + h:
+                return name
+        return None
+
+    def select(self, name):
+        self.selected, self.all = name, False
+        self.queue_draw()
+        self.chosen(name)
+
+    def press(self, widget, event):
+        name = self.at(event.x, event.y)
+        if name:
+            self.drag = (name, event.x, event.y, 0, 0)
+            self.select(name)
+        return True
+
+    def motion(self, widget, event):
+        if self.drag:
+            name, x, y = self.drag[:3]
+            self.drag = (name, x, y, event.x - x, event.y - y)
+            self.queue_draw()
+        elif self.get_window():
+            over = self.at(event.x, event.y)
+            self.get_window().set_cursor(
+                Gdk.Cursor.new_from_name(self.get_display(), "grab") if over else None)
+        return True
+
+    def release(self, widget, event):
+        if self.drag:
+            name, x, y, dx, dy = self.drag
+            self.drag = None
+            if abs(dx) + abs(dy) > 6:
+                scale = self.layout()[1]
+                out = next(o for o in self.outputs if o.name == name)
+                if out.on:
+                    self.drop(name, out.x + dx / scale, out.y + dy / scale)
+            self.queue_draw()
+        return True
+
+    def drop(self, name, x, y):
+        """Leaves a monitor at this place of the desktop, against its neighbours."""
+        sysm.place(self.outputs, name, round(x), round(y))
+        self.queue_draw()
+        self.moved()
+
+
+def keep_or_revert(app, seconds=15):
+    """True if the user says the screens look right before the time is up."""
+    d = Gtk.MessageDialog(transient_for=app.window, modal=True, text=_("Keep this arrangement?"))
+    d.get_style_context().add_class("settings")
+    d.add_button(_("Go back"), Gtk.ResponseType.CANCEL)
+    d.add_button(_("Keep it"), Gtk.ResponseType.OK)
+    left = [seconds]
+
+    def tick():
+        d.format_secondary_text(_("It goes back by itself in %d s.") % left[0])
+        left[0] -= 1
+        if left[0] < 0:
+            d.response(Gtk.ResponseType.CANCEL)
+            return False
+        return True
+
+    tick()
+    timer = GLib.timeout_add_seconds(1, tick)
+    answer = d.run() == Gtk.ResponseType.OK
+    if left[0] >= 0:
+        GLib.source_remove(timer)
+    d.destroy()
+    return answer
+
+
+def badge(title, x, y, seconds=3):
+    """A card in the middle of a real screen, saying which one it is."""
+    w = Gtk.Window(type=Gtk.WindowType.POPUP, title=title)
+    w.set_name("lumen-badge")
+    w.get_style_context().add_class("settings")
+    w.set_default_size(420, 200)
+    words = label(title, "badge")
+    words.set_halign(Gtk.Align.CENTER)
+    w.add(words)
+    w.move(x - 210, y - 100)
+    w.show_all()
+    GLib.timeout_add(seconds * 1000, lambda: w.destroy() and False)
+
+
+class Screens:
+    def __init__(self, app, page):
+        self.app = app
+        self.outputs = sysm.parse_xrandr(sysm.run(["xrandr", "--query"]) or "")
+        if not self.outputs:
+            page.pack_start(label(_("No monitors were found."), "note"), False, False, 0)
+            return
+        self.before = copy.deepcopy(self.outputs)
+        self.heads = self.numbered(self.outputs)
+        self.walls = sysm.have("nitrogen")
+        self.spanning = False      # the gallery chooses one picture for all the screens together
+
+        self.map = app.remember("map", Map(self.outputs, self.pictures_now(), self.picked, self.changed))
+        page.pack_start(self.map, False, False, 0)
+        page.pack_start(label(_("Drag the monitors to where they are on your desk."), "hint"), False, False, 0)
+        self.apply_button = app.button("displays:apply", _("Apply"), self.apply, suggested=True)
+        self.reset_button = app.button("displays:reset", _("Discard"), lambda: app.build("displays"))
+        for b in (self.apply_button, self.reset_button):
+            b.set_sensitive(False)
+        identify = app.button("displays:identify", _("Identify"), self.identify)
+        identify.set_tooltip_text(_("Writes on each screen its number and name"))
+        page.pack_start(box(self.apply_button, self.reset_button, identify), False, False, 0)
+
+        self.gallery(page)
+        self.screen = box(vertical=True, spacing=10)
+        page.pack_start(self.screen, False, False, 0)
+        self.show_screen(self.map.selected)
+        if self.walls:
+            self.mark()
+
+    def numbered(self, outputs):
+        """name -> the monitor's number for the wallpaper."""
+        heads = sysm.parse_heads(sysm.run(["xdpyinfo", "-ext", "XINERAMA"]) or "")
+        if heads:
+            return sysm.head_numbers(outputs, heads)
+        return sysm.parse_monitors(sysm.run(["xrandr", "--listmonitors"]) or "")
+
+    # ---- the chosen monitor
+
+    def output(self, name):
+        return next(o for o in self.outputs if o.name == name)
+
+    def changed(self):
+        dirty = sysm.xrandr_command(self.outputs) != sysm.xrandr_command(self.before)
+        self.apply_button.set_sensitive(dirty)
+        self.reset_button.set_sensitive(dirty)
+        self.map.queue_draw()
+
+    def settle(self):
+        sysm.settle(self.outputs)
+        self.changed()
+
+    def show_screen(self, name):
+        app, out = self.app, self.output(name)
+        for child in self.screen.get_children():
+            child.destroy()
+        card = Card(self.screen, _("Monitor %(n)d: %(name)s")
+                    % {"n": sysm.numbers(self.outputs)[name], "name": out.name})
+        rate = Gtk.ComboBoxText()
+
+        def rates():
+            rate.remove_all()
+            for r in out.modes.get(out.mode, []):
+                rate.append(r, "%s Hz" % r)
+            if out.rate not in out.modes.get(out.mode, []):
+                out.rate = out.modes.get(out.mode, [""])[0]
+            rate.set_active_id(out.rate)
+
+        def power(on):
+            out.on = on
+            if on:      # to the right of the others, not over them
+                out.x = max((o.x + o.size()[0] for o in self.outputs if o.on and o is not out), default=0)
+            self.settle()
+
+        def primary(on):
+            for o in self.outputs:
+                o.primary = (o is out) if on else (o.primary and o is not out)
+            self.changed()
+
+        def mode(value):
+            out.mode = value
+            rates()
+            self.settle()
+
+        def turn(value):
+            out.rotation = value
+            self.settle()
+
+        def hertz(widget):
+            if widget.get_active_id():
+                out.rate = widget.get_active_id()
+                self.changed()
+
+        card.row(_("On"), app.switch("on:" + name, out.on, power))
+        card.row(_("Main monitor"), app.switch("primary:" + name, out.primary, primary))
+        card.row(_("Resolution"), app.combo("mode:" + name, [(m, m) for m in out.modes], out.mode, mode))
+        rates()
+        rate.connect("changed", hertz)
+        card.row(_("Refresh rate"), app.remember("rate:" + name, rate))
+        card.row(_("Orientation"), app.combo("turn:" + name, [
+            ("normal", _("Landscape")), ("left", _("Portrait, turned left")),
+            ("right", _("Portrait, turned right")), ("inverted", _("Upside down"))], out.rotation, turn))
+        self.screen.show_all()
+
+    def identify(self):
+        numbers = sysm.numbers(self.before)       # where the screens are now, not as dragged
+        for o in self.before:
+            if o.on:
+                width, height = o.size()
+                badge("%d · %s" % (numbers[o.name], o.name), o.x + width // 2, o.y + height // 2)
+
+    def apply(self):
+        app = self.app
+        if not any(o.on for o in self.outputs):
+            return app.error(_("At least one monitor has to stay on."))
+        cmd, back = sysm.xrandr_command(self.outputs), sysm.xrandr_command(self.before)
+        if cmd == back:
+            return
+        shown, spread = self.pictures_now(), self.span_source()
+        if sysm.run(cmd) is None:
+            sysm.run(back)
+            return app.error(_("The monitors did not accept that setting."))
+        if keep_or_revert(app):
+            sysm.keep_layout(cmd, CONF + "/lumen/monitors.sh", CONF + "/lumen/autostart")
+            # nitrogen keeps pictures by number, and the numbers may have moved
+            self.heads = self.numbered(sysm.parse_xrandr(sysm.run(["xrandr", "--query"]) or ""))
+            if spread:      # cut again, for where the screens are now
+                self.spread(spread, self.outputs)
+            else:
+                for name, (path, fit) in shown.items():
+                    self.set_wallpaper([name], path, fit)
+        else:
+            sysm.run(back)
+        app.build("displays")
+
+    # ---- wallpaper
+
+    def pictures_now(self):
+        """monitor name -> (picture, how it is shown)."""
+        saved = sysm.parse_wallpapers(sysm._read(RECORD))
+        return {name: saved[n] for name, n in self.heads.items() if n in saved}
+
+    def set_wallpaper(self, names, path, fit):
+        option = next((o for n, o, t in FITS if n == fit), "--set-zoom-fill")
+        for name in names:
+            if name in self.heads:
+                sysm.run(["nitrogen", option, "--save", "--head=%d" % self.heads[name], path])
+
+    def span_source(self):
+        """The picture spread across the screens, while it still is."""
+        source = sysm._read(SPANNED).strip()
+        ours = all(p.startswith(SPAN + os.sep) for p, fit in self.pictures_now().values())
+        return source if source and ours and os.path.isfile(source) else None
+
+    def spread(self, source, outputs):
+        """Cuts the picture into what each screen shows of it, and sets those."""
+        (width, height), boxes = sysm.span_boxes(outputs)
+        whole = picture(source, width, height)
+        if whole is None:
+            return self.app.error(_("That picture could not be read."))
+        # a new name for each cut, so that nothing shows an old one
+        stamp = hashlib.sha1(repr((source, os.path.getmtime(source), sorted(boxes.items()))).encode()).hexdigest()[:10]
+        parts = {}
+        try:
+            os.makedirs(SPAN, exist_ok=True)
+            for name, (x, y, w, h) in boxes.items():
+                parts[name] = os.path.join(SPAN, "%s-%s.png" % (name, stamp))
+                whole.new_subpixbuf(x, y, w, h).savev(parts[name], "png", [], [])
+            with open(SPANNED, "w") as f:
+                f.write(source + "\n")
+        except (GLib.Error, OSError) as e:
+            return self.app.error(str(e))
+        for name, part in parts.items():
+            self.set_wallpaper([name], part, 5)
+            self.map.pictures[name] = (part, 5)
+        for old in os.listdir(SPAN):
+            path = os.path.join(SPAN, old)
+            if old.endswith(".png") and path not in [p for p, fit in self.map.pictures.values()]:
+                os.remove(path)
+
+    def where(self, name):
+        """'2 · DP-2, in the middle': the number on the map and where it stands."""
+        out = self.output(name)
+        row = [o.name for o in sorted((o for o in self.outputs if o.on), key=lambda o: (o.x, o.y))]
+        places = {2: [_("left"), _("right")], 3: [_("left"), _("middle"), _("right")]}.get(len(row))
+        text = "%d · %s" % (sysm.numbers(self.outputs)[name], name)
+        return "%s (%s)" % (text, places[row.index(name)]) if places and name in row else text
+
+    def targets(self):
+        return [n for n in self.heads if self.map.all or n == self.map.selected]
+
+    def aim(self, name):
+        """Which monitor the gallery is for; None for all of them, "*" for all
+        of them as one."""
+        self.spanning = name == "*"
+        if name in (None, "*"):
+            self.map.all = True
+            self.map.queue_draw()
+        elif name != self.map.selected or self.map.all:
+            self.map.select(name)       # comes back through picked()
+            return
+        self.mark()
+
+    def picked(self, name):
+        self.spanning = False
+        self.show_screen(name)
+        if self.walls:
+            self.mark()
+
+    def choose(self, path):
+        names = self.targets()
+        if not names:
+            return self.app.error(_("Turn the monitor on and apply before giving it a picture."))
+        if self.spanning:
+            self.spread(path, self.before)      # as the screens are now, not as dragged and not applied
+            self.map.queue_draw()
+            return self.mark()
+        if os.path.exists(SPANNED):
+            os.remove(SPANNED)      # from here on each screen has its own
+        fit = next((n for n, o, t in FITS if str(n) == self.fit.get_active_id()), 5)
+        self.set_wallpaper(names, path, fit)
+        for name in names:
+            self.map.pictures[name] = (path, fit)
+        self.map.queue_draw()
+        self.mark()
+
+    def add(self, path):
+        """Into the collection, and onto the monitor aimed at."""
+        try:
+            kept = sysm.keep_picture(KEPT, path)
+        except OSError as e:
+            return self.app.error(str(e))
+        if kept not in [p for p, b in self.tiles]:
+            self.tile(kept)
+        self.choose(kept)
+
+    def remove(self, path):
+        if path == self.span_source():
+            return self.app.error(_("It is the picture spread across the screens. Choose another one first."))
+        used = [self.where(n) for n, (p, f) in self.map.pictures.items() if p == path]
+        if used:
+            return self.app.error(_("It is the wallpaper of %s. Give it another one first.") % ", ".join(used))
+        try:
+            Gio.File.new_for_path(path).trash(None)     # it may be the only copy left
+        except GLib.Error:
+            os.remove(path)
+        self.app.build("displays")
+
+    def mark(self):
+        """Shows which monitor is aimed at, and which picture it has."""
+        self.marking = True
+        for name, button in self.buttons.items():
+            button.set_active(name == ("*" if self.spanning else None) if self.map.all
+                              else name == self.map.selected)
+        self.marking = False
+        self.fit.set_sensitive(not self.spanning)       # a spread picture always fills
+        if self.spanning:
+            self.title.set_text(_("Choosing a picture to spread across all the monitors"))
+        elif self.map.all:
+            self.title.set_text(_("Choosing the wallpaper of every monitor"))
+        else:
+            self.title.set_text(_("Choosing the wallpaper of monitor %s") % self.where(self.map.selected))
+        aimed = ({self.span_source()} if self.spanning
+                 else {self.map.pictures.get(n, (None, 0))[0] for n in self.targets()})
+        for path, button in self.tiles:
+            context = button.get_style_context()
+            (context.add_class if aimed == {path} else context.remove_class)("chosen")
+
+    def aim_button(self, key, name, text):
+        button = Gtk.ToggleButton(label=text)
+
+        def clicked(*a):
+            if not self.marking:
+                self.aim(name)
+
+        button.connect("clicked", clicked)
+        self.buttons[name] = button
+        return self.app.remember(key, button)
+
+    def gallery(self, page):
+        app = self.app
+        self.tiles, self.buttons, self.marking = [], {}, False
+        if not self.walls:
+            app.need(page, "nitrogen")
+            return
+        app.remember("pics", self)
+        if not os.path.isdir(KEPT):     # the first time: what is on the screens now
+            os.makedirs(KEPT, exist_ok=True)
+            for path, fit in self.map.pictures.values():
+                if os.path.isfile(path):
+                    sysm.keep_picture(KEPT, path)
+
+        card = Card(page, _("Wallpaper"))
+        self.title = app.remember("pic-title", label("", "target", wrap=True))
+        card.add_wide(self.title)
+        row = [o for o in sorted(self.outputs, key=lambda o: (o.x, o.y)) if o.on]
+        aims = box(*[self.aim_button("target:" + o.name, o.name, self.where(o.name)) for o in row], spacing=6)
+        if len(row) > 1:
+            aims.pack_start(self.aim_button("target:all", None, _("Same on all")), False, False, 0)
+            aims.pack_start(self.aim_button("target:span", "*", _("One across all")), False, False, 0)
+            if self.span_source():
+                self.spanning = self.map.all = True
+        card.add_wide(aims)
+        now = self.map.pictures.get(self.map.selected, (None, 5))[1]
+        self.fit = app.combo("pic-fit", [(str(n), t) for n, o, t in FITS], str(now or 5), lambda v: self.refit())
+        card.row(_("How it fits"), self.fit)
+        self.flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=6,
+                                column_spacing=8, row_spacing=8, homogeneous=True)
+        card.add_wide(self.flow)
+        card.row("", app.button("pic:add", _("Add a picture…"), self.browse, suggested=True))
+        for path in sysm.collection(KEPT):
+            self.tile(path)
+
+    def tile(self, path):
+        shown = picture(path, *THUMB)
+        if shown is None:
+            return
+        number = len(self.tiles)
+        button = self.app.button("pic:%d" % number, None, lambda: self.choose(path))
+        button.add(Gtk.Image.new_from_pixbuf(shown))
+        button.set_tooltip_text(os.path.basename(path))
+        cross = self.app.button("pic-remove:%d" % number, "✕", lambda: self.remove(path))
+        cross.get_style_context().add_class("remove")
+        cross.set_tooltip_text(_("Remove from the collection"))
+        cross.set_halign(Gtk.Align.END)
+        cross.set_valign(Gtk.Align.START)
+        holder = Gtk.Overlay(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        holder.add(button)
+        holder.add_overlay(cross)
+        self.tiles.append((path, button))
+        self.flow.add(holder)
+        holder.show_all()
+        holder.get_parent().show()
+
+    def refit(self):
+        """The same pictures, shown the way now chosen."""
+        fit = int(self.fit.get_active_id())
+        for name in self.targets():
+            if name in self.map.pictures:
+                path = self.map.pictures[name][0]
+                self.set_wallpaper([name], path, fit)
+                self.map.pictures[name] = (path, fit)
+
+    def browse(self):
+        d = Gtk.FileChooserDialog(title=_("Choose a picture"), transient_for=self.app.window,
+                                  action=Gtk.FileChooserAction.OPEN)
+        d.add_buttons(_("Cancel"), Gtk.ResponseType.CANCEL, _("Use it"), Gtk.ResponseType.OK)
+        only = Gtk.FileFilter()
+        only.set_name(_("Pictures"))
+        only.add_pixbuf_formats()
+        d.add_filter(only)
+        d.set_current_folder(next((w for w in BROWSE if os.path.isdir(w)), HOME))
+        preview = Gtk.Image()
+        d.set_preview_widget(preview)
+
+        def show(*a):
+            path = d.get_preview_filename()
+            shown = picture(path, 260, 160) if path and os.path.isfile(path) else None
+            if shown:
+                preview.set_from_pixbuf(shown)
+            d.set_preview_widget_active(shown is not None)
+
+        d.connect("update-preview", show)
+        path = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
+        d.destroy()
+        if path:
+            self.add(path)
+
+
+def screens(app, page):
+    if not app.need(page, "xrandr"):
+        return
+    return Screens(app, page)
+
+
+PAGES = [
+    Page("displays", _("Displays and wallpaper"), "video-display",
+         _("screen monitor resolution refresh rotation orientation background picture image wallpaper"), screens),
+]

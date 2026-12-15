@@ -1,0 +1,41 @@
+"""Every page of Lumen Settings, in the order of the sidebar."""
+import lumen_pages_keys, lumen_pages_look, lumen_pages_screens, lumen_pages_system, lumen_pages_wm, lumen_pages_work
+
+from lumen_ui import _
+
+_FOUND = {p.id: p for p in (lumen_pages_look.PAGES + lumen_pages_screens.PAGES + lumen_pages_wm.PAGES
+                            + lumen_pages_keys.PAGES + lumen_pages_system.PAGES + lumen_pages_work.PAGES)}
+
+# the sidebar: groups, and in each the pages with one line on what they are for
+SIDEBAR = [
+    (_("Personalize"), [
+        ("appearance", _("Theme, corners, shadows, fonts and window buttons.")),
+        ("displays", _("Where each screen is, and the picture on it.")),
+        ("taskbar", _("The bar at the bottom: what it shows and how it looks."))]),
+    (_("Windows"), [
+        ("windows", _("How windows are placed, focused and snapped.")),
+        ("desktops", _("How many desktops there are, and their names.")),
+        ("rules", _("How chosen applications open."))]),
+    (_("Keyboard and mouse"), [
+        ("shortcuts", _("Keys that open programs and handle windows.")),
+        ("mouse", _("What clicking does on windows and on the desktop.")),
+        ("input", _("Pointer speed, scrolling, keyboard layout and key repeat."))]),
+    (_("Devices"), [
+        ("sound", _("Where sound comes out and goes in, and how loud.")),
+        ("bluetooth", _("Headphones, keyboards and other wireless devices.")),
+        ("power", _("When the screen turns off and the computer sleeps.")),
+        ("notifications", _("Whether notifications show up."))]),
+    (_("System"), [
+        ("work", _("Work applications apart from yours, on a desktop and hours of their own.")),
+        ("startup", _("Programs that start when you log in.")),
+        ("defaults", _("Which application opens links, files and pictures.")),
+        ("advanced", _("The configuration files themselves, to edit by hand."))]),
+]
+
+PAGES = []
+for group, members in SIDEBAR:
+    for ident, about in members:
+        page = _FOUND.pop(ident)
+        page.group, page.about = group, about
+        PAGES.append(page)
+PAGES += _FOUND.values()       # one forgotten above is still reachable

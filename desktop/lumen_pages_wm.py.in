@@ -1,0 +1,298 @@
+"""Windows, desktops and the taskbar."""
+import os
+
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
+
+import lumen_previews as show
+import lumen_system as sysm
+from lumen_ui import CONF, Card, Page, _, box, label
+
+
+def windows(app, page):
+    cfg = app.cfg
+
+    def paint(cr, w, h, colours):
+        gap = cfg.get("snap/gap", "8")
+        show.snap(cr, w, h, colours, int(gap) if gap.isdigit() else 8, cfg.flag("snap/enabled", True),
+                  _("Space between windows"), _("Snap layouts"))
+
+    show.show(app, page, 190, paint)
+    card = Card(page, _("Snap layouts and spacing"))
+    card.row(_("Offer layouts when a window is dragged to the top"), app.cfg_switch("snap/enabled", True))
+    card.row(_("Space around maximized and snapped windows"), app.cfg_number("snap/gap", 8, 0, 64, slider=True))
+
+    card = Card(page, _("Keyboard focus"))
+    card.row(_("Focus new windows"), app.cfg_switch("focus/focusNew", True))
+    card.row(_("Focus follows the mouse"), app.cfg_switch("focus/followMouse"))
+    card.row(_("Delay before it follows (ms)"), app.cfg_number("focus/focusDelay", 0, 0, 2000))
+    card.row(_("Raise the window it focuses"), app.cfg_switch("focus/raiseOnFocus"))
+    card.row(_("Focus under the mouse after changes"), app.cfg_switch("focus/underMouse"))
+    card.row(_("Return to the last used window on a desktop"), app.cfg_switch("focus/focusLast", True))
+
+    card = Card(page, _("New windows"))
+    card.row(_("Where they appear"), app.cfg_combo("placement/policy", [
+        ("Smart", _("Where there is room")), ("UnderMouse", _("Under the mouse"))], "Smart"))
+    card.row(_("Centred in the free space"), app.cfg_switch("placement/center", True))
+    card.row(_("On which monitor"), app.cfg_combo("placement/monitor", [
+        ("Primary", _("The main one")), ("Mouse", _("Where the mouse is")),
+        ("Active", _("Where the active window is")), ("Any", _("Any"))], "Primary"))
+
+    card = Card(page, _("Moving and resizing"))
+    card.row(_("Resistance against other windows"), app.cfg_number("resistance/strength", 10, 0, 100, slider=True))
+    card.row(_("Resistance at screen edges"),
+             app.cfg_number("resistance/screen_edge_strength", 20, 0, 100, slider=True))
+    card.row(_("Redraw contents while resizing"), app.cfg_switch("resize/drawContents", True))
+    card.row(_("Show the size while resizing"), app.cfg_combo("resize/popupShow", [
+        ("Always", _("Always")), ("Nonpixel", _("Only for terminals")), ("Never", _("Never"))], "Nonpixel"))
+
+    card = Card(page, _("Reserved screen edges (pixels)"))
+    for side, text in (("top", _("Top")), ("bottom", _("Bottom")), ("left", _("Left")), ("right", _("Right"))):
+        card.row(text, app.cfg_number("margins/" + side, 0, 0, 1000))
+
+
+def desktops(app, page):
+    cfg = app.cfg
+    out = sysm.run(["xprop", "-root", "_NET_NUMBER_OF_DESKTOPS"]) or ""
+    live = out.split()[-1] if out.split() else ""
+    count = int(live) if live.isdigit() else int(cfg.get("desktops/number", "4") or 4)
+
+    def apply_names():
+        # once it has reread the file, the window manager takes the configured
+        # names when the property goes away
+        app.changed()
+        GLib.timeout_add(900, lambda: sysm.run(["xprop", "-root", "-remove", "_NET_DESKTOP_NAMES"]) and False)
+
+    def number(value):
+        cfg.set("desktops/number", value)
+        if sysm.have("wmctrl"):
+            sysm.run(["wmctrl", "-n", str(value)])
+        else:
+            sysm.run(["xdotool", "set_num_desktops", str(value)])
+        app.refresh()
+
+    card = Card(page, _("Desktops"))
+    card.row(_("How many"), app.number("desktops/number", count, 1, 32, number))
+    card.row(_("Time the desktop's name shows when switching (ms)"),
+             app.cfg_number("desktops/popupTime", 875, 0, 5000))
+
+    def open_windows():
+        """desktop -> the windows on it, from wmctrl."""
+        found = {}
+        for line in (sysm.run(["wmctrl", "-lG"]) or "").splitlines():
+            part = line.split(None, 7)
+            if len(part) >= 6 and part[1].isdigit():
+                found.setdefault(int(part[1]), []).append(tuple(int(v) for v in part[2:6]))
+        return found
+
+    screen = Gdk.Screen.get_default()
+    size = (screen.get_width(), screen.get_height())
+    windows_by_desk = open_windows()
+    current = [0]
+    word = (sysm.run(["xprop", "-root", "_NET_CURRENT_DESKTOP"]) or "0").split()[-1]
+    current[0] = int(word) if word.isdigit() else 0
+
+    def paint(cr, w, h, colours):
+        names = cfg.names()
+        cards = [((names[i] if i < len(names) and names[i] else _("desktop %d") % (i + 1)),
+                  windows_by_desk.get(i, [])) for i in range(count)]
+        return show.desktops(cr, w, h, colours, cards, current[0], size)
+
+    def go(index):
+        sysm.run(["xdotool", "set_desktop", str(index)] if sysm.have("xdotool")
+                 else ["wmctrl", "-s", str(index)])
+        current[0] = index
+        app.repaint()
+
+    show.show(app, page, 150, paint, go)
+    page.reorder_child(app.widgets["preview"], 1)
+    names = cfg.names()
+    card = Card(page, _("Names"))
+    for i in range(count):
+        def rename(value, i=i):
+            now = cfg.names()
+            now += [""] * (i + 1 - len(now))
+            now[i] = value
+            cfg.set_names(now)
+            apply_names()
+        card.row(_("Desktop %d") % (i + 1), app.entry("names:%d" % i, names[i] if i < len(names) else "", rename))
+        app.widgets["names:%d" % i].set_placeholder_text(_("desktop %d") % (i + 1))
+
+
+# ---- the taskbar
+
+def app_chooser(app):
+    """Picks an installed application; returns its name, icon, command and class."""
+    found = sorted((i for i in Gio.AppInfo.get_all() if i.should_show()),
+                   key=lambda i: i.get_display_name().lower())
+    store = Gtk.ListStore(str, Gio.Icon, object)
+    for info in found:
+        store.append([info.get_display_name(), info.get_icon(), info])
+    view = Gtk.TreeView(model=store, headers_visible=False)
+    view.set_search_column(0)
+    icon = Gtk.CellRendererPixbuf()
+    view.append_column(Gtk.TreeViewColumn("", icon, gicon=1))
+    view.append_column(Gtk.TreeViewColumn("", Gtk.CellRendererText(), text=0))
+    scroll = Gtk.ScrolledWindow(width_request=360, height_request=360)
+    scroll.add(view)
+    if not app.ask(_("Add an application"), box(scroll, vertical=True), _("Add")):
+        return None
+    model, it = view.get_selection().get_selected()
+    if it is None:
+        return None
+    info = model[it][2]
+    command = " ".join(w for w in (info.get_commandline() or "").split() if not w.startswith("%"))
+    gicon = info.get_icon()
+    name = gicon.to_string() if gicon else ""
+    cls = info.get_startup_wm_class() if hasattr(info, "get_startup_wm_class") else None
+    return {"name": info.get_display_name(), "icon": name, "command": command,
+            "class": cls or os.path.basename(command.split()[0] if command else "")}
+
+
+def pin_store(app):
+    """Where the pins live: the pins file replaces rc.xml's list when there is one."""
+    cfg = app.cfg
+    path = os.path.expanduser(cfg.get("shelf/pinsFile"))
+    if path and os.path.isfile(path):
+        def save(records):
+            sysm.write_pins(path, records)
+            app.changed()
+        return (lambda: sysm.read_pins(path)), save
+    return (lambda: cfg.records("shelf/pins", "pin")), (lambda r: cfg.set_records("shelf/pins", "pin", r))
+
+
+def record_editor(app, page, title, store, fields, new=None, key=None):
+    """A list of records (pins, power entries): edit, move, remove, add."""
+    load, save = store
+    card = Card(page, title)
+
+    def change(function):
+        records = load()
+        function(records)
+        save(records)
+        app.refresh()
+
+    def edit(i):
+        record = load()[i]
+        grid = Gtk.Grid(row_spacing=8, column_spacing=10)
+        entries = {}
+        for n, (field, text) in enumerate(fields):
+            grid.attach(label(text), 0, n, 1, 1)
+            entries[field] = Gtk.Entry(text=record.get(field, ""), width_chars=40)
+            grid.attach(entries[field], 1, n, 1, 1)
+        if app.ask(title, grid):
+            change(lambda r: r[i].update({f: e.get_text() for f, e in entries.items()}))
+
+    def move(records, i, step):
+        if 0 <= i + step < len(records):
+            records[i], records[i + step] = records[i + step], records[i]
+
+    for i, record in enumerate(load()):
+        buttons = box(
+            app.button(None, "↑", lambda i=i: change(lambda r: move(r, i, -1))),
+            app.button(None, "↓", lambda i=i: change(lambda r: move(r, i, 1))),
+            app.button("%s:edit:%d" % (key, i), _("Edit…"), lambda i=i: edit(i)),
+            app.button("%s:remove:%d" % (key, i), "✕", lambda i=i: change(lambda r: r.pop(i))), spacing=4)
+        card.row(record.get("name", ""), buttons, record.get("command", ""),
+                 icon=app.image(record.get("icon", "")) if "icon" in dict(fields) else None)
+
+    def add():
+        record = new() if new else {f: "" for f, t in fields}
+        if record:
+            change(lambda r: r.append(record))
+            if not new:
+                GLib.idle_add(lambda: edit(len(load()) - 1) and False)
+
+    card.row("", app.button(key + ":add", _("Add…"), add, suggested=True))
+
+
+def wallpaper_behind(width, height):
+    """The bottom of the main screen's picture, to draw the taskbar on."""
+    saved = sysm.parse_wallpapers(sysm._read(CONF + "/nitrogen/bg-saved.cfg"))
+    if 0 not in saved:
+        return None
+    try:
+        pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(saved[0][0], width, -1, True)
+        if pix.get_height() < height:
+            return None
+        return pix.new_subpixbuf(0, pix.get_height() - height, pix.get_width(), height).copy()
+    except GLib.Error:
+        return None
+
+
+ICON_DIRS = [os.path.expanduser("~/.local/share/icons"), os.path.expanduser("~/.icons"), "/usr/local/share/icons",
+             "/usr/share/icons"]
+CLOCKS = ("%H:%M", "%H:%M:%S", "%-I:%M %p", "%-I:%M:%S %p")
+DATES = ("%a %-d %b", "%a %-d %b %Y", "%A %-d %B", "%-d %B", "%d/%m/%Y", "%Y-%m-%d")
+
+
+def examples(formats):
+    """(format, how it looks right now)."""
+    now = GLib.DateTime.new_now_local()
+    return [(f, (now.format(f) or f).strip()) for f in formats]
+
+
+def taskbar(app, page):
+    cfg = app.cfg
+    on = cfg.flag("shelf/enabled")
+    behind = {}
+
+    def paint(cr, w, h, colours):
+        if w not in behind:
+            behind[w] = wallpaper_behind(w, h)
+        now = GLib.DateTime.new_now_local()
+        word = cfg.get("shelf/opacity", "100")
+        show.taskbar(cr, w, h, colours, {
+            "on": cfg.flag("shelf/enabled"), "picture": behind[w], "material": cfg.get("shelf/material", "theme"),
+            "opacity": int(word) if word.isdigit() else 100,
+            "body": cfg.get("shelf/colors/body"), "text": cfg.get("shelf/colors/text"),
+            "accent": cfg.get("shelf/colors/accent"), "tray": cfg.flag("shelf/tray", cfg.flag("shelf/enabled")),
+            "pins": [(p.get("name", ""), p.get("icon", "")) for p in pin_store(app)[0]()],
+            "clock": now.format(cfg.get("shelf/clock", "%H:%M")) or "",
+            "date": now.format(cfg.get("shelf/date", "%a %-d %b")) or ""})
+
+    show.show(app, page, 130, paint)
+
+    card = Card(page, _("Taskbar"))
+    card.row(_("Show the taskbar"), app.cfg_switch("shelf/enabled"))
+    card.row(_("Background"), app.cfg_combo("shelf/material", [
+        ("theme", _("From the theme")), ("dark", _("Dark")), ("light", _("Light"))], "theme"))
+    card.row(_("Opacity (%)"), app.cfg_number("shelf/opacity", 100, 10, 100, slider=True))
+    families = sorted((f.get_name() for f in app.window.get_pango_context().list_families()), key=str.lower)
+    card.row(_("Font"), app.cfg_combo("shelf/font", [("", _("The system's"))] + [(f, f) for f in families], ""))
+    card.row(_("Icon theme"), app.cfg_combo("shelf/iconTheme", [("", _("The system's"))]
+                                            + [(t, t) for t in sysm.icon_themes(ICON_DIRS)], ""))
+    card.row(_("Start button command"), app.cfg_entry("shelf/launcher"), _("Empty: the root menu"))
+    card.row(_("Time"), app.cfg_combo("shelf/clock", examples(CLOCKS), "%H:%M"))
+    card.row(_("Date"), app.cfg_combo("shelf/date", examples(DATES), "%a %-d %b"))
+
+    card = Card(page, _("What it shows"))
+    for tag, text in (("tray", _("Status icons")), ("battery", _("Battery")), ("lan", _("Wired network")),
+                      ("previews", _("Window previews")), ("attention", _("Mark windows that ask for attention")),
+                      ("notifications", _("Mark applications with notifications"))):
+        card.row(text, app.cfg_switch("shelf/" + tag, on))
+
+    card = Card(page, _("Colours (#rrggbb, empty keeps the background's)"))
+    for tag, text in (("body", _("Islands")), ("text", _("Text")), ("hover", _("Under the mouse")),
+                      ("accent", _("Running mark"))):
+        card.row(text, app.cfg_entry("shelf/colors/" + tag, "", 10))
+
+    card = Card(page, _("Weather and music"))
+    card.row(_("Weather command"), app.cfg_entry("shelf/weather/command", "", 34))
+    card.row(_("Weather refresh (s)"), app.cfg_number("shelf/weather/interval", 900, 60, 86400))
+    card.row(_("Player command"), app.cfg_entry("shelf/media/command", "", 34))
+
+    record_editor(app, page, _("Pinned applications"), pin_store(app),
+                  [("name", _("Name")), ("icon", _("Icon")), ("command", _("Command")), ("class", _("Window class"))],
+                  new=lambda: app_chooser(app), key="pins")
+    power = ((lambda: cfg.records("shelf/power", "item")), (lambda r: cfg.set_records("shelf/power", "item", r)))
+    record_editor(app, page, _("Power button"), power,
+                  [("name", _("Name")), ("command", _("Command"))], key="power")
+
+
+PAGES = [
+    Page("windows", _("Windows"), "preferences-system-windows",
+         _("snap gap spacing focus placement resistance margins move resize"), windows),
+    Page("desktops", _("Desktops"), "preferences-desktop-workspaces", _("workspaces number names"), desktops),
+    Page("taskbar", _("Taskbar"), "preferences-desktop",
+         _("shelf panel clock date tray pins weather battery power opacity"), taskbar),
+]

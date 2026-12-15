@@ -1,0 +1,190 @@
+"""The work environment: turning it on, its hours, what it opens, its mark."""
+import os
+
+from gi.repository import Gdk, Gtk
+
+import lumen_previews as show
+import lumen_system as sysm
+import lumen_work as work
+from lumen_ui import CONF, Card, Page, _, box, label
+
+SETTINGS = CONF + "/lumen/work.conf"
+MENU = CONF + "/lumen/menu.xml"
+UNITS = CONF + "/systemd/user"
+APPS = {"slack": ("Slack", "com.slack.Slack"), "teams": ("Teams", "google-chrome"),
+        "web": (_("Web browser"), "web-browser"), "term": (_("Terminal"), "utilities-terminal"),
+        "files": (_("Files"), "system-file-manager")}
+DAYS = (_("Mon"), _("Tue"), _("Wed"), _("Thu"), _("Fri"), _("Sat"), _("Sun"))
+HOURS = ["%02d%02d" % (h, m) for h in range(24) for m in (0, 30)]
+
+
+class Work:
+    def __init__(self, app, page):
+        self.app, self.cfg = app, app.cfg
+        command = work.command()
+        if not command:
+            page.pack_start(label(_("The work environment is not installed: there is no “work” command."),
+                                  "note", wrap=True), False, False, 0)
+            return
+        self.command = command
+        self.values = work.read_conf(SETTINGS)
+        if not self.values["SCHEDULE"]:
+            self.values["SCHEDULE"] = "yes" if work.scheduled() else "no"
+        on = work.enabled(self.cfg)
+
+        if on:
+            show.show(app, page, 170, lambda cr, w, h, c: show.work(cr, w, h, c, self.values, self.names(),
+                                                                    DAYS))
+        card = Card(page)
+        card.row(_("Work environment"), app.switch("work:enabled", on, self.enable),
+                 _("Work applications apart from your own files, marked so they are told apart"))
+        if on:
+            self.hours(page)
+            self.opens(page)
+            self.marks(page)
+            self.now(page)
+
+    def names(self):
+        return [APPS[a][0] for a in self.values["APPS"].split() if a in APPS]
+
+    def save(self):
+        work.write_conf(SETTINGS, self.values)
+
+    def timers(self, on=None):
+        v = self.values
+        work.schedule(v["SCHEDULE"] == "yes" if on is None else on, v["DAYS"], v["FROM"], v["TO"], UNITS)
+
+    def enable(self, on):
+        app = self.app
+        if on:
+            desktop = int(self.values["WS"]) + 1
+            if int(self.cfg.get("desktops/number", "4") or 4) < desktop:
+                self.cfg.set("desktops/number", desktop)
+            work.move_desktop_name(self.cfg, desktop, desktop)
+            work.mark_windows(self.cfg, self.values["COLOR"], desktop)
+            work.menu_on(MENU, self.command)
+        else:       # what is open stays open, and nothing of the work home is touched
+            work.unmark_windows(self.cfg)
+            work.menu_off(MENU)
+        self.save()
+        self.timers(None if on else False)
+        app.changed()      # the menu is read again too
+        app.refresh()
+
+    # ---- hours
+
+    def hours(self, page):
+        app, v = self.app, self.values
+        card = Card(page, _("Schedule"))
+
+        def by_itself(on):
+            v["SCHEDULE"] = "yes" if on else "no"
+            self.save()
+            self.timers()
+
+        card.row(_("Open and close by itself"), app.switch("work:schedule", v["SCHEDULE"] == "yes", by_itself))
+        days = Gtk.Box(spacing=4)
+        for number, name in enumerate(DAYS, 1):
+            button = Gtk.ToggleButton(label=name, active=str(number) in v["DAYS"])
+            button.connect("toggled", lambda b, n=str(number): self.day(n, b.get_active()))
+            days.pack_start(app.remember("work:day:%d" % number, button), False, False, 0)
+        card.row(_("Days"), days)
+        times = [(h, "%s:%s" % (h[:2], h[2:])) for h in HOURS]
+
+        def at(key, value):
+            other = v["TO" if key == "FROM" else "FROM"]
+            if (value >= other) if key == "FROM" else (value <= other):
+                app.error(_("It has to close later than it opens."))
+                return app.refresh()
+            v[key] = value
+            self.save()
+            self.timers()
+
+        card.row(_("Opens at"), app.combo("work:from", times, v["FROM"], lambda t: at("FROM", t)))
+        card.row(_("Closes at"), app.combo("work:to", times, v["TO"], lambda t: at("TO", t)))
+
+    def day(self, number, on):
+        days = set(self.values["DAYS"]) - {number} | ({number} if on else set())
+        self.values["DAYS"] = "".join(sorted(days))
+        self.save()
+        self.timers()
+        self.app.repaint()
+        self.app.say(_("Saved"))
+
+    # ---- what opens
+
+    def opens(self, page):
+        app = self.app
+        card = Card(page, _("Opens at the start"))
+        for ident in work.APPS:
+            title, icon = APPS[ident]
+
+            def take(on, ident=ident):
+                chosen = set(self.values["APPS"].split()) - {ident} | ({ident} if on else set())
+                self.values["APPS"] = " ".join(a for a in work.APPS if a in chosen)
+                self.save()
+
+            card.row(title, app.switch("work:app:" + ident, ident in self.values["APPS"].split(), take),
+                     icon=app.image(icon, 24))
+
+    # ---- how it is told apart
+
+    def marks(self, page):
+        app, v = self.app, self.values
+        card = Card(page, _("How it is told apart"))
+        colour = Gdk.RGBA()
+        colour.parse(v["COLOR"])
+        button = Gtk.ColorButton(rgba=colour, use_alpha=False)
+
+        def taken(b):
+            c = b.get_rgba()
+            v["COLOR"] = "#%02x%02x%02x" % tuple(round(x * 255) for x in (c.red, c.green, c.blue))
+            self.save()
+            work.mark_windows(self.cfg, v["COLOR"], int(v["WS"]) + 1)
+            app.repaint()
+            app.say(_("Saved"))
+
+        button.connect("color-set", taken)
+        card.row(_("Colour of the mark"), app.remember("work:color", button),
+                 _("A border on its windows and a ring on its icons"))
+        count = int(self.cfg.get("desktops/number", "4") or 4)
+        titles = self.cfg.names()
+
+        def place(value):
+            old, new = int(v["WS"]) + 1, int(value) + 1
+            v["WS"] = value
+            self.save()
+            work.move_desktop_name(self.cfg, old, new)
+            work.mark_windows(self.cfg, v["COLOR"], new)
+
+        card.row(_("Its desktop"), app.combo("work:desktop", [
+            (str(i), "%d · %s" % (i + 1, titles[i] if i < len(titles) and titles[i] else _("desktop %d") % (i + 1)))
+            for i in range(count)], v["WS"], place))
+
+    # ---- now
+
+    def now(self, page):
+        app = self.app
+        up = work.running(sysm.run(["systemctl", "--user", "list-units", "work-*", "--no-legend", "--plain"]) or "",
+                          sysm.run(["flatpak", "ps", "--columns=application"]) or "")
+
+        def close():
+            text = label(_("Everything of the work environment is closed. Save what you have open there first."),
+                         wrap=True)
+            if app.ask(_("Close the work environment"), box(text, vertical=True), _("Close everything")):
+                app.spawn([self.command, "close"])
+
+        card = Card(page, _("Now"))
+        card.row(_("Running: %s") % ", ".join(APPS[a][0] for a in up) if up else _("Nothing of it is running"),
+                 box(app.button("work:open", _("Open"), lambda: app.spawn([self.command, "open"]), suggested=True),
+                     app.button("work:close", _("Close everything"), close)))
+
+
+def environment(app, page):
+    return Work(app, page)
+
+
+PAGES = [
+    Page("work", _("Work environment"), "applications-office",
+         _("work office slack teams schedule sandbox isolated mark"), environment),
+]

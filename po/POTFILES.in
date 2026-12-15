@@ -18,6 +18,16 @@ openbox/startupnotify.c
 openbox/translate.c
 openbox/prompt.c
 desktop/lumen-notify.py.in
+desktop/lumen-settings.py.in
+desktop/lumen_pages.py.in
+desktop/lumen_pages_keys.py.in
+desktop/lumen_pages_look.py.in
+desktop/lumen_pages_screens.py.in
+desktop/lumen_pages_system.py.in
+desktop/lumen_pages_wm.py.in
+desktop/lumen_previews.py.in
+desktop/lumen_pages_work.py.in
+desktop/lumen_ui.py.in
 desktop/lumen-start.py.in
 desktop/lumen_tray.py.in
 desktop/lumen-wallpaper.py.in
