@@ -42,7 +42,11 @@ The shelf and the menus take their colours from the theme, with text at 4.5:1 co
 
 ### Also
 
-- **Effects** (X11, picom 12): blur behind the shelf, shadows, round corners and window animations.
+- **Effects** (X11): blur behind the shelf, shadows, round corners and window animations, by `lumen-compositor`
+  (picom 12 with Lumen's changes, built with it) or a picom 12 of your own. Lumen's keeps a 75 Hz monitor beside a 60 Hz
+  one at its own pace on NVIDIA, glides dragged windows along evenly, and can make them flow like silk.
+- **A steady pointer**: `lumen-smoothmouse`, a system service, draws the pointer along the path of the mouse's reports
+  and evens out the hand's jerks, so a line drawn with the mouse comes out straight.
 - **X11 and Wayland**: one binary and one `rc.xml`. On Wayland it is a compositor with layer-shell, foreign-toplevel and
   XWayland. [See it](docs/screenshots/lumen-wayland.png).
 - **Openbox compatible**: installs `lumen-wm` with an `openbox` command and reads `~/.config/openbox` when there is no
@@ -86,7 +90,11 @@ lumen-setup
 
 It turns the shelf on with a terminal, a file manager and a browser pinned, picks Lumen-Mocha, puts the start menu on
 the Super key, and writes the autostart, the menu and picom's configuration, using only what is installed. A
-configuration of your own is left alone (`lumen-setup --force` replaces it and keeps copies).
+configuration of your own is left alone (`lumen-setup --force` replaces it and keeps copies). When Lumen was built with
+`lumen-compositor` (it is, when picom's build dependencies are there), it starts that and picom isn't needed.
+
+The steady pointer is a system service, off until you turn it on:
+`sudo systemctl enable --now lumen-smoothmouse` (the Debian package turns it on itself).
 
 By hand: set `<shelf><enabled>yes</enabled></shelf>` in `~/.config/lumen/rc.xml` (copy `/etc/xdg/openbox/rc.xml`) and run
 `lumen-wm --reconfigure`.

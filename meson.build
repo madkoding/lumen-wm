@@ -386,6 +386,30 @@ executable('gnome-panel-control',
 executable('obxprop', 'tools/obxprop/obxprop.c',
            dependencies: [glib, x11], install: true)
 
+# The pointer, steadied: it takes the mice (evdev) and gives the session a
+# virtual one (uinput), so it is a system service.
+smoothmouse_opt = get_option('smoothmouse').require(
+  host_machine.system() == 'linux' and cc.has_header('linux/uinput.h'),
+  error_message: 'lumen-smoothmouse needs Linux (evdev and uinput)')
+if smoothmouse_opt.allowed()
+  executable('lumen-smoothmouse', 'tools/lumen-smoothmouse/lumen-smoothmouse.c',
+             dependencies: cc.find_library('m'), install: true)
+  systemd = dependency('systemd', required: false)
+  unitdir = systemd.found() and prefix == '/usr' ? \
+    systemd.get_variable('systemdsystemunitdir') : prefix / 'lib' / 'systemd' / 'system'
+  configure_file(input: 'data/lumen-smoothmouse.service.in',
+                 output: 'lumen-smoothmouse.service',
+                 configuration: {'bindir': prefix / bindir},
+                 install_dir: unitdir)
+endif
+
+# The compositor: picom with Lumen's changes (subprojects/picom/LUMEN.md),
+# installed as lumen-compositor beside any picom package
+subproject('picom', required: get_option('compositor'),
+           default_options: ['exe_name=lumen-compositor', 'install_extras=false',
+                             'compton=false', 'ndebug=true', 'warning_level=1',
+                             'c_std=c11'])
+
 ## tests ##
 
 # an application with a status icon, for tests/tray/run.sh

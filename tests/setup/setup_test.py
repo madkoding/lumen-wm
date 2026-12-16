@@ -92,6 +92,29 @@ class Case(unittest.TestCase):
         self.assertEqual(ran.stderr, "")
         self.assertIn("apt install", done.stdout)
 
+    def test_lumens_own_compositor_comes_before_picom(self):
+        self.everything()
+        self.has("lumen-compositor", 'echo "v12.5 (Lumen)"')
+        done = self.run_setup()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        autostart = self.read("lumen/autostart")
+        self.assertIn("lumen-compositor -b && lumen-wm --reconfigure", autostart)
+        self.assertNotIn("picom -b", autostart)
+        self.assertIn("blur-method", self.read("picom/picom.conf"))
+        self.assertEqual(texts(self.shelf(), "opacity")[0], "65")
+
+    def test_lumens_own_compositor_needs_no_picom(self):
+        self.has("lumen-compositor", 'echo "v12.5 (Lumen)"')
+        done = self.run_setup()
+        self.assertIn("lumen-compositor -b", self.read("lumen/autostart"))
+        self.assertNotIn("picom", done.stdout.split("apt install")[-1])
+
+    def test_the_nvidia_line_is_only_an_example(self):
+        self.everything()
+        self.has("nvidia-settings")
+        self.run_setup()
+        self.assertNotIn("AllowFlipping", self.read("lumen/autostart"))
+
     def test_an_old_picom_is_left_alone(self):
         self.has("picom", 'echo "v10.2"')
         self.assertEqual(self.run_setup().returncode, 0)

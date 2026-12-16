@@ -992,6 +992,15 @@ msgstr "Desenfoque tras la barra"
 msgid "Window animations"
 msgstr "Animaciones de ventanas"
 
+msgid "Smooth window moves"
+msgstr "Movimiento suave de ventanas"
+
+msgid "A dragged window glides along evenly, a little behind the mouse"
+msgstr "La ventana arrastrada se desliza pareja, un poco detrás del ratón"
+
+msgid "Windows flow like silk when dragged"
+msgstr "Las ventanas ondean como seda al arrastrarlas"
+
 msgid "There is no compositor configuration (%s)"
 msgstr "No hay configuración del compositor (%s)"
 

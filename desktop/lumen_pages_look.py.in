@@ -1,5 +1,5 @@
 """Appearance."""
-import os, re
+import os, re, shutil
 
 from gi.repository import GLib, Gtk, Pango
 
@@ -142,6 +142,15 @@ def appearance(app, page):
                  app.slider("picom:blur-strength", int(picom.get("blur-strength", "5") or 5), 1, 20,
                             lambda v: picom.set("blur-strength", v)))
         card.row(_("Window animations"), app.switch("picom:animations", picom.animations(), picom.set_animations))
+        if shutil.which("lumen-compositor"):
+            # what only Lumen's own compositor does
+            card.row(_("Smooth window moves"),
+                     app.switch("picom:smooth-move", picom.get("smooth-move") == "true",
+                                lambda v: picom.set("smooth-move", v)),
+                     _("A dragged window glides along evenly, a little behind the mouse"))
+            card.row(_("Windows flow like silk when dragged"),
+                     app.switch("picom:wobbly-windows", picom.get("wobbly-windows") == "true",
+                                lambda v: picom.set("wobbly-windows", v)))
     else:
         card.row(_("There is no compositor configuration (%s)") % PICOM)
 

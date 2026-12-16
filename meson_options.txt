@@ -14,3 +14,7 @@ option('session', type: 'feature', value: 'auto',
        description: 'X session management (libSM/libICE)')
 option('nls', type: 'boolean', value: true,
        description: 'install translations')
+option('compositor', type: 'feature', value: 'auto',
+       description: 'lumen-compositor: picom 12 with Lumen\'s changes (subprojects/picom)')
+option('smoothmouse', type: 'feature', value: 'auto',
+       description: 'lumen-smoothmouse: steadies the mouse pointer (Linux, a systemd service)')

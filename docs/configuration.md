@@ -273,8 +273,28 @@ brings it back. Thunar's own "Set as wallpaper" only works in XFCE and GNOME: th
 
 They are the compositor's on X11: there is a [configuration for picom](../desktop/examples/picom.conf) that also
 animates opening, closing, minimising and maximising windows, and leaves out full-screen windows, games and VR. It
-needs picom 12. With it, set `<animateIconify>no</animateIconify>` inside `<theme>`, or minimising is animated twice.
-These examples are installed in `share/doc/lumen-wm/examples`.
+needs `lumen-compositor` or picom 12. With it, set `<animateIconify>no</animateIconify>` inside `<theme>`, or
+minimising is animated twice. These examples are installed in `share/doc/lumen-wm/examples`.
+
+`lumen-compositor` is picom 12 with Lumen's changes, built and installed with Lumen (the `compositor` option; it needs
+picom's build dependencies). It reads the same `~/.config/picom/picom.conf`, and adds to it:
+
+- `smooth-move = true;` and `smooth-move-time = 15;` (milliseconds): a dragged window glides along evenly, frame after
+  frame, a little behind the mouse.
+- `wobbly-windows = true;`, `wobbly-style = "curtain";` (or `"sheet"`) and `wobbly-strength = 1.0;` (0 to 3): dragged
+  windows flow like silk, hanging from their title bar, and settle flat a second after.
+
+On NVIDIA with monitors of different refresh rates it keeps pace with the fastest; add
+`nvidia-settings -a AllowFlipping=0` to the autostart too, or the driver flips them all at the first one's pace. What
+changed from picom is in [`subprojects/picom/LUMEN.md`](../subprojects/picom/LUMEN.md).
+
+### A steady pointer
+
+`lumen-smoothmouse` takes the mice and gives the session a virtual one whose pointer follows the path of the mice's
+reports, then a stabilizer evens out the hand's jerks (it trails the hand by about 30 ms; clicks bring it to the hand
+first). Being a system service, it is turned on once: `sudo systemctl enable --now lumen-smoothmouse`, and
+`systemctl stop lumen-smoothmouse` gives the mice back as they were. `--stabilize` (ms, 0 to 200) and `--smooth`
+(report intervals, 0.5 to 6) on its `ExecStart` line set how much (`systemctl edit lumen-smoothmouse`).
 
 ### Attention
 
