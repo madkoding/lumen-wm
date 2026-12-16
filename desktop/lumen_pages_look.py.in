@@ -129,7 +129,14 @@ def appearance(app, page):
     card.row(_("Keep the frame on undecorated windows"), app.cfg_switch("theme/keepBorder", True))
     card.row(_("Title bar buttons"), app.cfg_entry("theme/titleLayout", "NLIMC", 10),
              _("In order: N icon, L title, I minimize, M maximize, C close, S shade, D all desktops"))
-    card.row(_("Animate minimizing"), app.cfg_switch("theme/animateIconify", True))
+    # Minimizing is animated by one of the two: Lumen, or the compositor when its
+    # window animations are on. Both at once, the compositor animates each step
+    # of Lumen's shrinking window as a resize, then its own way to the taskbar.
+    animated = picom.exists() and picom.animations()
+    own = app.cfg_switch("theme/animateIconify", True)
+    card.row(_("Animate minimizing"), own,
+             _("Off while the compositor's window animations are on: they animate it") if animated else None)
+    own.set_sensitive(not animated or own.get_active())   # on alongside them: so it can be turned off
 
     card = Card(page, _("Effects"))
     if picom.exists():
@@ -141,7 +148,13 @@ def appearance(app, page):
         card.row(_("Blur behind the taskbar"),
                  app.slider("picom:blur-strength", int(picom.get("blur-strength", "5") or 5), 1, 20,
                             lambda v: picom.set("blur-strength", v)))
-        card.row(_("Window animations"), app.switch("picom:animations", picom.animations(), picom.set_animations))
+        def animate(on):
+            picom.set_animations(on)
+            own.set_active(not on)            # the compositor's minimizing, or Lumen's
+            own.set_sensitive(not on)
+
+        card.row(_("Window animations"), app.switch("picom:animations", picom.animations(), animate),
+                 _("Minimizing too"))
         if shutil.which("lumen-compositor"):
             # what only Lumen's own compositor does
             card.row(_("Smooth window moves"),

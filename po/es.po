@@ -992,6 +992,12 @@ msgstr "Desenfoque tras la barra"
 msgid "Window animations"
 msgstr "Animaciones de ventanas"
 
+msgid "Minimizing too"
+msgstr "También la de minimizar"
+
+msgid "Off while the compositor's window animations are on: they animate it"
+msgstr "Apagado mientras las animaciones de ventanas del compositor estén activas: ellas lo animan"
+
 msgid "Smooth window moves"
 msgstr "Movimiento suave de ventanas"
 
