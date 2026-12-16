@@ -103,6 +103,8 @@ enum win_script_output {
 	WIN_SCRIPT_CROP_HEIGHT,
 	/// How much to blend in the saved window image
 	WIN_SCRIPT_SAVED_IMAGE_BLEND,
+	/// How far the window has turned to dust and blown away, 0 to 1 (Lumen)
+	WIN_SCRIPT_DUST,
 
 	NUM_OF_WIN_SCRIPT_OUTPUTS,
 };

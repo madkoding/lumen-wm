@@ -2495,6 +2495,14 @@ static void draw_callback_impl(EV_P_ session_t *ps, int revents attr_unused) {
 				abort();
 			}
 			did_render = true;
+			// Lumen: keep a copy of what was drawn of windows that turn to
+			// dust, for when their client takes the contents away first
+			wm_stack_foreach(ps->wm, cursor) {
+				auto w = wm_ref_deref(cursor);
+				if (w != NULL) {
+					win_update_dust_snapshot(ps, w);
+				}
+			}
 			if (ps->next_render > 0) {
 				log_verbose(
 				    "Render schedule deviation: %ld us (%s) %" PRIu64

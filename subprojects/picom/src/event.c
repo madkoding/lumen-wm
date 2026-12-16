@@ -399,8 +399,34 @@ static inline void ev_configure_notify(session_t *ps, xcb_configure_notify_event
 	}
 }
 
+/// Lumen: a client window was unmapped or destroyed. If it went while its frame is
+/// mapped, it went by itself: the frame is about to go too, and that is the window
+/// being closed. (A window manager minimizing a window takes the frame away first.)
+static void ev_client_went_away(session_t *ps, struct wm_ref *cursor) {
+	auto toplevel = wm_ref_toplevel_of(ps->wm, cursor);
+	if (toplevel == NULL || toplevel == cursor || wm_ref_client_of(toplevel) != cursor) {
+		return;
+	}
+	auto w = wm_ref_deref(toplevel);
+	if (w != NULL && w->state == WSTATE_MAPPED && !w->client_withdrew) {
+		w->client_withdrew = true;
+		if (!w->closing_ms) {
+			// Unless the copy was picked when the window manager asked it to close
+			win_freeze_dust_snapshot(w);
+		}
+		log_debug("Lumen dust: client of %#010x (%s) went away, frozen copy %p",
+		          win_id(w), w->name, w->dust_frozen);
+	}
+}
+
 static inline void ev_destroy_notify(session_t *ps, xcb_destroy_notify_event_t *ev) {
 	log_debug("{ event: %#010x, id: %#010x }", ev->event, ev->window);
+	if (ev->event != ev->window) {
+		auto cursor = wm_find(ps->wm, ev->window);
+		if (cursor != NULL) {
+			ev_client_went_away(ps, cursor);
+		}
+	}
 	// If we hit an ABA problem, it is possible to get a DestroyNotify event from a
 	// parent for its child, but not from the child for itself.
 	if (ev->event != ev->window) {
@@ -479,6 +505,8 @@ static inline void ev_unmap_notify(session_t *ps, xcb_unmap_notify_event_t *ev) 
 	auto w = wm_ref_deref(cursor);
 	if (w != NULL) {
 		unmap_win_start(w);
+	} else {
+		ev_client_went_away(ps, cursor);
 	}
 }
 
@@ -621,6 +649,10 @@ static inline void ev_property_notify(session_t *ps, xcb_property_notify_event_t
 	auto toplevel = wm_ref_deref(toplevel_cursor);
 	if (toplevel) {
 		win_set_property_stale(toplevel, ev->atom);
+		if (ev->atom == ps->atoms->a_LUMEN_CLOSING && cursor == toplevel_cursor &&
+		    ev->state != XCB_PROPERTY_DELETE) {
+			win_closing(toplevel);
+		}
 	}
 
 	if (ev->atom == ps->atoms->a_NET_WM_WINDOW_OPACITY && toplevel != NULL) {
