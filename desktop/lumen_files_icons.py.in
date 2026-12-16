@@ -1,0 +1,48 @@
+"""Folder icons of the user's choosing, for lumen-files: kept where Nautilus keeps them, in GVfs's
+metadata::custom-icon, pointing to a copy of the picture, so it stays if the picture is moved or deleted."""
+import hashlib, os
+
+import gi
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf, Gio, GLib
+
+ATTRIBUTE = "metadata::custom-icon"
+
+
+def icon_path(value):
+    """The picture's file for the attribute's value; None if unset, gone or not on this computer."""
+    if not value or not value.startswith("file:"):
+        return None         # drawing must never wait for the network
+    path = Gio.File.new_for_uri(value).get_path()
+    return path if path and os.path.isfile(path) else None
+
+
+def of(uri):
+    """The custom icon's file of the folder at uri, or None."""
+    try:
+        info = Gio.File.new_for_uri(uri).query_info(ATTRIBUTE, Gio.FileQueryInfoFlags.NONE, None)
+    except GLib.Error:
+        return None
+    return icon_path(info.get_attribute_string(ATTRIBUTE))
+
+
+def set_icon(uri, source):
+    """Give the folder at uri the picture in the file source. GLib.Error if it is no picture or cannot be kept."""
+    pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_size(source, 256, 256)
+    done, data = pixbuf.save_to_bufferv("png", [], [])
+    folder = os.path.join(GLib.get_user_data_dir(), "lumen-files", "icons")
+    path = os.path.join(folder, hashlib.sha256(data).hexdigest() + ".png")
+    try:
+        os.makedirs(folder, exist_ok=True)
+        GLib.file_set_contents(path, data)
+    except OSError as e:
+        raise GLib.Error(e.strerror or str(e))
+    Gio.File.new_for_uri(uri).set_attribute_string(ATTRIBUTE, GLib.filename_to_uri(path, None),
+                                                   Gio.FileQueryInfoFlags.NONE, None)
+
+
+def clear_icon(uri):
+    """Back to the folder's usual icon."""
+    info = Gio.FileInfo()
+    info.set_attribute(ATTRIBUTE, Gio.FileAttributeType.INVALID, 0)      # unsets it
+    Gio.File.new_for_uri(uri).set_attributes_from_info(info, Gio.FileQueryInfoFlags.NONE, None)

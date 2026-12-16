@@ -1,0 +1,235 @@
+"""Thumbnails for lumen-files: the shared cache (freedesktop's thumbnail spec), filled by the thumbnailer service.
+
+Only what is drawn is asked for; loading and making a thumbnail never block the window."""
+import hashlib, os, struct
+from collections import OrderedDict
+
+import gi
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf, Gio, GLib
+
+_NAME = "org.freedesktop.thumbnails.Thumbnailer1"
+_PATH = "/org/freedesktop/thumbnails/Thumbnailer1"
+_FLAVOR = "large"
+_KEEP = 600         # thumbnails kept in memory
+_PNG = b"\x89PNG\r\n\x1a\n"
+
+
+def cache_dir():
+    """$XDG_CACHE_HOME/thumbnails/large, read each time: GLib remembers the first value it saw."""
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base, "thumbnails", _FLAVOR)
+
+
+def _text(path):
+    """The tEXt chunks of a PNG, up to its image data, as a dict; None if it is no PNG."""
+    found = {}
+    try:
+        with open(path, "rb") as f:
+            if f.read(8) != _PNG:
+                return None
+            while True:
+                head = f.read(8)
+                if len(head) < 8:
+                    return found
+                size, kind = struct.unpack(">I4s", head)
+                if kind in (b"IDAT", b"IEND") or size > 1 << 20:
+                    return found
+                data = f.read(size)
+                f.seek(4, os.SEEK_CUR)          # the CRC
+                if kind == b"tEXt" and b"\0" in data:
+                    key, value = data.split(b"\0", 1)
+                    found[key.decode("latin-1")] = value.decode("latin-1")
+    except OSError:
+        return None
+
+
+def cached_path(uri, mtime):
+    """The large thumbnail of uri in the cache, if there is one made from the file as it is now (its Thumb::MTime is
+    mtime, in whole seconds), else None."""
+    path = os.path.join(cache_dir(), hashlib.md5(uri.encode()).hexdigest() + ".png")
+    text = _text(path)
+    if not text:
+        return None
+    if "Thumb::URI" in text and text["Thumb::URI"] != uri:
+        return None
+    try:
+        return path if int(float(text["Thumb::MTime"])) == int(mtime) else None
+    except (KeyError, ValueError, OverflowError):
+        return None
+
+
+class Thumbs:
+    """Thumbnails as pixbufs; on_ready(uri) is called when one asked for and not there yet comes."""
+
+    def __init__(self, on_ready):
+        self.on_ready = on_ready
+        self._pixbufs = OrderedDict()   # uri -> (mtime, pixbuf or None)
+        self._loading = set()           # uris being read from the cache
+        self._asked = {}                # uri -> mtime, queued with the thumbnailer or waiting to be
+        self._handles = {}              # handle -> set of uris
+        self._failed = {}               # uri -> mtime the thumbnailer could not do
+        self._pending = {}              # uri -> (mtime, content type), to queue
+        self._seen = set()              # uris drawn since the last queue
+        self._held = None               # the uri the preview asked for: never dequeued
+        self._flush = 0
+        self._supported = None          # set of (scheme, type), once known
+        self._proxy = None
+        self._dead = False
+        self._skip = os.path.realpath(os.path.dirname(cache_dir()))
+        Gio.DBusProxy.new_for_bus(Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES, None, _NAME, _PATH,
+                                  _NAME, None, self._connected)
+
+    # ---- the service
+
+    def _connected(self, source, result):
+        try:
+            self._proxy = Gio.DBusProxy.new_for_bus_finish(result)
+        except GLib.Error:
+            self._dead = True
+            return
+        self._proxy.connect("g-signal", self._signal)
+        self._proxy.call("GetSupported", None, Gio.DBusCallFlags.NONE, -1, None, self._got_supported)
+
+    def _got_supported(self, proxy, result):
+        try:
+            schemes, types = proxy.call_finish(result).unpack()
+        except GLib.Error:
+            self._dead = True       # no thumbnailer: icons it is
+            self._pending.clear()
+            return
+        self._supported = set(zip(schemes, types))
+        self._schedule()
+
+    def _signal(self, proxy, sender, name, params):
+        if name == "Ready":
+            handle, uris = params.unpack()
+            for uri in uris:
+                mtime = self._asked.pop(uri, None)
+                if mtime is not None:
+                    self._pixbufs.pop(uri, None)
+                    self._load(uri, mtime)
+        elif name == "Error":
+            handle, uris, code, message = params.unpack()
+            for uri in uris:
+                mtime = self._asked.pop(uri, None)
+                if mtime is not None:
+                    self._failed[uri] = mtime
+        elif name == "Finished":
+            (handle,) = params.unpack()
+            for uri in self._handles.pop(handle, ()):
+                self._asked.pop(uri, None)      # neither ready nor failed: may be asked again
+
+    def _supports(self, uri, content_type):
+        scheme = GLib.uri_parse_scheme(uri) or ""
+        return (scheme, content_type) in self._supported
+
+    def _schedule(self):
+        if not self._flush:
+            self._flush = GLib.idle_add(self._queue, priority=GLib.PRIORITY_LOW)
+
+    def _queue(self):
+        self._flush = 0
+        if self._proxy is None or self._supported is None:
+            return False
+        # what scrolled out of sight before it was done is not wanted any more
+        for handle, uris in list(self._handles.items()):
+            waiting = {u for u in uris if u in self._asked}
+            if waiting and not waiting & self._seen and self._held not in waiting:
+                self._proxy.call("Dequeue", GLib.Variant("(u)", (handle,)), Gio.DBusCallFlags.NONE, -1, None,
+                                 None)
+                for u in waiting:
+                    self._asked.pop(u, None)
+                del self._handles[handle]
+        self._seen = set()
+        uris, types = [], []
+        for uri, (mtime, content_type) in self._pending.items():
+            if self._supports(uri, content_type):
+                uris.append(uri)
+                types.append(content_type)
+                self._asked[uri] = mtime
+            else:
+                self._failed[uri] = mtime       # not asked again until it changes
+        self._pending.clear()
+        if uris:
+            self._proxy.call("Queue", GLib.Variant("(asasssu)", (uris, types, _FLAVOR, "foreground", 0)),
+                             Gio.DBusCallFlags.NONE, -1, None, self._queued, set(uris))
+        return False
+
+    def _queued(self, proxy, result, uris):
+        try:
+            (handle,) = proxy.call_finish(result).unpack()
+        except GLib.Error:
+            for u in uris:
+                self._asked.pop(u, None)
+            return
+        self._handles[handle] = uris
+
+    # ---- the cache
+
+    def _load(self, uri, mtime):
+        path = cached_path(uri, mtime)
+        if path is None:
+            return False
+        self._loading.add(uri)
+        Gio.File.new_for_path(path).read_async(GLib.PRIORITY_LOW, None, self._opened, (uri, mtime))
+        return True
+
+    def _opened(self, f, result, key):
+        try:
+            stream = f.read_finish(result)
+        except GLib.Error:
+            self._loaded(key, None)
+            return
+        GdkPixbuf.Pixbuf.new_from_stream_async(stream, None, self._read, (key, stream))
+
+    def _read(self, source, result, data):
+        key, stream = data
+        try:
+            pixbuf = GdkPixbuf.Pixbuf.new_from_stream_finish(result)
+        except GLib.Error:
+            pixbuf = None
+        stream.close_async(GLib.PRIORITY_LOW, None, None)
+        self._loaded(key, pixbuf)
+
+    def _loaded(self, key, pixbuf):
+        uri, mtime = key
+        self._loading.discard(uri)
+        self._pixbufs[uri] = (mtime, pixbuf)
+        while len(self._pixbufs) > _KEEP:
+            self._pixbufs.popitem(last=False)
+        if pixbuf is not None:
+            self.on_ready(uri)
+
+    # ---- public
+
+    def get(self, entry):
+        """entry's thumbnail if it is at hand; if not, it is fetched or made, and on_ready says when."""
+        if entry.is_dir:
+            return None
+        uri, mtime = entry.uri, entry.mtime
+        known = self._pixbufs.get(uri)
+        if known is not None and known[0] == mtime:
+            self._pixbufs.move_to_end(uri)
+            return known[1]
+        self._seen.add(uri)
+        if uri in self._loading or uri in self._pending or self._asked.get(uri) == mtime or \
+                self._failed.get(uri) == mtime:
+            return None
+        if self._load(uri, mtime):
+            return None
+        if self._dead:
+            self._failed[uri] = mtime           # no thumbnailer to make it: the cache is not read again
+            return None
+        if uri.startswith("file://"):
+            path = Gio.File.new_for_uri(uri).get_path()
+            if path and os.path.realpath(path).startswith(self._skip + os.sep):
+                return None     # the thumbnails themselves
+        self._pending[uri] = (mtime, entry.content_type)
+        self._schedule()
+        return None
+
+    def ask(self, entry):
+        """Like get, for the preview: what it asks for is kept queued even when no longer drawn."""
+        self._held = entry.uri
+        return self.get(entry)

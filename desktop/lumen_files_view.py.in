@@ -1,0 +1,994 @@
+"""The file area of lumen-files: one drawing area that paints only what shows, with its own scrollbar.
+
+Grid and list, group heads that fold, selection by click, Ctrl, Shift and rubber band, the keyboard (what is
+typed is told, to be searched for), and dragging files out of it and into it (also from and to other programs)."""
+import gettext, itertools, os
+from datetime import datetime
+
+import gi
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango, PangoCairo
+
+import cairo
+import lumen_files_dust as dust
+from lumen_files_layout import LINE, clamp_zoom, hit, icon_size, layout, neighbor, visible
+from lumen_files_model import folder_icon
+from lumen_files_model import label   # noqa: F401 (also for those that take it from here)
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+
+# ---- the Trash, and what a drop does
+
+def _trash_dir():
+    return os.path.join(GLib.get_user_data_dir(), "Trash")
+
+
+def _trash_files_uri():
+    return Gio.File.new_for_path(os.path.join(_trash_dir(), "files")).get_uri()
+
+
+def is_trash(uri):
+    """uri is the Trash itself: trash:/// or the home Trash's folder of files."""
+    return bool(uri) and (uri in ("trash:", "trash:/", "trash:///") or uri == _trash_files_uri())
+
+
+def in_trash(uri):
+    """uri is the Trash or anything in or below it: trash: URIs, the home Trash's folders, and those of the
+    Trash of another drive (.Trash-UID or .Trash/UID at its top)."""
+    if not uri:
+        return False
+    if uri.startswith("trash:"):
+        return True
+    path = Gio.File.new_for_uri(uri).get_path()
+    if not path:
+        return False
+    top = _trash_dir()
+    if path == top or path.startswith(top + os.sep):
+        return True
+    uid = str(os.getuid())
+    parts = path.split(os.sep)
+    return any(p == ".Trash-" + uid or (p == ".Trash" and parts[i + 1:i + 2] == [uid]) for i, p in enumerate(parts))
+
+
+def _filesystem(uri, follow):
+    try:
+        info = Gio.File.new_for_uri(uri).query_info(
+            "id::filesystem", Gio.FileQueryInfoFlags.NONE if follow else Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
+            None)
+    except GLib.Error:
+        return None
+    return info.get_attribute_string("id::filesystem")
+
+
+def drop_plan(uris, folder, how, can_move):
+    """What dropping uris into folder does: 'copy', 'move', 'link', 'trash', or None (refused).
+
+    how is what the keys held ask ('copy', 'move', 'link') or 'default': moved when every one is on folder's
+    drive and moving is allowed, else copied. Dropped on the Trash, they are trashed; nothing goes below it, where
+    it would have no .trashinfo; what comes out of it is a copy, so that none is left without its file."""
+    if in_trash(folder):
+        if not is_trash(folder) or any(in_trash(u) for u in uris):
+            return None
+        return "trash"
+    if any(in_trash(u) for u in uris):
+        return "copy" if how in ("default", "copy", "move") else None
+    if how != "default":
+        return how
+    if not can_move:
+        return "copy"
+    there = _filesystem(folder, True)
+    return "move" if there is not None and all(_filesystem(u, False) == there for u in uris) else "copy"
+
+
+_HOLD, _BLINK = 3000, 50      # ms held over a folder before it opens, the last second of them blinking
+
+
+class Spring:
+    """Opens what files are held over: after 3 s, blinking during the last one."""
+
+    def __init__(self):
+        self.key, self._ids, self._light = None, [], None
+
+    def hold(self, key, light, open_):
+        """Files are over key (None: over nothing). light(on) shows the blinking; open_() opens it."""
+        if key == self.key:
+            return
+        self.cancel()
+        if key is None:
+            return
+        self.key, self._light = key, light
+        ticks = itertools.cycle((False, True))
+
+        def blink():
+            light(next(ticks))
+            return True
+
+        def start():
+            self._ids = [self._ids[1], GLib.timeout_add(_BLINK, blink)]
+            blink()
+            return False
+
+        def opened():
+            self._ids = self._ids[1:]       # this timer is done
+            self.cancel()
+            self.key = key                  # not again while still over it
+            open_()
+            return False
+        self._ids = [GLib.timeout_add(_HOLD - 1000, start), GLib.timeout_add(_HOLD, opened)]
+
+    def cancel(self):
+        for i in self._ids:
+            if GLib.main_context_default().find_source_by_id(i) is not None:
+                GLib.source_remove(i)
+        self._ids = []
+        if self._light is not None:
+            self._light(True)
+        self.key, self._light = None, None
+
+
+_GDK_ACTION = {"copy": Gdk.DragAction.COPY, "move": Gdk.DragAction.MOVE, "link": Gdk.DragAction.LINK,
+               "trash": Gdk.DragAction.MOVE}
+
+
+def _rgba(hex_colour, alpha=1.0):
+    c = Gdk.RGBA()
+    c.parse(hex_colour)
+    return c.red, c.green, c.blue, alpha
+
+
+def _size(n):
+    return GLib.format_size(n)
+
+
+def _date(t):
+    try:
+        return datetime.fromtimestamp(t).strftime("%x %H:%M")
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
+_SPECIAL = tuple((getattr(GLib.UserDirectory, "DIRECTORY_" + d), n) for d, n in (
+    ("DESKTOP", "user-desktop"), ("DOCUMENTS", "folder-documents"), ("DOWNLOAD", "folder-download"),
+    ("MUSIC", "folder-music"), ("PICTURES", "folder-pictures"), ("PUBLIC_SHARE", "folder-publicshare"),
+    ("TEMPLATES", "folder-templates"), ("VIDEOS", "folder-videos")))
+
+
+class FileView(Gtk.Box):
+    """Shows groups of entries. Tell it what with set_groups(); it says what the user does with its signals."""
+
+    __gsignals__ = {
+        "activated": (GObject.SignalFlags.RUN_LAST, None, (object,)),
+        "selection-changed": (GObject.SignalFlags.RUN_LAST, None, ()),
+        "context": (GObject.SignalFlags.RUN_LAST, None, (object, object)),
+        "group-toggled": (GObject.SignalFlags.RUN_LAST, None, (str,)),
+        "zoom": (GObject.SignalFlags.RUN_LAST, None, (int,)),
+        "preview": (GObject.SignalFlags.RUN_LAST, None, ()),
+        # a character typed, to search for; "\b" for Backspace while searching
+        "typed": (GObject.SignalFlags.RUN_LAST, None, (str,)),
+        # Escape while searching
+        "escape": (GObject.SignalFlags.RUN_LAST, None, ()),
+        # files dropped: their URIs, the folder they go into, and what to do (drop_plan: never None)
+        "dropped": (GObject.SignalFlags.RUN_LAST, None, (object, str, str)),
+    }
+
+    _ACTIONS = Gdk.DragAction.COPY | Gdk.DragAction.MOVE | Gdk.DragAction.LINK | Gdk.DragAction.ASK
+
+    def __init__(self, colours):
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL)
+        self.colours = colours
+        self.groups, self.entries, self.collapsed = [], [], set()
+        self.mode, self.zoom = "grid", 1
+        self.lay = layout([], set(), 1, "grid", 1)
+        self._width = 0
+        self._selected = set()      # URIs, so that a selection outlives a change in order
+        self._cursor = None         # URI
+        self._anchor = None         # URI where a Shift range starts
+        self._band = None           # (x0, y0, x1, y1, selection before) while dragging one, in content pixels
+        self._press = None
+        self._drag = None           # (x, y) where a press on an item may start a drag
+        self._drop = None           # URI of the folder files would be dropped into, while dragging over
+        self._spring, self._dim = Spring(), None    # the folder that blinks before opening, while off
+        self.dragging = []          # the URIs dragged from here: the folder shown may change meanwhile
+        self._dust = []             # (uri, specks, their side, when they began) of what is crumbling away
+        self._tick = 0
+        self.folder_uri = None      # the folder shown, where files dropped on no folder go
+        self._dragged = (None, None, {})    # (drag context, its URIs once known, plans by folder)
+        self._dropping = False
+        self.searching = False      # Escape and Backspace are for the search then
+        self.empty_text = None      # what an empty view says, if not that the folder is empty
+        self._place = None          # entry -> where it is, shown under or beside its name (search results)
+        self._places = {}           # URI -> place
+        self._icons = {}
+        self._labels = {}           # name -> label(name)
+        self.thumbs = None          # a Thumbs, to draw thumbnails in place of icons
+        self.drawn = None           # called after each draw, to tell where items are
+        self._thumbs = {}           # (uri, mtime, size, scale) -> surface
+        self._zoom_step = 0.0       # smooth scrolling with Ctrl, until it makes a step
+        self._index = {}            # URI -> index
+        self.adj = Gtk.Adjustment(value=0, lower=0, upper=1, step_increment=48, page_increment=400, page_size=1)
+        self.area = Gtk.DrawingArea(can_focus=True, hexpand=True, vexpand=True)
+        self.area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
+                             Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.SCROLL_MASK |
+                             Gdk.EventMask.SMOOTH_SCROLL_MASK | Gdk.EventMask.KEY_PRESS_MASK)
+        self.area.get_style_context().add_class("files")
+        self.area.connect("draw", self._draw)
+        self.area.connect("size-allocate", self._allocated)
+        self.area.connect("button-press-event", self._pressed)
+        self.area.connect("button-release-event", self._released)
+        self.area.connect("motion-notify-event", self._moved)
+        self.area.connect("scroll-event", self._scrolled)
+        self.area.connect("key-press-event", self._key)
+        self.area.connect("drag-begin", self._drag_begin)
+        self.area.connect("drag-data-get", self._drag_get)
+        self.area.connect("drag-end", lambda *_: (self._spring.cancel(), setattr(self, "dragging", [])))
+        self.connect("destroy", lambda *_: self._spring.cancel())
+        self.area.drag_dest_set(0, [], self._ACTIONS)
+        self.area.drag_dest_add_uri_targets()
+        self.area.connect("drag-motion", self._drag_motion)
+        self.area.connect("drag-leave", self._drag_leave)
+        self.area.connect("drag-drop", self._drag_drop)
+        self.area.connect("drag-data-received", self._drag_received)
+        self.adj.connect("value-changed", lambda *_: self.area.queue_draw())
+        self.bar = Gtk.Scrollbar(orientation=Gtk.Orientation.VERTICAL, adjustment=self.adj, no_show_all=True)
+        self.adj.connect("changed", lambda adj: self.bar.set_visible(adj.get_upper() > adj.get_page_size()))
+        self.pack_start(self.area, True, True, 0)
+        self.pack_start(self.bar, False, False, 0)
+        Gtk.IconTheme.get_default().connect("changed", lambda *_: (self._icons.clear(), self.area.queue_draw()))
+
+    # ---- what it shows
+
+    def reset(self):
+        """For another folder: nothing selected or typed, at the top."""
+        had = bool(self._selected)
+        self._selected, self._cursor, self._anchor, self._band, self._press = set(), None, None, None, None
+        self._labels = {}
+        self._places = {}
+        self._thumbs = {}
+        self.adj.set_value(0)
+        self.area.queue_draw()
+        if had:
+            self.emit("selection-changed")
+
+    def set_groups(self, groups, collapsed=(), mode="grid", zoom=1):
+        self.groups, self.collapsed, self.mode, self.zoom = groups, set(collapsed), mode, clamp_zoom(zoom)
+        self.entries = [e for g in groups for e in g.entries]
+        self._index = {e.uri: i for i, e in enumerate(self.entries)}
+        before = len(self._selected)
+        self._selected &= self._index.keys()
+        if self._cursor not in self._index:
+            self._cursor = None
+        self._relayout()
+        if len(self._selected) != before:
+            self.emit("selection-changed")
+
+    def _relayout(self):
+        self._width = self.area.get_allocated_width()
+        self.lay = layout(self.groups, self.collapsed, max(self._width, 1), self.mode, self.zoom)
+        page = max(self.area.get_allocated_height(), 1)
+        self.adj.configure(min(self.adj.get_value(), max(self.lay.height - page, 0)), 0, max(self.lay.height, page),
+                           48, page * 0.9, page)
+        self.area.queue_draw()
+
+    def _allocated(self, area, rect):
+        if rect.width != self._width:
+            self._relayout()
+        else:
+            page = max(rect.height, 1)
+            self.adj.configure(min(self.adj.get_value(), max(self.lay.height - page, 0)), 0,
+                               max(self.lay.height, page), 48, page * 0.9, page)
+
+    # ---- deleted files turn to dust
+
+    def snapshot(self, uris):
+        """{uri: (picture, x, y)} of those of uris that are in sight, to crumble once they are gone."""
+        if not self.get_settings().get_property("gtk-enable-animations") or not self.area.get_realized():
+            return {}
+        top = self.adj.get_value()
+        wanted, out = set(uris), {}
+        text = self.area.create_pango_layout("")
+        for b in visible(self.lay, top, top + self.area.get_allocated_height()):
+            if b.kind != "item" or self.entries[b.index].uri not in wanted:
+                continue
+            picture = cairo.ImageSurface(cairo.FORMAT_ARGB32, int(b.w), int(b.h))
+            cr = cairo.Context(picture)
+            cr.translate(-b.x, -b.y)
+            selected, self._selected = self._selected, set()    # as it is, not marked
+            try:
+                self._draw_item(cr, text, b, icon_size(self.mode, self.zoom), False)
+            finally:
+                self._selected = selected
+            out[self.entries[b.index].uri] = (picture, b.x, b.y)
+        return out
+
+    def crumble(self, shots):
+        """Turn the pictures of snapshot() into dust, where they were."""
+        if not shots:
+            return
+        step = dust.step_for(max(p.get_width() for p, _x, _y in shots.values()),
+                             max(p.get_height() for p, _x, _y in shots.values()), len(shots))
+        now = GLib.get_monotonic_time()
+        for uri, (picture, x, y) in shots.items():
+            self._dust.append((uri, dust.specks(picture, x, y, step), step, now))
+        if not self._tick:
+            self._tick = self.area.add_tick_callback(self._crumbling)
+
+    def _crumbling(self, *_):
+        now = GLib.get_monotonic_time()
+        self._dust = [d for d in self._dust if (now - d[3]) / 1e6 < dust.LASTS]
+        self.area.queue_draw()
+        if not self._dust:
+            self._tick = 0
+            return False
+        return True
+
+    # ---- selection
+
+    def selection(self):
+        """The selected entries that are shown, in order: what is in a folded group is not acted on."""
+        return [self.entries[i] for i in sorted(self._index[u] for u in self._selected) if self._shown(i)]
+
+    def shown_entries(self):
+        """The entries shown, in order: not those in folded groups."""
+        return [e for i, e in enumerate(self.entries) if self._shown(i)]
+
+    def cursor(self):
+        """The entry with the keyboard's cursor, if it is shown."""
+        i = self._index.get(self._cursor)
+        return self.entries[i] if i is not None and self._shown(i) else None
+
+    def thumb_ready(self, uri):
+        if uri in self._index:
+            self.area.queue_draw()
+
+    def label(self, entry):
+        """How entry's name is shown."""
+        text = self._labels.get(entry.name)
+        if text is None:
+            text = self._labels[entry.name] = label(entry.name)
+        return text
+
+    def set_place(self, place):
+        """place(entry) says where an entry is, shown with its name, as for search results; None: nothing."""
+        self._place, self._places = place, {}
+        self.area.queue_draw()
+
+    def place(self, entry):
+        if self._place is None:
+            return None
+        text = self._places.get(entry.uri)
+        if text is None:
+            text = self._places[entry.uri] = self._place(entry)
+        return text
+
+    def select(self, uris, scroll=True):
+        """Select those of uris that are shown, the first becoming the cursor; if none is, change nothing and
+        return False."""
+        found = [u for u in uris if u in self._index]
+        if not found:
+            return False
+        self._selected = set(found)
+        self._cursor = self._anchor = min(found, key=self._index.get)
+        if scroll:
+            self.scroll_to(self._cursor)
+        self.area.queue_draw()
+        self.emit("selection-changed")
+        return bool(found)
+
+    def select_all(self):
+        self._selected = {e.uri for i, e in enumerate(self.entries) if self._shown(i)}
+        self.area.queue_draw()
+        self.emit("selection-changed")
+
+    def describe(self):
+        """The items in sight as (uri, x, y, width, height) in the window: for scripts and tests."""
+        top = self.get_toplevel()
+        xy = self.area.translate_coordinates(top, 0, 0) if self.area.get_realized() else None
+        if xy is None:
+            return []
+        y0 = self.adj.get_value()
+        return [(self.entries[b.index].uri if b.kind == "item" else "group:" + str(b.group_id),
+                 xy[0] + b.x, xy[1] + b.y - int(y0), b.w, b.h)
+                for b in visible(self.lay, y0, y0 + self.area.get_allocated_height())]
+
+    def _shown(self, index):
+        return index in self.lay._where
+
+    def _box(self, uri):
+        i = self._index.get(uri)
+        if i is None or not self._shown(i):
+            return None
+        r, c = self.lay._where[i]
+        return self.lay.rows[r][c]
+
+    def scroll_to(self, uri):
+        b = self._box(uri)
+        if b is None:
+            return
+        top, page = self.adj.get_value(), self.adj.get_page_size()
+        if b.y < top:
+            self.adj.set_value(b.y - 8)
+        elif b.y + b.h > top + page:
+            self.adj.set_value(b.y + b.h - page + 8)
+
+    def _move_to(self, index, extend=False, keep=False):
+        uri = self.entries[index].uri
+        self._cursor = uri
+        if extend and self._anchor in self._index:
+            a, z = sorted((self._index[self._anchor], index))
+            self._selected = {self.entries[i].uri for i in range(a, z + 1) if self._shown(i)}
+        elif not keep:
+            self._selected, self._anchor = {uri}, uri
+        self.scroll_to(uri)
+        self.area.queue_draw()
+        self.emit("selection-changed")
+
+    # ---- pointer
+
+    def _at(self, event):
+        return event.x, event.y + self.adj.get_value()
+
+    def _pressed(self, area, event):
+        area.grab_focus()
+        x, y = self._at(event)
+        b = hit(self.lay, x, y)
+        ctrl = event.state & Gdk.ModifierType.CONTROL_MASK
+        shift = event.state & Gdk.ModifierType.SHIFT_MASK
+        if event.type == Gdk.EventType._2BUTTON_PRESS:
+            if b is not None and b.kind == "item" and event.button == 1 and not (ctrl or shift):
+                self.emit("activated", self.entries[b.index])
+            return True
+        if event.type != Gdk.EventType.BUTTON_PRESS:
+            return True
+        if b is not None and b.kind == "head":
+            if event.button == 1:
+                self.emit("group-toggled", b.group_id)
+            return True
+        entry = self.entries[b.index] if b is not None else None
+        self._drag = (event.x, event.y) if entry is not None and event.button == 1 else None
+        if event.button == 3:
+            if entry is not None and entry.uri not in self._selected:
+                self._move_to(b.index)
+            elif entry is None and self._selected:
+                self._selected = set()
+                self.area.queue_draw()
+                self.emit("selection-changed")
+            self.emit("context", entry, event)
+            return True
+        if event.button != 1:
+            return False
+        if entry is None:
+            before = set(self._selected) if ctrl or shift else set()
+            if not before and self._selected:
+                self._selected = set()
+                self.emit("selection-changed")
+            self._band = [x, y, x, y, before]
+            self.area.queue_draw()
+            return True
+        if shift:
+            self._move_to(b.index, extend=True)
+        elif ctrl:
+            self._selected ^= {entry.uri}
+            self._cursor = self._anchor = entry.uri
+            self.area.queue_draw()
+            self.emit("selection-changed")
+        elif entry.uri in self._selected:
+            self._cursor = entry.uri       # a click without moving selects it alone, on release
+            self._press = entry.uri
+            self.area.queue_draw()
+        else:
+            self._move_to(b.index)
+        return True
+
+    def _released(self, area, event):
+        self._drag = None
+        if self._band is not None:
+            self._band = None
+            self.area.queue_draw()
+        elif self._press is not None and event.button == 1:
+            b = hit(self.lay, *self._at(event))
+            if b is not None and b.kind == "item" and self.entries[b.index].uri == self._press:
+                self._move_to(b.index)
+        self._press = None
+        return True
+
+    def _moved(self, area, event):
+        if self._drag is not None and event.state & Gdk.ModifierType.BUTTON1_MASK:
+            x, y = self._drag
+            if area.drag_check_threshold(int(x), int(y), int(event.x), int(event.y)):
+                self._drag = self._press = None
+                if self.selection():
+                    targets = Gtk.TargetList.new([])
+                    targets.add_uri_targets(0)
+                    # copy and link too: a folder dropped on the sidebar becomes a bookmark; out of the Trash
+                    # only copied, so that it keeps what it needs to be restored
+                    actions = Gdk.DragAction.COPY if any(in_trash(e.uri) for e in self.selection()) \
+                        else self._ACTIONS
+                    area.drag_begin_with_coordinates(targets, actions, 1, event, int(x), int(y))
+            return True
+        if self._band is None:
+            return False
+        x, y = self._at(event)
+        self._band[2:4] = x, y
+        x0, x1 = sorted(self._band[0::2][:2])
+        y0, y1 = sorted((self._band[1], y))
+        inside = {self.entries[b.index].uri for b in visible(self.lay, y0, y1 + 1)
+                  if b.kind == "item" and b.x < x1 and b.x + b.w > x0 and b.y < y1 and b.y + b.h > y0}
+        chosen = self._band[4] ^ inside
+        if chosen != self._selected:
+            self._selected = chosen
+            self.emit("selection-changed")
+        # follow the pointer past the edges
+        page, top = self.adj.get_page_size(), self.adj.get_value()
+        if event.y < 0:
+            self.adj.set_value(top + event.y)
+        elif event.y > page:
+            self.adj.set_value(top + event.y - page)
+        self.area.queue_draw()
+        return True
+
+    def _scrolled(self, area, event):
+        ctrl = event.state & Gdk.ModifierType.CONTROL_MASK
+        ok, dx, dy = event.get_scroll_deltas()
+        if not ok:
+            dy = {Gdk.ScrollDirection.UP: -1, Gdk.ScrollDirection.DOWN: 1}.get(event.direction, 0)
+        if ctrl:
+            # a touchpad sends many small deltas: they add up to one step
+            if dy * self._zoom_step < 0:
+                self._zoom_step = 0.0
+            self._zoom_step += dy
+            if abs(self._zoom_step) >= 1:
+                self.emit("zoom", -1 if self._zoom_step > 0 else 1)
+                self._zoom_step = 0.0
+            return True
+        step = max(self.adj.get_page_size() ** (2 / 3), 48)
+        self.adj.set_value(min(self.adj.get_value() + dy * step, self.adj.get_upper() - self.adj.get_page_size()))
+        return True
+
+    # ---- drag and drop
+
+    def _drag_begin(self, area, context):
+        chosen = self.selection()
+        self.dragging = [e.uri for e in chosen]
+        if chosen:
+            e = chosen[0]
+            Gtk.drag_set_icon_gicon(context, Gio.content_type_get_icon(
+                "inode/directory" if e.is_dir else e.content_type), 0, 0)
+
+    def _drag_get(self, area, context, data, info, time_):
+        data.set_uris(self.dragging)
+
+    def _drop_target(self, x, y, context):
+        """The folder entry under x, y that is not being dragged itself, or None."""
+        b = hit(self.lay, x, y + self.adj.get_value())
+        if b is None or b.kind != "item":
+            return None
+        e = self.entries[b.index]
+        if not e.is_dir or (Gtk.drag_get_source_widget(context) is self.area and e.uri in self.dragging):
+            return None
+        return e
+
+    def _action(self, context):
+        """What the keys held ask for: 'link' (Ctrl+Shift), 'copy' (Ctrl), 'move' (Shift), else 'default'."""
+        state = Gdk.Keymap.get_for_display(self.get_display()).get_modifier_state()
+        ctrl, shift = state & Gdk.ModifierType.CONTROL_MASK, state & Gdk.ModifierType.SHIFT_MASK
+        return "link" if ctrl and shift else "copy" if ctrl else "move" if shift else "default"
+
+    def _sources(self, context):
+        """The URIs being dragged: from a view of this program at once, from another once asked for."""
+        src = Gtk.drag_get_source_widget(context)
+        view = src.get_parent() if src is not None else None
+        if isinstance(view, FileView):
+            return list(view.dragging)
+        c, uris, _plans = self._dragged
+        return uris if c is context else None
+
+    def _plan(self, context, x, y):
+        """(target folder entry or None, what the drop would do or None), or None while the URIs are unknown."""
+        uris = self._sources(context)
+        if uris is None:
+            return None
+        target = self._drop_target(x, y, context)
+        folder = target.uri if target is not None else self.folder_uri
+        if not uris or not folder:
+            return target, None
+        if self._dragged[0] is not context:
+            self._dragged = (context, None, {})
+        plans = self._dragged[2]
+        allowed = context.get_actions()
+        how = self._action(context)
+        if how != "default" and not allowed & _GDK_ACTION[how]:
+            how = "default"
+        key = (folder, how)
+        if key not in plans:
+            plan = drop_plan(uris, folder, how, bool(allowed & Gdk.DragAction.MOVE))
+            plans[key] = plan if plan is None or allowed & _GDK_ACTION[plan] else None
+        return target, plans[key]
+
+    def _drag_motion(self, area, context, x, y, time_):
+        got = self._plan(context, x, y)
+        if got is None:     # ask what is dragged; the drag answers in drag-data-received
+            if self._dragged[0] is not context:
+                self._dragged = (context, None, {})
+                target = area.drag_dest_find_target(context, None)
+                if target is not None and target.name() != "NONE":
+                    area.drag_get_data(context, target, time_)
+            Gdk.drag_status(context, 0, time_)
+            return True
+        target, plan = got
+        self._hold_over(target)
+        uri = target.uri if target is not None and plan is not None else None
+        if uri != self._drop:
+            self._drop = uri
+            self.area.queue_draw()
+        Gdk.drag_status(context, _GDK_ACTION[plan] if plan else 0, time_)
+        return True
+
+    def _hold_over(self, target):
+        def light(on, uri=None if target is None else target.uri):
+            self._dim = None if on else uri
+            self.area.queue_draw()
+
+        def open_(entry=target):
+            self._drop = None
+            self.emit("activated", entry)
+        self._spring.hold(None if target is None else target.uri, light, open_)
+
+    def _drag_leave(self, area, context, time_):
+        self._spring.cancel()
+        if self._drop is not None:
+            self._drop = None
+            self.area.queue_draw()
+
+    def _drag_drop(self, area, context, x, y, time_):
+        target = area.drag_dest_find_target(context, None)
+        if target is None or target.name() == "NONE":
+            return False
+        self._dropping = True
+        area.drag_get_data(context, target, time_)
+        return True
+
+    def _drag_received(self, area, context, x, y, data, info, time_):
+        uris = list(data.get_uris() or ())
+        if not self._dropping:      # only a look, while dragging over
+            if self._dragged[0] is context:
+                self._dragged = (context, uris, {})
+            return
+        self._dropping = False
+        self._dragged = (context, uris, {}) if Gtk.drag_get_source_widget(context) is None else self._dragged
+        got = self._plan(context, x, y)
+        self._drop = None
+        self.area.queue_draw()
+        target, plan = got if got is not None else (None, None)
+        folder = target.uri if target is not None else self.folder_uri
+        Gtk.drag_finish(context, bool(uris and plan), False, time_)
+        self._dragged = (None, None, {})
+        if uris and plan:
+            self.emit("dropped", uris, folder, plan)
+
+    # ---- keyboard
+
+    _ARROWS = {Gdk.KEY_Up: "up", Gdk.KEY_Down: "down", Gdk.KEY_Left: "left", Gdk.KEY_Right: "right",
+               Gdk.KEY_KP_Up: "up", Gdk.KEY_KP_Down: "down", Gdk.KEY_KP_Left: "left", Gdk.KEY_KP_Right: "right"}
+
+    def _first(self):
+        return self.lay.rows[0][0].index if self.lay.rows else None
+
+    def _key(self, area, event):
+        k = event.keyval
+        ctrl = event.state & Gdk.ModifierType.CONTROL_MASK
+        shift = event.state & Gdk.ModifierType.SHIFT_MASK
+        alt = event.state & (Gdk.ModifierType.MOD1_MASK | Gdk.ModifierType.SUPER_MASK)
+        if alt:
+            return False
+        cursor = self._index.get(self._cursor)
+        if cursor is not None and not self._shown(cursor):
+            cursor = None
+        if k in self._ARROWS:
+            if not self.lay.rows:
+                return True
+            to = self._first() if cursor is None else neighbor(self.lay, cursor, self._ARROWS[k])
+            self._move_to(to, extend=shift, keep=ctrl and not shift)
+            return True
+        if k in (Gdk.KEY_Home, Gdk.KEY_End, Gdk.KEY_Page_Up, Gdk.KEY_Page_Down) and self.lay.rows:
+            if k == Gdk.KEY_Home:
+                to = self._first()
+            elif k == Gdk.KEY_End:
+                to = self.lay.rows[-1][-1].index
+            else:
+                b = self._box(self._cursor) if cursor is not None else self.lay.rows[0][0]
+                page = self.adj.get_page_size() * (1 if k == Gdk.KEY_Page_Down else -1)
+                y = min(max(b.y + b.h // 2 + page, 0), self.lay.height - 1)
+                rows = [r for r in self.lay.rows if r[0].y <= y] if page > 0 else \
+                    [r for r in self.lay.rows if r[0].y + r[0].h >= y]
+                row = rows[-1] if page > 0 and rows else rows[0] if rows else self.lay.rows[0]
+                col = self.lay._where.get(cursor, (0, 0))[1]
+                to = row[min(col, len(row) - 1)].index
+            self._move_to(to, extend=shift, keep=ctrl and not shift)
+            return True
+        if k in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter):
+            chosen = self.selection()
+            if len(chosen) == 1:
+                self.emit("activated", chosen[0])
+            elif chosen:
+                for e in chosen:
+                    if not e.is_dir:
+                        self.emit("activated", e)
+            return True
+        if k == Gdk.KEY_space and ctrl and cursor is not None:
+            uri = self._cursor
+            self._selected ^= {uri}
+            self.area.queue_draw()
+            self.emit("selection-changed")
+            return True
+        if ctrl and k in (Gdk.KEY_a, Gdk.KEY_A):
+            self.select_all()
+            return True
+        if k == Gdk.KEY_Escape:
+            if self.searching:
+                self.emit("escape")
+                return True
+            if self._selected:
+                self._selected = set()
+                self.area.queue_draw()
+                self.emit("selection-changed")
+            return True
+        if k == Gdk.KEY_Menu or (k == Gdk.KEY_F10 and shift):
+            chosen = self.selection()
+            self.emit("context", chosen[0] if chosen else None, event)
+            return True
+        if k == Gdk.KEY_space and not ctrl:
+            self.emit("preview")
+            return True
+        if k == Gdk.KEY_BackSpace and self.searching and not ctrl:
+            self.emit("typed", "\b")
+            return True
+        char = chr(Gdk.keyval_to_unicode(k)) if Gdk.keyval_to_unicode(k) else ""
+        if char and char.isprintable() and not ctrl:
+            self.emit("typed", char)
+            return True
+        return False
+
+    # ---- drawing
+
+    def _icon(self, entry, size):
+        if entry.is_dir:
+            special = [(GLib.get_user_special_dir(d), name) for d, name in _SPECIAL]
+            kind = folder_icon(Gio.File.new_for_uri(entry.uri).get_path(), GLib.get_home_dir(), special)
+        else:
+            kind = entry.content_type
+        key = (kind, size)
+        if entry.icon:
+            custom = self._custom(entry.icon, size)
+            if custom is not None:
+                return custom
+        if key not in self._icons:
+            gicon = Gio.ThemedIcon.new_from_names([kind, "folder"]) if entry.is_dir else \
+                Gio.content_type_get_icon(kind)
+            theme = Gtk.IconTheme.get_default()
+            scale = self.area.get_scale_factor()
+            info = theme.lookup_by_gicon_for_scale(gicon, size, scale, Gtk.IconLookupFlags.FORCE_SIZE) or \
+                theme.lookup_icon_for_scale("text-x-generic", size, scale, Gtk.IconLookupFlags.FORCE_SIZE)
+            try:
+                pixbuf = info.load_icon() if info else None
+            except GLib.Error:
+                pixbuf = None
+            self._icons[key] = Gdk.cairo_surface_create_from_pixbuf(pixbuf, scale, None) if pixbuf else None
+        return self._icons[key]
+
+    def _custom(self, path, size):
+        """The user's picture at path, to fit size × size; None if it cannot be read."""
+        key = (path, size)
+        if key not in self._icons:
+            scale = self.area.get_scale_factor()
+            try:
+                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_size(path, size * scale, size * scale)
+            except GLib.Error:
+                return None
+            # in the middle of its square, as the icons are
+            square = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, size * scale, size * scale)
+            square.fill(0)
+            w, h = pixbuf.get_width(), pixbuf.get_height()
+            if not pixbuf.get_has_alpha():
+                pixbuf = pixbuf.add_alpha(False, 0, 0, 0)
+            pixbuf.copy_area(0, 0, w, h, square,
+                             (size * scale - w) // 2, (size * scale - h) // 2)
+            self._icons[key] = Gdk.cairo_surface_create_from_pixbuf(square, scale, None)
+        return self._icons[key]
+
+    def _thumb(self, entry, size):
+        """entry's thumbnail fitted in size × size, as a surface; None while there is none."""
+        if self.thumbs is None or entry.is_dir:
+            return None
+        pixbuf = self.thumbs.get(entry)
+        if pixbuf is None:
+            return None
+        scale = self.area.get_scale_factor()
+        key = (entry.uri, entry.mtime, size, scale)
+        surface = self._thumbs.get(key)
+        if surface is None:
+            w, h = pixbuf.get_width(), pixbuf.get_height()
+            f = min(size * scale / w, size * scale / h, 1.0)
+            if f < 1.0:
+                pixbuf = pixbuf.scale_simple(max(int(w * f), 1), max(int(h * f), 1), GdkPixbuf.InterpType.BILINEAR)
+            if len(self._thumbs) > 800:
+                self._thumbs.clear()
+            surface = self._thumbs[key] = Gdk.cairo_surface_create_from_pixbuf(pixbuf, scale, None)
+        return surface
+
+    def _paint_thumb(self, cr, surface, x, y, size, alpha):
+        """surface centred in the size × size square at x, y, with a hairline around it."""
+        scale = self.area.get_scale_factor()
+        w, h = surface.get_width() / scale, surface.get_height() / scale
+        x, y = round(x + (size - w) / 2), round(y + (size - h) / 2)
+        cr.set_source_surface(surface, x, y)
+        cr.paint_with_alpha(alpha)
+        cr.rectangle(x - .5, y - .5, w + 1, h + 1)
+        cr.set_source_rgba(*_rgba(self.colours["fg"], .18 * alpha))
+        cr.set_line_width(1)
+        cr.stroke()
+
+    def _draw(self, area, cr):
+        c = self.colours
+        width, height = area.get_allocated_width(), area.get_allocated_height()
+        # as the window's style says: a compositor shows what is behind, through 75 % like the start menu
+        clear = area.get_toplevel().get_style_context().has_class("translucent")
+        cr.set_source_rgba(*_rgba(c["bg"], .75 if clear else 1))
+        cr.paint()
+        top = self.adj.get_value()
+        cr.translate(0, -top)
+        text = PangoCairo.create_layout(cr)
+        text.set_font_description(area.get_style_context().get_font(Gtk.StateFlags.NORMAL))
+        head = PangoCairo.create_layout(cr)       # its markup would stay on the items' text
+        head.set_font_description(text.get_font_description())
+        focused = area.has_focus()
+        icon = icon_size(self.mode, self.zoom)
+        crumbling = {d[0] for d in self._dust}
+        for b in visible(self.lay, top, top + height):
+            if b.kind == "item" and self.entries[b.index].uri in crumbling:
+                continue        # its dust is drawn instead, until the listing drops it
+            if b.kind == "head":
+                self._draw_head(cr, head, b)
+            else:
+                self._draw_item(cr, text, b, icon, focused)
+        now = GLib.get_monotonic_time()
+        for _uri, grains, step, began in self._dust:
+            dust.paint(cr, grains, step, (now - began) / 1e6)
+        if self._band is not None:
+            x0, x1 = sorted(self._band[0::2][:2])
+            y0, y1 = sorted(self._band[1::2][:2])
+            cr.rectangle(x0 + .5, y0 + .5, x1 - x0, y1 - y0)
+            cr.set_source_rgba(*_rgba(c["accent"], .18))
+            cr.fill_preserve()
+            cr.set_source_rgba(*_rgba(c["accent"], .8))
+            cr.set_line_width(1)
+            cr.stroke()
+        if not self.entries and not self._dust:
+            cr.identity_matrix()
+            text.set_width(-1)
+            text.set_height(-1)
+            text.set_alignment(Pango.Alignment.CENTER)
+            text.set_text(self.empty_text or _("This folder is empty"), -1)
+            tw, th = text.get_pixel_size()
+            cr.move_to((width - tw) / 2, height / 3)
+            cr.set_source_rgba(*_rgba(c["fg"], .5))
+            PangoCairo.show_layout(cr, text)
+        if self.drawn is not None:
+            self.drawn()
+        return True
+
+    def _draw_head(self, cr, text, b):
+        c = self.colours
+        folded = b.group_id in self.collapsed
+        g = next((g for g in self.groups if g.id == b.group_id), None)
+        cr.set_source_rgba(*_rgba(c["fg"], .7))
+        # a triangle: pointing right when folded
+        x, y = b.x + 8, b.y + b.h / 2 + 2
+        if folded:
+            cr.move_to(x, y - 5); cr.line_to(x + 5, y); cr.line_to(x, y + 5)
+        else:
+            cr.move_to(x - 1, y - 3); cr.line_to(x + 9, y - 3); cr.line_to(x + 4, y + 2)
+        cr.close_path()
+        cr.fill()
+        text.set_width(-1)
+        text.set_height(-1)
+        text.set_ellipsize(Pango.EllipsizeMode.NONE)
+        text.set_alignment(Pango.Alignment.LEFT)
+        text.set_markup("<b>%s</b>  <span alpha='60%%'>%d</span>" % (
+            GLib.markup_escape_text(g.title if g else ""), len(g.entries) if g else 0), -1)
+        tw, th = text.get_pixel_size()
+        cr.move_to(b.x + 24, y - 2 - th / 2)
+        PangoCairo.show_layout(cr, text)
+        cr.set_source_rgba(*_rgba(c["fg"], .12))
+        cr.rectangle(b.x + 24 + tw + 12, round(y - 2), max(b.w - tw - 36, 0), 1)
+        cr.fill()
+
+    def _draw_item(self, cr, text, b, icon, focused):
+        c = self.colours
+        e = self.entries[b.index]
+        chosen = e.uri in self._selected
+        if chosen:
+            self._round(cr, b.x, b.y, b.w, b.h, 8)
+            cr.set_source_rgba(*_rgba(c["accent"], 1 if focused else .55))
+            cr.fill()
+        if (e.uri == self._drop or e.uri == self._spring.key) and e.uri != self._dim:
+            self._round(cr, b.x + 1, b.y + 1, b.w - 2, b.h - 2, 8)
+            cr.set_source_rgba(*_rgba(c["accent"], 1))
+            cr.set_line_width(2)
+            cr.stroke()
+        if focused and e.uri == self._cursor:
+            self._round(cr, b.x + .5, b.y + .5, b.w - 1, b.h - 1, 8)
+            cr.set_source_rgba(*_rgba(c["on"] if chosen else c["accent"], .9))
+            cr.set_line_width(1)
+            cr.stroke()
+        thumb = self._thumb(e, icon)
+        surface = None if thumb else self._icon(e, icon)
+        alpha = .6 if e.hidden else 1
+        fg = _rgba(c["on"] if chosen else c["fg"], .6 if e.hidden and not chosen else 1)
+        text.set_text(self.label(e), -1)
+        place = self.place(e)
+        dim = fg[:3] + (fg[3] * .7,)
+        if self.mode == "grid":
+            if thumb:
+                self._paint_thumb(cr, thumb, b.x + (b.w - icon) / 2, b.y + 6, icon, alpha)
+            elif surface:
+                cr.set_source_surface(surface, b.x + (b.w - icon) / 2, b.y + 6)
+                cr.paint_with_alpha(alpha)
+            text.set_width((b.w - 8) * Pango.SCALE)
+            text.set_height(-1 if place is not None else -2)     # a line for the name, one for where it is
+            text.set_wrap(Pango.WrapMode.WORD_CHAR)
+            text.set_ellipsize(Pango.EllipsizeMode.MIDDLE if place is not None else Pango.EllipsizeMode.END)
+            text.set_alignment(Pango.Alignment.CENTER)
+            cr.move_to(b.x + 4, b.y + icon + 12)
+            cr.set_source_rgba(*fg)
+            PangoCairo.show_layout(cr, text)
+            if place is not None:
+                text.set_text(place, -1)
+                text.set_ellipsize(Pango.EllipsizeMode.START)
+                cr.move_to(b.x + 4, b.y + icon + 12 + LINE)
+                cr.set_source_rgba(*dim)
+                PangoCairo.show_layout(cr, text)
+            return
+        if thumb:
+            self._paint_thumb(cr, thumb, b.x + 8, b.y + (b.h - icon) / 2, icon, alpha)
+        elif surface:
+            cr.set_source_surface(surface, b.x + 8, b.y + (b.h - icon) / 2)
+            cr.paint_with_alpha(alpha)
+        size_w, date_w = 110, 160
+        name_w = max(b.w - icon - 24 - size_w - date_w, 40)
+        place_w = name_w * 2 // 5 if place is not None else 0     # where it is, after its name
+        text.set_width((name_w - place_w) * Pango.SCALE)
+        text.set_height(-1)
+        text.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        text.set_alignment(Pango.Alignment.LEFT)
+        y = b.y + (b.h - LINE) / 2
+        cr.set_source_rgba(*fg)
+        cr.move_to(b.x + icon + 16, y)
+        PangoCairo.show_layout(cr, text)
+        cr.set_source_rgba(*dim)
+        if place is not None:
+            text.set_width((place_w - 8) * Pango.SCALE)
+            text.set_ellipsize(Pango.EllipsizeMode.START)
+            text.set_text(place, -1)
+            cr.move_to(b.x + icon + 16 + name_w - place_w + 8, y)
+            PangoCairo.show_layout(cr, text)
+        for x, w, value, align in ((b.x + b.w - date_w - size_w, size_w - 16,
+                                    "" if e.is_dir else _size(e.size), Pango.Alignment.RIGHT),
+                                   (b.x + b.w - date_w, date_w - 8, _date(e.mtime), Pango.Alignment.LEFT)):
+            text.set_width(w * Pango.SCALE)
+            text.set_ellipsize(Pango.EllipsizeMode.END)
+            text.set_alignment(align)
+            text.set_text(value, -1)
+            cr.move_to(x, y)
+            PangoCairo.show_layout(cr, text)
+
+    @staticmethod
+    def _round(cr, x, y, w, h, r):
+        cr.new_sub_path()
+        cr.arc(x + w - r, y + r, r, -1.5708, 0)
+        cr.arc(x + w - r, y + h - r, r, 0, 1.5708)
+        cr.arc(x + r, y + h - r, r, 1.5708, 3.1416)
+        cr.arc(x + r, y + r, r, 3.1416, 4.7124)
+        cr.close_path()

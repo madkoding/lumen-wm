@@ -1,0 +1,167 @@
+#!/usr/bin/python3 -I
+"""lumen-files [--new-window] [URI|PATH...] | --set-default | --unset-default: Lumen's file manager.
+
+Each folder opens in a tab of the window there is, or of a new one with --new-window; a file opens its folder with
+it selected. --set-default makes it this user's file manager, for folders and for "show in folder"
+(org.freedesktop.FileManager1), and --unset-default puts back the one there was. --service is how D-Bus starts it.
+Needs Python's GObject introspection and GTK 3."""
+import gettext, locale, os, sys
+
+sys.path.insert(0, "@pkgdatadir@")
+if __name__ == "__main__" and sys.argv[1:] in (["--set-default"], ["--unset-default"]):
+    # before GTK, which would make folders in a HOME that these may refuse
+    from lumen_files_dbus import command
+    sys.exit(command(sys.argv[1]))
+
+os.environ.setdefault("GTK_OVERLAY_SCROLLING", "1")
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Gdk, Gio, GLib, Gtk
+
+from lumen_theme import theme
+from lumen_files_dbus import Default, FileManager1, folders_to_show, items_to_show
+from lumen_files_dialogs import Jobs, Properties
+from lumen_files_model import Prefs
+from lumen_files_window import CSS, Window
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+
+ACCELS = {"win.back": ["<Alt>Left", "Back"], "win.forward": ["<Alt>Right", "Forward"], "win.up": ["<Alt>Up"],
+          "win.home": ["<Alt>Home"], "win.reload": ["F5", "<Control>r"], "win.edit-location": ["<Control>l"],
+          "win.new-tab": ["<Control>t"], "win.bookmark": ["<Control>d"], "win.close-tab": ["<Control>w"],
+          "win.next-tab": ["<Control>Page_Down"], "win.previous-tab": ["<Control>Page_Up"],
+          "win.show-hidden": ["<Control>h"], "win.mode::list": ["<Control>1"], "win.mode::grid": ["<Control>2"],
+          "win.zoom-in": ["<Control>plus", "<Control>equal", "<Control>KP_Add"],
+          "win.zoom-out": ["<Control>minus", "<Control>KP_Subtract"], "win.zoom-normal": ["<Control>0"],
+          "win.copy": ["<Control>c"], "win.cut": ["<Control>x"], "win.paste": ["<Control>v"], "win.rename": ["F2"],
+          "win.new-folder": ["<Control><Shift>n"], "win.trash": ["Delete", "KP_Delete"],
+          "win.delete": ["<Shift>Delete", "<Shift>KP_Delete"], "win.undo": ["<Control>z"],
+          "win.redo": ["<Control><Shift>z", "<Control>y"],
+          "win.properties": ["<Control>i", "<Alt>Return"], "win.link": ["<Control>m"], "win.open": ["<Control>o"],
+          "win.find": ["<Control>f"],
+          "app.new-window": ["<Control>n"], "app.quit": ["<Control>q"]}
+
+
+class Files(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.lumen.Files", flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        self.colours = theme()
+        css = Gtk.CssProvider()
+        css.load_from_data((CSS % self.colours).encode())
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, 900)
+        self.prefs = Prefs()
+        self.jobs = Jobs(self)
+        for name, callback in (("new-window", lambda *_: self.window().open(self.home())),
+                               ("quit", lambda *_: self._quit())):
+            a = Gio.SimpleAction.new(name, None)
+            a.connect("activate", callback)
+            self.add_action(a)
+        for action, keys in ACCELS.items():
+            self.set_accels_for_action(action, keys)
+        connection = self.get_dbus_connection()
+        self.fm1 = FileManager1(connection, self.show) if connection is not None else None
+        if self.fm1 is not None and Default.from_env().is_set():
+            self.fm1.own()
+
+    def _quit(self):
+        """Ctrl+Q: the windows close; operations running finish first, and then the program ends, files on the
+        clipboard or not."""
+        self.jobs.let_go_of_clipboard()
+        if self.jobs.running:
+            for w in list(self.get_windows()):
+                w.destroy()
+        else:
+            self.quit()
+
+    def do_shutdown(self):
+        self.jobs.shutdown()        # nothing should run now; if anything does, it stops cleanly
+        Gtk.Application.do_shutdown(self)
+
+    @staticmethod
+    def home():
+        return Gio.File.new_for_path(GLib.get_home_dir()).get_uri()
+
+    def window(self):
+        w = Window(self, self.prefs, self.colours)
+        w.show()
+        return w
+
+    def show(self, method, uris, startup_id=None):
+        """org.freedesktop.FileManager1: ShowFolders opens each folder in a tab, ShowItems each item's folder with
+        them selected, ShowItemProperties that and their properties; in the window there is, or a new one."""
+        if method == "ShowFolders":
+            groups = [(u, ()) for u in folders_to_show(uris)]
+        else:
+            groups = items_to_show(uris)
+        if not groups:
+            return
+        windows = [w for w in self.get_windows() if isinstance(w, Window)]
+        w = windows[0] if windows else self.window()
+        for i, (folder, items) in enumerate(groups):
+            w.open(folder, select=list(items), new_tab=bool(windows) or i > 0)
+        if startup_id:
+            w.set_startup_id(startup_id)
+        w.present()
+        if method == "ShowItemProperties":
+            Properties(w, [u for _folder, items in groups for u in items])
+
+    def _service(self):
+        """Started by D-Bus for FileManager1: stay a while for the call to come, with no window."""
+        self.hold()
+        GLib.timeout_add_seconds(30, lambda: self.release() and False)
+
+    def do_command_line(self, line):
+        args = line.get_arguments()[1:]
+        new_window, files, options = False, [], True
+        if args == ["--service"]:
+            if self.fm1 is not None:
+                self.fm1.own()
+            if not self.get_windows():
+                self._service()
+            return 0
+        for a in args:
+            if options and a == "--":
+                options = False
+            elif options and a == "--new-window":
+                new_window = True
+            elif options and a in ("-h", "--help"):
+                line.print_literal(__doc__.split("\n", 1)[0] + "\n")
+                return 0
+            elif options and a.startswith("-") and a != "-":
+                line.printerr_literal(_("lumen-files: unknown option %s") % a + "\n")
+                return 2
+            else:
+                files.append(line.create_file_for_arg(a).get_uri())
+        windows = [w for w in self.get_windows() if isinstance(w, Window)]
+        if not files and windows and not new_window:
+            windows[0].present()
+            return 0
+        if new_window or not windows:
+            w, files = self.window(), files or [self.home()]
+            w.open(files[0])
+            files = files[1:]
+        else:
+            w = windows[0]
+        for uri in files:
+            w.open(uri, new_tab=True)
+        w.present()
+        return 0
+
+
+def main():
+    try:
+        locale.setlocale(locale.LC_ALL, "")      # so that names sort as the user's language does
+    except locale.Error:
+        pass
+    GLib.set_prgname("lumen-files")
+    GLib.set_application_name(_("Files"))
+    return Files().run(sys.argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

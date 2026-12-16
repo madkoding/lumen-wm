@@ -34,6 +34,12 @@ Bluetooth, power, notifications, startup and more. It edits your `rc.xml` in pla
 | ![Appearance: a live preview and the themes to choose from](docs/screenshots/settings-appearance.jpg) | ![Displays and wallpaper: drag the monitors, choose a picture for each or one across all](docs/screenshots/settings-displays.jpg) |
 | ![The shelf: opacity, font, icons and what it shows](docs/screenshots/settings-taskbar.jpg) | ![Keyboard shortcuts](docs/screenshots/settings-shortcuts.jpg) |
 
+### Files
+
+`lumen-files` is Lumen's file manager: an icon sidebar, a breadcrumb, groups, previews on the space bar, tabs and undo,
+folders that open when files are held over them, and your own picture on any folder. `lumen-files --set-default` makes
+it yours for folders and for "show in folder"; [more about it](docs/configuration.md).
+
 ### Themes
 
 Six themes of its own (Amber, Forest, Mocha, Nord, Paper, Tokyo), and every Openbox theme works.

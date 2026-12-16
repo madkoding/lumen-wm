@@ -1,0 +1,230 @@
+"""Finding files by name in a folder and in every folder below it, for lumen-files (no GTK).
+
+The folders are walked in a thread of their own, so that the window keeps answering however many there are; what
+is found comes back to the main loop in batches, up to a limit. Links are never followed: a link that leads back up
+ends there. Other file systems mounted below the folder are not entered: a drive that hangs does not hang the
+search, and /proc and the like are not searched from /."""
+import collections, os, re, threading, time, unicodedata
+
+from gi.repository import Gio, GLib
+
+from lumen_files_list import _ATTRIBUTES, _entry
+from lumen_files_model import Entry, label
+
+_BATCH = 200        # entries told at once, at most
+_EVERY = 0.15       # seconds that what was found waits to be told, at most
+_WALK = "standard::name,standard::type,standard::is-symlink"
+
+
+def fold(text):
+    """text as it is compared: shown as label() shows it, without case or accents."""
+    text = unicodedata.normalize("NFKD", label(text).casefold())
+    return "".join(c for c in text if not unicodedata.combining(c))
+
+
+def _names(raw):
+    """A name's bytes as text to compare: as shown, and, if they are not UTF-8, also as Latin-1, which they
+    most likely are: what the user reads as "café" is found by typing it."""
+    try:
+        return (fold(raw.decode("utf-8")),)
+    except UnicodeDecodeError:
+        return fold(os.fsdecode(raw)), fold(raw.decode("latin-1"))
+
+
+def matches(name, text):
+    """Whether name holds text, whatever their case and accents."""
+    want = fold(text)
+    return bool(want.strip()) and any(want in n for n in _names(os.fsencode(label_safe(name))))
+
+
+def label_safe(name):
+    """name with any surrogate no byte could have made replaced, so that it has bytes."""
+    try:
+        os.fsencode(name)
+        return name
+    except UnicodeEncodeError:
+        return label(name)
+
+
+def folder_label(uri, root_uri):
+    """Where the file at uri is, to tell it from others of the same name: its folder below root_uri, or the name of
+    root_uri if it is right there; without a root (or outside it), its folder's path, with ~ for the home folder."""
+    parent = Gio.File.new_for_uri(uri).get_parent()
+    if parent is None:
+        return ""
+    if root_uri is not None:
+        root = Gio.File.new_for_uri(root_uri)
+        if parent.equal(root):
+            return label(root.get_basename() or root.get_uri())
+        rel = root.get_relative_path(parent)
+        if rel is not None:
+            return label(rel)
+    path = parent.get_path()
+    if path is None:
+        return label(parent.get_parse_name())
+    home = GLib.get_home_dir().rstrip(os.sep)
+    if path == home:
+        return "~"
+    if path.startswith(home + os.sep):
+        return label("~" + path[len(home):])
+    return label(path)
+
+
+def mount_points():
+    """The folders where a file system is mounted, as bytes; None if the system does not say."""
+    try:
+        with open("/proc/self/mountinfo", "rb") as f:
+            text = f.read()
+    except OSError:
+        return None
+    points = set()
+    for line in text.split(b"\n"):
+        fields = line.split(b" ")
+        if len(fields) > 4:
+            points.add(re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m.group(1), 8)]), fields[4]))
+    return points
+
+
+class _Full(Exception):
+    pass
+
+
+def search(root_uri, text, hidden, on_batch, on_done, cancellable, limit=None, on_full=None):
+    """Look for names holding text in root_uri and below it; hidden files and folders only if hidden.
+
+    on_batch(entries) as they are found and on_done() at the end, in the main loop; nothing more once cancellable
+    is cancelled (from the main loop). With a limit, no more than limit entries come: if there were more, the search
+    stops there and on_full() comes before on_done()."""
+    want = fold(text)
+
+    def later(callback, *args):
+        def call():
+            if not cancellable.is_cancelled():
+                callback(*args)
+            return False
+        GLib.idle_add(call, priority=GLib.PRIORITY_DEFAULT_IDLE)
+
+    if not want.strip():
+        later(on_done)
+        return
+    root = Gio.File.new_for_uri(root_uri)
+    threading.Thread(target=_search, args=(root, want, hidden, on_batch, on_done, cancellable, later, limit,
+                                           on_full), daemon=True, name="lumen-files search").start()
+
+
+def _search(root, want, hidden, on_batch, on_done, cancellable, later, limit, on_full):
+    pending, told, count = [], time.monotonic(), 0
+
+    def found(f, mount=False):
+        """f matches; if it is where another file system is mounted, it is not asked about: it may hang."""
+        nonlocal told, count
+        if mount:
+            name = f.get_basename()
+            entry = Entry(uri=f.get_uri(), name=name, is_dir=True, size=0, mtime=0, created=None,
+                          content_type="inode/directory", hidden=name.startswith("."), is_link=False)
+        else:
+            try:
+                entry = _entry(f, f.query_info(_ATTRIBUTES, Gio.FileQueryInfoFlags.NONE, cancellable))
+            except GLib.Error:
+                return      # gone meanwhile, or cannot be looked at
+        if entry.hidden and not hidden:
+            return
+        if limit is not None and count >= limit:
+            raise _Full()
+        count += 1
+        pending.append(entry)
+        if len(pending) >= _BATCH or time.monotonic() - told >= _EVERY:
+            flush()
+
+    def flush():
+        nonlocal pending, told
+        if pending:
+            later(on_batch, pending)
+            pending, told = [], time.monotonic()
+
+    full = False
+    try:
+        path = root.get_path()
+        if path is not None:
+            # what was found is told before each folder is read: one may take long
+            _walk_local(os.fsencode(path), want, hidden, found, cancellable, flush)
+        else:
+            _walk_gio(root, want, hidden, found, cancellable)
+    except _Full:
+        full = True
+    finally:
+        if not cancellable.is_cancelled():
+            flush()
+            if full and on_full is not None:
+                later(on_full)
+            later(on_done)
+
+
+def _walk_local(top, want, hidden, found, cancellable, tick):
+    """Folders below top, nearest first, by their bytes: whatever their names are."""
+    mounts = mount_points()
+    try:
+        device = os.stat(top).st_dev if mounts is None else None
+    except OSError:
+        return
+    # the mounts are where the folders really are: top may be reached through a link (nothing below it is)
+    real = os.path.realpath(top)
+
+    def elsewhere(d):
+        """d is where another file system is mounted; the mount itself is not asked, if it can be helped."""
+        if mounts is not None:
+            return real + d.path[len(top):] in mounts
+        try:
+            return d.stat(follow_symlinks=False).st_dev != device
+        except OSError:
+            return True
+
+    folders = collections.deque([top])
+    while folders:
+        if cancellable.is_cancelled():
+            return
+        tick()
+        folder = folders.popleft()
+        try:
+            it = os.scandir(folder)
+        except OSError:
+            continue        # cannot be read: passed over
+        with it:
+            for d in it:
+                if cancellable.is_cancelled():
+                    return
+                if not hidden and d.name.startswith(b"."):
+                    continue
+                try:
+                    is_dir = d.is_dir(follow_symlinks=False)
+                except OSError:
+                    is_dir = False
+                mount = is_dir and elsewhere(d)
+                if any(want in n for n in _names(d.name)):
+                    found(Gio.File.new_for_path(d.path), mount)
+                if is_dir and not mount:
+                    folders.append(d.path)
+        time.sleep(0)       # let the main loop have its turn
+
+
+def _walk_gio(top, want, hidden, found, cancellable):
+    """The same for places without a path, such as trash:/// under GVfs."""
+    folders = collections.deque([top])
+    while folders:
+        if cancellable.is_cancelled():
+            return
+        folder = folders.popleft()
+        try:
+            infos = folder.enumerate_children(_WALK, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, cancellable)
+            for info in infos:
+                name = info.get_name()
+                if not hidden and name.startswith("."):
+                    continue
+                child = folder.get_child(name)
+                if any(want in n for n in _names(os.fsencode(label_safe(name)))):
+                    found(child)
+                if info.get_file_type() == Gio.FileType.DIRECTORY and not info.get_is_symlink():
+                    folders.append(child)
+            infos.close(None)
+        except GLib.Error:
+            continue

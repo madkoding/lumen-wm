@@ -1,0 +1,657 @@
+"""The space-bar preview of lumen-files: a window over the files that shows one at a time.
+
+Images fit the window and zoom, animated ones move; videos play in mpv inside it; a text shows its start; a PDF its
+large thumbnail; anything else its icon and what is known of it."""
+import gettext, json, os, signal, socket, threading
+from datetime import datetime
+
+import cairo
+
+import gi
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
+
+try:
+    gi.require_version("GdkX11", "3.0")
+    from gi.repository import GdkX11
+except (ImportError, ValueError):
+    GdkX11 = None
+
+from lumen_files_view import label
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+
+TEXT_BYTES = 64 * 1024
+_ZOOM_STEP = 1.25
+
+
+IPC_FD = 3          # the fd mpv's end of the control socket has in mpv
+CAIRO_MAX = 32767   # cairo's largest image side
+
+
+def mpv_command(path, xid, fd=IPC_FD):
+    """mpv playing path inside the X window xid, taking commands on the socket that is its file descriptor fd
+    (one end of a socketpair: mpv quits when the other end closes, so it never outlives lumen-files, and no socket
+    is left in the file system).
+
+    The user's mpv.conf, scripts and key bindings are left out (--no-config, --load-scripts=no): an OSC or a script
+    made for a window of its own would cover or steal the preview. Nothing but the file itself is opened: no
+    playlist or EDL references (--access-references=no), no youtube-dl (--ytdl=no), so a file that only calls
+    itself a video cannot make mpv fetch a URL. Clicks reach the preview (--input-cursor=no), which pauses over
+    the socket. Decoding uses the graphics card when that is known to be safe (--hwdec=auto-safe)."""
+    return ["mpv", "--no-config", "--load-scripts=no", "--ytdl=no", "--access-references=no", "--no-terminal",
+            "--wid=%d" % xid, "--keep-open=yes", "--input-ipc-client=fd://%d" % fd, "--input-cursor=no",
+            "--input-default-bindings=no", "--input-vo-keyboard=no", "--osc=no", "--osd-level=0",
+            "--hwdec=auto-safe", "--background-color=#000000", "--", path]
+
+
+def mpv_argv(path, xid, fd=IPC_FD):
+    """mpv_command as the bytes it is run with: a name that is not UTF-8 reaches mpv as the bytes it has."""
+    return [os.fsencode(a) for a in mpv_command(path, xid, fd)]
+
+
+def kind_of(entry):
+    """How entry is previewed: image, video, text, thumbnail or info."""
+    if entry.is_dir:
+        return "info"
+    t = entry.content_type or ""
+    if t.startswith("image/") and _pixbuf_reads(t):
+        return "image"
+    if t.startswith("video/"):
+        return "video"
+    if Gio.content_type_is_a(t, "text/plain"):
+        return "text"
+    if t == "application/pdf":
+        return "thumbnail"
+    return "info"
+
+
+def _pixbuf_reads(content_type):
+    for f in GdkPixbuf.Pixbuf.get_formats():
+        if content_type in f.get_mime_types():
+            return True
+    return False
+
+
+def _path(entry):
+    return Gio.File.new_for_uri(entry.uri).get_path()
+
+
+def _scaled(pixbuf, w, h, done):
+    """pixbuf scaled to w × h in a thread of its own (GdkPixbuf lets go of Python's lock); done(result) then
+    runs in the main loop."""
+    def work():
+        result = pixbuf.scale_simple(w, h, GdkPixbuf.InterpType.BILINEAR)
+        GLib.idle_add(lambda: (done(result), False)[1])
+    threading.Thread(target=work, daemon=True).start()
+
+
+class _Image(Gtk.ScrolledWindow):
+    """A picture that fits the room it has, or is zoomed; an animated one moves.
+
+    A still picture is painted from a copy scaled, in another thread, to the size it is shown at, whenever that
+    is smaller than the picture: a photo of 100 megapixels costs one scaling, not one at each paint. Only zoomed
+    to 100 % or more is it painted from the full picture, and then only the part in sight."""
+
+    def __init__(self, colours):
+        super().__init__(hexpand=True, vexpand=True)
+        self.colours = colours
+        self.zoom = None            # None: fit
+        self.pixbuf = None
+        self._full = None           # the whole picture as a surface, made when first needed
+        self._small = None          # (surface, scale) of a scaled copy
+        self._scaling = None        # the scale being made
+        self._animated = False
+        self._iter, self._timer = None, 0
+        self.area = Gtk.DrawingArea()
+        self.area.connect("draw", self._draw)
+        self.add(self.area)
+        self.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
+        self.connect("scroll-event", self._scrolled)
+        self.connect("destroy", lambda *_: self._stop())
+
+    @staticmethod
+    def fits_cairo(animation):
+        return max(animation.get_width(), animation.get_height()) <= CAIRO_MAX
+
+    def set_animation(self, animation):
+        self._stop()
+        if animation.is_static_image():
+            pixbuf = animation.get_static_image()
+            self._animated = False
+            self._show(pixbuf.apply_embedded_orientation() or pixbuf)
+            return
+        self._animated = True
+        self._iter = animation.get_iter(None)
+        self._show(self._iter.get_pixbuf())
+        self._next()
+
+    def _next(self):
+        delay = self._iter.get_delay_time()
+        if delay >= 0:
+            self._timer = GLib.timeout_add(max(delay, 20), self._advance)
+
+    def _advance(self):
+        self._timer = 0
+        if self._iter.advance(None):
+            self._show(self._iter.get_pixbuf())
+        self._next()
+        return False
+
+    def _stop(self):
+        if self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = 0
+
+    def _show(self, pixbuf):
+        self.pixbuf = pixbuf
+        self._full = Gdk.cairo_surface_create_from_pixbuf(pixbuf, 1, None) if self._animated else None
+        if not self._animated:
+            self._small = None
+        self._resize()
+        self.area.queue_draw()
+
+    def _fit(self):
+        w, h = self.get_allocated_width(), self.get_allocated_height()
+        return min(w / self.pixbuf.get_width(), h / self.pixbuf.get_height(), 1.0) if self.pixbuf else 1.0
+
+    def scale(self):
+        return self._fit() if self.zoom is None else self.zoom
+
+    def _resize(self):
+        if self.pixbuf is None or self.zoom is None:
+            self.area.set_size_request(-1, -1)
+        else:
+            self.area.set_size_request(int(self.pixbuf.get_width() * self.zoom),
+                                       int(self.pixbuf.get_height() * self.zoom))
+
+    def set_zoom(self, zoom):
+        if self.pixbuf is None:
+            return
+        self.zoom = None if zoom is None else min(max(zoom, 0.02), 32.0)
+        if self.zoom is not None:
+            # no side larger than cairo can take
+            self.zoom = min(self.zoom, CAIRO_MAX / max(self.pixbuf.get_width(), self.pixbuf.get_height()))
+        self._resize()
+        self.area.queue_draw()
+
+    def step(self, direction):
+        self.set_zoom(self.scale() * (_ZOOM_STEP if direction > 0 else 1 / _ZOOM_STEP))
+
+    def _scrolled(self, widget, event):
+        if not event.state & Gdk.ModifierType.CONTROL_MASK:
+            return False
+        ok, dx, dy = event.get_scroll_deltas()
+        if not ok:
+            dy = {Gdk.ScrollDirection.UP: -1, Gdk.ScrollDirection.DOWN: 1}.get(event.direction, 0)
+        if dy:
+            self.step(-1 if dy > 0 else 1)
+        return True
+
+    def _size_at(self, s):
+        return max(int(self.pixbuf.get_width() * s), 1), max(int(self.pixbuf.get_height() * s), 1)
+
+    def _want(self, s):
+        """A copy scaled by s, unless it is being made: one at a time, the latest wish next."""
+        if self._scaling is not None:
+            self._scaling = s
+            return
+        self._scaling = s
+        pixbuf = self.pixbuf
+        w, h = self._size_at(s)
+
+        def done(result):
+            wanted, self._scaling = self._scaling, None
+            if pixbuf is not self.pixbuf or self.get_window() is None:
+                return
+            if result is not None:
+                self._small = (Gdk.cairo_surface_create_from_pixbuf(result, 1, None), s)
+                self.area.queue_draw()
+            if wanted != s:
+                self._want(wanted)
+        _scaled(pixbuf, w, h, done)
+
+    def _draw(self, area, cr):
+        if self.pixbuf is None:
+            return False
+        s = self.scale()
+        w, h = self._size_at(s)
+        aw, ah = area.get_allocated_width(), area.get_allocated_height()
+        cr.translate(max((aw - w) // 2, 0), max((ah - h) // 2, 0))
+        if s < 1 and not self._animated:
+            if self._small is None or abs(self._small[1] - s) > 1e-6:
+                self._want(s)
+            if self._small is not None:        # the copy there is, stretched, until the right one comes
+                surface, at = self._small
+                cr.scale(s / at, s / at)
+                cr.set_source_surface(surface, 0, 0)
+                cr.get_source().set_filter(cairo.FILTER_FAST if abs(at - s) > 1e-6 else cairo.FILTER_NEAREST)
+                cr.paint()
+            return False
+        if self._full is None:
+            self._full = Gdk.cairo_surface_create_from_pixbuf(self.pixbuf, 1, None)
+        cr.scale(s, s)
+        cr.set_source_surface(self._full, 0, 0)
+        cr.get_source().set_filter(cairo.FILTER_GOOD if s < 2 else cairo.FILTER_NEAREST)
+        cr.paint()
+        return False
+
+
+class _Video(Gtk.DrawingArea):
+    """mpv playing a file inside this widget's own X window; a click pauses. on_failed(message) if it cannot."""
+
+    def __init__(self, path, on_failed):
+        super().__init__(hexpand=True, vexpand=True)
+        self.path, self.on_failed = path, on_failed
+        self.process, self.ipc, self._watch = None, None, 0
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.connect("draw", self._draw)
+        self.connect("button-press-event", self._pressed)
+        self.connect("destroy", lambda *_: self.stop())
+
+    @staticmethod
+    def xid_of(widget):
+        window = widget.get_window()
+        if GdkX11 is None or window is None or not isinstance(window, GdkX11.X11Window):
+            return None
+        window.ensure_native()
+        return window.get_xid()
+
+    def start(self):
+        xid = self.xid_of(self)
+        if xid is None:
+            self.on_failed(None)
+            return
+        ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_SILENCE |
+                                              Gio.SubprocessFlags.STDERR_SILENCE)
+        launcher.take_fd(theirs.detach(), IPC_FD)
+        try:
+            process = launcher.spawnv(mpv_argv(self.path, xid))
+        except GLib.Error as e:
+            ours.close()
+            self.on_failed(e.message)
+            return
+        finally:
+            launcher.close()        # our copy of mpv's end
+        self.process, self.ipc = process, ours
+        ours.setblocking(False)
+        # what mpv says back is not needed: read and dropped, so that it never fills the socket
+        self._watch = GLib.unix_fd_add_full(GLib.PRIORITY_DEFAULT, ours.fileno(),
+                                            GLib.IOCondition.IN | GLib.IOCondition.HUP | GLib.IOCondition.ERR,
+                                            self._said)
+        process.wait_async(None, self._ended)
+
+    def _said(self, fd, condition):
+        try:
+            if self.ipc is not None and self.ipc.recv(65536):
+                return True
+        except BlockingIOError:
+            return True
+        except OSError:
+            pass
+        self._watch = 0
+        return False
+
+    def _ended(self, process, result):
+        try:
+            process.wait_finish(result)
+        except GLib.Error:
+            return
+        if process is not self.process:
+            return          # stopped by us
+        self.process = None
+        self._close_ipc()
+        if not (process.get_if_exited() and process.get_exit_status() == 0):
+            self.on_failed(None)
+
+    def _close_ipc(self):
+        if self._watch:
+            GLib.source_remove(self._watch)
+            self._watch = 0
+        if self.ipc is not None:
+            self.ipc.close()        # mpv quits when its socket closes
+            self.ipc = None
+
+    def stop(self):
+        """mpv goes: its socket closes, it is told to end, and a second later it is killed if still there."""
+        p, self.process = self.process, None
+        self._close_ipc()
+        if p is not None:
+            p.send_signal(signal.SIGTERM)
+            GLib.timeout_add(1000, lambda: (p.force_exit(), False)[1])
+
+    def command(self, *words):
+        """Tell mpv something; nothing happens if it is gone or busy."""
+        if self.ipc is None:
+            return
+        try:
+            self.ipc.send((json.dumps({"command": list(words)}) + "\n").encode())
+        except OSError:
+            pass
+
+    def _pressed(self, widget, event):
+        if event.button == 1 and event.type == Gdk.EventType.BUTTON_PRESS:
+            self.command("cycle", "pause")
+        return True
+
+    def _draw(self, widget, cr):
+        cr.set_source_rgb(0, 0, 0)
+        cr.paint()
+        return True
+
+
+class Preview:
+    """Previews entries one at a time in a window over parent. on_move(entry) says which one is shown;
+    on_state(uri, kind) too, with ("", "") once closed."""
+
+    def __init__(self, parent, thumbs=None, on_move=None, on_state=None):
+        self.parent, self.thumbs = parent, thumbs
+        self.on_move, self.on_state = on_move, on_state
+        self.colours = getattr(parent, "colours", None)
+        self.entries, self.index = [], 0
+        self.window = None
+        self.child = None
+        self.kind = ""
+        self._image = None
+        self._token = None
+
+    # ---- public
+
+    @property
+    def shown(self):
+        return self.window is not None and self.window.get_visible()
+
+    @property
+    def entry(self):
+        return self.entries[self.index] if self.shown and self.entries else None
+
+    def show(self, entries, index):
+        if not entries:
+            return
+        self.entries = list(entries)
+        self.index = min(max(index, 0), len(self.entries) - 1)
+        if self.window is None:
+            self._build()
+        w, h = self.parent.get_size()
+        self.window.resize(max(int(w * .8), 420), max(int(h * .85), 320))
+        self.window.show()
+        self.window.present()
+        self._load()
+
+    def move(self, step):
+        if not self.shown:
+            return
+        to = self.index + step
+        if 0 <= to < len(self.entries):
+            self.index = to
+            self._load()
+
+    def close(self):
+        if self.window is None or not self.window.get_visible():
+            return
+        self._clear()
+        self.window.hide()
+        self.kind = ""
+        if self.on_state:
+            self.on_state("", "")
+
+    def thumb_ready(self, uri):
+        """A thumbnail came: the one this shows, waiting for it?"""
+        e = self.entry
+        if e is not None and e.uri == uri and self.kind == "thumbnail":
+            self._load()
+
+    # ---- the window
+
+    def _build(self):
+        w = self.window = Gtk.Window(transient_for=self.parent, destroy_with_parent=True,
+                                     type_hint=Gdk.WindowTypeHint.DIALOG, skip_taskbar_hint=True)
+        app = self.parent.get_application() if hasattr(self.parent, "get_application") else None
+        if app is not None:
+            w.set_application(app)      # its shortcuts (Ctrl+Q) work here too
+        w.get_style_context().add_class("files")
+        w.get_style_context().add_class("preview")
+        w.connect("delete-event", lambda *_: (self.close(), True)[1])
+        w.connect("key-press-event", self._key)
+        self.parent.connect("destroy", lambda *_: self.close())
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.stage = Gtk.Box(hexpand=True, vexpand=True)
+        self.stage.get_style_context().add_class("stage")
+        foot = Gtk.Box(spacing=10)
+        foot.get_style_context().add_class("foot")
+        self.about = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE, hexpand=True)
+        self.about.get_style_context().add_class("dim-label")
+        self.open_button = Gtk.Button(label=_("Open"), can_focus=False)
+        self.open_button.connect("clicked", lambda *_: self._open())
+        foot.pack_start(self.about, True, True, 0)
+        foot.pack_end(self.open_button, False, False, 0)
+        box.pack_start(self.stage, True, True, 0)
+        box.pack_start(foot, False, False, 0)
+        w.add(box)
+        box.show_all()
+
+    def _key(self, window, event):
+        k = event.keyval
+        ctrl = event.state & Gdk.ModifierType.CONTROL_MASK
+        if k in (Gdk.KEY_space, Gdk.KEY_Escape):
+            self.close()
+        elif k in (Gdk.KEY_Left, Gdk.KEY_KP_Left):
+            self.move(-1)
+        elif k in (Gdk.KEY_Right, Gdk.KEY_KP_Right):
+            self.move(1)
+        elif k in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            self._open()
+        elif self._image is not None and k in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
+            self._image.step(1)
+        elif self._image is not None and k in (Gdk.KEY_minus, Gdk.KEY_KP_Subtract):
+            self._image.step(-1)
+        elif self._image is not None and k in (Gdk.KEY_0, Gdk.KEY_KP_0):
+            self._image.set_zoom(None)
+        elif self._image is not None and k in (Gdk.KEY_1, Gdk.KEY_KP_1):
+            self._image.set_zoom(1.0)
+        elif ctrl and k in (Gdk.KEY_w, Gdk.KEY_W):
+            self.close()
+        else:
+            return False
+        return True
+
+    def _open(self):
+        e = self.entry
+        if e is None:
+            return
+        self.close()
+        Gio.AppInfo.launch_default_for_uri_async(e.uri, None, None, None)
+
+    # ---- what it shows
+
+    def _clear(self):
+        if self.child is not None:
+            self.child.destroy()        # a video's mpv dies with it
+            self.child = None
+        self._image = None
+        self._token = object()
+
+    def _put(self, widget, kind):
+        if self.child is not None:
+            self.child.destroy()
+        self.child = widget
+        self.stage.pack_start(widget, True, True, 0)
+        widget.show_all()
+        self._set_kind(kind)
+
+    def _set_kind(self, kind):
+        self.kind = kind
+        if self.on_state:
+            e = self.entry
+            self.on_state(e.uri if e else "", kind)
+
+    def _load(self):
+        self._clear()
+        token = self._token
+        e = self.entry
+        name = label(e.name)
+        self.window.set_title(name)
+        self.about.set_text(self._about(e))
+        if self.on_move:
+            self.on_move(e)
+        kind = kind_of(e)
+        f = Gio.File.new_for_uri(e.uri)
+        if kind == "image":
+            self._put(self._waiting(), "image")
+            f.read_async(GLib.PRIORITY_DEFAULT, None, self._image_opened, token)
+        elif kind == "video":
+            self._video(e)
+        elif kind == "text":
+            self._put(self._waiting(), "text")
+            f.read_async(GLib.PRIORITY_DEFAULT, None, self._text_opened, token)
+        elif kind == "thumbnail":
+            pixbuf = self.thumbs.ask(e) if self.thumbs else None
+            if pixbuf is None:
+                self._put(self._info(e), "thumbnail")
+            else:
+                image = Gtk.Image.new_from_pixbuf(pixbuf)
+                image.get_style_context().add_class("page")
+                self._put(self._centred(image, e, small=True), "thumbnail")
+        else:
+            self._put(self._info(e), "info")
+
+    @staticmethod
+    def _about(e):
+        parts = [label(e.name)]
+        if not e.is_dir:
+            parts.append(Gio.content_type_get_description(e.content_type or "application/octet-stream"))
+            parts.append(GLib.format_size(e.size))
+        try:
+            parts.append(datetime.fromtimestamp(e.mtime).strftime("%x %H:%M"))
+        except (OverflowError, OSError, ValueError):
+            pass
+        return "  ·  ".join(parts)
+
+    def _waiting(self):
+        spinner = Gtk.Spinner(active=True, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, hexpand=True,
+                              vexpand=True)
+        return spinner
+
+    def _icon(self, e, size):
+        kind = "inode/directory" if e.is_dir else e.content_type or "application/octet-stream"
+        image = Gtk.Image.new_from_gicon(Gio.content_type_get_icon(kind), Gtk.IconSize.DIALOG)
+        image.set_pixel_size(size)
+        return image
+
+    def _centred(self, top, e, small=False, note=None):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER,
+                      valign=Gtk.Align.CENTER, hexpand=True, vexpand=True)
+        box.pack_start(top, False, False, 0)
+        if not small:
+            title = Gtk.Label(label=label(e.name), wrap=True, max_width_chars=48, justify=Gtk.Justification.CENTER)
+            title.get_style_context().add_class("title")
+            box.pack_start(title, False, False, 0)
+            what = _("Folder") if e.is_dir else Gio.content_type_get_description(
+                e.content_type or "application/octet-stream")
+            if not e.is_dir:
+                what += "  ·  " + GLib.format_size(e.size)
+            box.pack_start(Gtk.Label(label=what), False, False, 0)
+            try:
+                box.pack_start(Gtk.Label(label=_("Modified %s") % datetime.fromtimestamp(e.mtime).strftime(
+                    "%x %H:%M")), False, False, 0)
+            except (OverflowError, OSError, ValueError):
+                pass
+        if note:
+            box.pack_start(note, False, False, 0)
+        return box
+
+    def _info(self, e):
+        return self._centred(self._icon(e, 128), e)
+
+    # images
+
+    def _image_opened(self, f, result, token):
+        try:
+            stream = f.read_finish(result)
+        except GLib.Error as err:
+            return self._failed(token, err.message)
+        GdkPixbuf.PixbufAnimation.new_from_stream_async(stream, None, self._image_read, (token, stream))
+
+    def _image_read(self, source, result, data):
+        token, stream = data
+        stream.close_async(GLib.PRIORITY_DEFAULT, None, None)
+        try:
+            animation = GdkPixbuf.PixbufAnimation.new_from_stream_finish(result)
+        except GLib.Error as err:
+            return self._failed(token, err.message)
+        if token is not self._token:
+            return
+        if not _Image.fits_cairo(animation):
+            return self._failed(token, _("it is larger than %d pixels on a side") % CAIRO_MAX)
+        image = _Image(self.colours)
+        self._put(image, "image")
+        self._image = image
+        image.set_animation(animation)
+
+    def _failed(self, token, message):
+        if token is not self._token:
+            return
+        e = self.entry
+        note = Gtk.Label(label=_("It cannot be shown: %s") % message, wrap=True, max_width_chars=60)
+        self._put(self._centred(self._icon(e, 128), e, note=note), "info")
+
+    # text
+
+    def _text_opened(self, f, result, token):
+        try:
+            stream = f.read_finish(result)
+        except GLib.Error as err:
+            return self._failed(token, err.message)
+        stream.read_bytes_async(TEXT_BYTES, GLib.PRIORITY_DEFAULT, None, self._text_read, (token, stream))
+
+    def _text_read(self, stream, result, data):
+        token, _stream = data
+        try:
+            data = stream.read_bytes_finish(result).get_data()
+        except GLib.Error as err:
+            return self._failed(token, err.message)
+        finally:
+            stream.close_async(GLib.PRIORITY_DEFAULT, None, None)
+        if token is not self._token:
+            return
+        text = data.decode("utf-8", "replace")
+        if len(data) == TEXT_BYTES:
+            text = text.rstrip("�")            # a character cut in two
+        text = "".join(c if c.isprintable() or c in "\n\t" else "�" for c in text)
+        view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True,
+                            wrap_mode=Gtk.WrapMode.WORD_CHAR, left_margin=14, right_margin=14, top_margin=10,
+                            bottom_margin=10)
+        view.get_buffer().set_text(text)
+        scroll = Gtk.ScrolledWindow(hexpand=True, vexpand=True)
+        scroll.add(view)
+        if self.entry is not None and self.entry.size > TEXT_BYTES:
+            self.about.set_text(self.about.get_text() + "  ·  " + _("the first 64 KB"))
+        self._put(scroll, "text")
+
+    # videos
+
+    def _video(self, e):
+        path = _path(e)
+        if path is None:
+            self._cannot_play(e, None)
+            return
+        video = _Video(path, lambda message: self._cannot_play(e, message))
+        self._put(video, "video")
+        video.start()
+
+    def _cannot_play(self, e, message):
+        """No X11 window to play in (Wayland), no mpv, or not a local file: offer to open it."""
+        if self.entry is not e:
+            return
+        button = Gtk.Button(label=_("Open it"), halign=Gtk.Align.CENTER)
+        button.connect("clicked", lambda *_: self._open())
+        note = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        note.pack_start(Gtk.Label(label=_("This video cannot be played here."), wrap=True, max_width_chars=60),
+                        False, False, 0)
+        if message:
+            note.pack_start(Gtk.Label(label=message, wrap=True, max_width_chars=60), False, False, 0)
+        note.pack_start(button, False, False, 0)
+        self._put(self._centred(self._icon(e, 128), e, note=note), "open")

@@ -1,0 +1,1848 @@
+"""The window of lumen-files: tabs, the toolbar with its path and menus, and what each tab shows."""
+import gettext, os, shutil, subprocess, time
+from datetime import datetime
+
+from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
+
+from lumen_files_dialogs import (BatchRename, Progress, Properties, archive_name, compress_dialog, name_dialog,
+                                 name_problems)
+from lumen_files_layout import ZOOMS, clamp_zoom
+from lumen_files_list import _ATTRIBUTES, Folder, _entry
+from lumen_files_model import group_entries, sort_entries
+from lumen_files_ops import can_extract
+from lumen_files_preview import Preview
+from lumen_files_search import folder_label, matches, search
+from lumen_files_side import Sidebar
+from lumen_files_thumbs import Thumbs
+from lumen_files_view import FileView, in_trash, is_trash, label
+
+_translation = gettext.translation("@domain@", "@localedir@", fallback=True)
+_, C_, N_ = _translation.gettext, _translation.pgettext, _translation.ngettext
+
+# with a compositor the files' area is translucent (the view paints it); without one everything is opaque
+CSS = """
+window.files { background: %(bg)s; color: %(fg)s; }
+window.files.translucent { background: transparent; }
+.files .main { background: %(bg)s; }
+.files.translucent .main { background: transparent; }
+.files .side { background: %(bg)s; border-right: 1px solid alpha(%(fg)s,.08); padding: 8px 6px; }
+.files .side scrolledwindow, .files .side viewport { background: transparent; border: none; }
+.files .side button { padding: 9px; border-radius: 10px; }
+.files .side button.size0 { padding: 9px; min-width: 0; min-height: 0; }
+.files .side button.size1 { padding: 7px; min-width: 0; min-height: 0; }
+.files .side button.size2 { padding: 5px; min-width: 0; min-height: 0; }
+.files .side button.size3 { padding: 3px; min-width: 0; min-height: 0; }
+.files .side button.size4 { padding: 2px; min-width: 0; min-height: 0; }
+.files .side button.size5 { padding: 1px; min-width: 0; min-height: 0; }
+.files .side button.size6 { padding: 0px; min-width: 0; min-height: 0; }
+.files .side button.current { background: alpha(%(accent)s,.2); }
+.files .side button.target { background: alpha(%(accent)s,.45); }
+.files .side button.current image { color: %(accent)s; }
+.files .side separator { background: alpha(%(fg)s,.15); min-height: 1px; margin: 6px 10px; }
+.files .side:drop(active) { box-shadow: inset 0 0 0 2px %(accent)s; }
+menu.files-menu { background: %(bg)s; color: %(fg)s; border: 1px solid %(border)s; padding: 4px 0; }
+.files-menu menuitem { padding: 5px 14px; color: %(fg)s; }
+.files-menu menuitem label { color: %(fg)s; }
+.files-menu menuitem:hover { background: alpha(%(fg)s,.09); }
+.files-menu separator { background: alpha(%(fg)s,.12); min-height: 1px; margin: 4px 0; }
+.files label { color: %(fg)s; text-shadow: none; }
+.files .toolbar { padding: 6px 8px; border-bottom: 1px solid alpha(%(fg)s,.1); background: %(bg)s; }
+.files button { background: none; border: none; box-shadow: none; color: %(fg)s; border-radius: 8px;
+  padding: 5px 8px; -gtk-icon-shadow: none; outline: none; min-height: 0; min-width: 0; }
+.files button:hover { background: alpha(%(fg)s,.09); }
+.files button:checked, .files button:active { background: alpha(%(fg)s,.14); }
+.files button:disabled image, .files button:disabled label { color: alpha(%(fg)s,.3); }
+.files button image { color: %(fg)s; }
+/* each step is drawn as a chevron (_crumb); the margin lets the next fit into its point */
+.files .path button { padding: 4px 16px 4px 23px; margin-left: -7px; }
+.files .path button:first-child { padding-left: 10px; margin-left: 0; }
+.files .path button.here label { font-weight: bold; }
+.files entry { background: alpha(%(fg)s,.07); color: %(fg)s; caret-color: %(accent)s; border: 1px solid %(accent)s;
+  border-radius: 10px; padding: 4px 10px; box-shadow: none; }
+.files entry selection { background: %(accent)s; color: %(on)s; }
+.files notebook header { background: %(bg)s; border: none; box-shadow: none; }
+.files notebook header tab { padding: 4px 8px; border: none; background: none; box-shadow: none; outline: none; }
+.files notebook header tab:checked { background: alpha(%(fg)s,.1); border-radius: 8px 8px 0 0;
+  box-shadow: inset 0 -2px %(accent)s; }
+.files notebook, .files notebook stack { background: %(bg)s; border: none; }
+.files scrollbar { background: %(bg)s; border: none; }
+.files scrollbar slider { background: alpha(%(fg)s,.3); min-width: 6px; border: none; }
+.files .message { background: alpha(%(accent)s,.18); padding: 6px 12px; }
+.files .searchbar { padding: 6px 12px; border-bottom: 1px solid alpha(%(fg)s,.08); }
+.files .trashbar { background: alpha(%(fg)s,.05); padding: 4px 12px; border-bottom: 1px solid alpha(%(fg)s,.08); }
+.files.translucent notebook, .files.translucent notebook stack { background: transparent; }
+.files.translucent scrollbar { background: alpha(%(bg)s,.75); }
+.files.translucent .message { background-color: %(bg)s;
+  background-image: linear-gradient(alpha(%(accent)s,.18), alpha(%(accent)s,.18)); }
+.files.translucent .searchbar { background: %(bg)s; }
+.files.translucent .trashbar { background-color: %(bg)s;
+  background-image: linear-gradient(alpha(%(fg)s,.05), alpha(%(fg)s,.05)); }
+.files .progress { padding: 8px 12px; border-top: 1px solid alpha(%(fg)s,.1); background: %(bg)s; }
+.files .progress .title { font-weight: bold; }
+.files progressbar trough { background: alpha(%(fg)s,.12); border: none; min-height: 4px; border-radius: 2px; }
+.files progressbar progress { background: %(accent)s; border: none; min-height: 4px; border-radius: 2px; }
+.files-dialog, .files-dialog .dialog-action-area { background: %(bg)s; color: %(fg)s; }
+.files-dialog label { color: %(fg)s; }
+.files-dialog button { background: alpha(%(fg)s,.08); border: none; box-shadow: none; color: %(fg)s;
+  border-radius: 8px; padding: 6px 14px; -gtk-icon-shadow: none; text-shadow: none; }
+.files-dialog button label { color: %(fg)s; }
+.files-dialog button:hover { background: alpha(%(fg)s,.14); }
+.files-dialog button:focus { box-shadow: inset 0 0 0 2px %(accent)s; }
+.files-dialog button.suggested-action { background: %(accent)s; }
+.files-dialog button.suggested-action label { color: %(on)s; }
+.files-dialog button:disabled label { color: alpha(%(fg)s,.35); }
+.files-dialog button.suggested-action:disabled { background: alpha(%(fg)s,.08); }
+.files-dialog entry { background: alpha(%(fg)s,.07); color: %(fg)s; caret-color: %(accent)s;
+  border: 1px solid %(accent)s; border-radius: 8px; padding: 4px 10px; box-shadow: none; }
+.files-dialog entry selection { background: %(accent)s; color: %(on)s; }
+.files-dialog check { background: alpha(%(fg)s,.08); border: 1px solid alpha(%(fg)s,.3); color: %(on)s; }
+.files-dialog check:checked { background: %(accent)s; }
+.files-dialog treeview, .files-dialog treeview header button { background: alpha(%(fg)s,.04); color: %(fg)s; }
+.files-dialog stackswitcher button:checked { background: alpha(%(accent)s,.3); }
+.files popover, .files popover.background { background: %(bg)s; color: %(fg)s; border: 1px solid %(border)s; }
+.files popover modelbutton { color: %(fg)s; }
+.files popover modelbutton:hover { background: alpha(%(fg)s,.09); }
+.files popover separator { background: alpha(%(fg)s,.12); }
+window.preview { background: %(bg)s; }
+.preview .stage { background: %(bg)s; }
+.preview .stage .title { font-weight: bold; font-size: 120%%; }
+.preview .page { box-shadow: 0 2px 10px alpha(black,.35); }
+.preview textview, .preview textview text { background: %(bg)s; color: %(fg)s; }
+.preview .foot { padding: 6px 12px; border-top: 1px solid alpha(%(fg)s,.1); background: %(bg)s; }
+.preview .foot label { opacity: .75; }
+.preview spinner { color: %(accent)s; }
+"""
+
+_SORTS = (("name", _("Name")), ("mtime", _("Modified")), ("created", _("Created")), ("size", _("Size")),
+          ("type", _("Type")))
+_GROUPS = (("none", _("Don't group")), ("type", _("Type")), ("date", _("Date")), ("size", _("Size")))
+_REFRESH_MIN = 150      # ms between redraws of a folder that is still being listed, at least
+# terminals by their desktop file, when there is no x-terminal-emulator: as the start menu pins them
+_TERMINALS = ("xfce4-terminal", "org.gnome.Terminal", "org.gnome.Console", "org.kde.konsole", "Alacritty", "kitty",
+              "foot", "debian-xterm")
+_OPEN_WITH_MAX = 12     # applications listed in "Open With"
+_FOUND_MAX = 5000       # files found that are shown, at most: more would only slow the window
+_ENTER = 1.0            # seconds that Enter, pressed before anything was found, waits for something
+
+
+def terminal():
+    """The command that opens a terminal in the folder it is run in, or None."""
+    path = shutil.which("x-terminal-emulator")
+    if path:
+        return [path]
+    for name in _TERMINALS:
+        try:
+            info = Gio.DesktopAppInfo.new(name + ".desktop")
+        except TypeError:
+            info = None
+        exe = info.get_executable() if info is not None else None
+        path = shutil.which(exe) if exe else None
+        if path:
+            return [path]
+    return None
+
+
+def _menu_text(text):
+    """A name as a menu shows it: an underscore is no mnemonic."""
+    return (text or "").replace("_", "__")
+
+
+RECENT = "recent:///"
+
+
+def is_recent(uri):
+    return uri in ("recent:", "recent:/", RECENT)
+
+
+def display_name(f):
+    """How a folder is called in a title or a path segment."""
+    if is_recent(f.get_uri()):
+        return _("Recent")
+    if f.get_path() == GLib.get_home_dir():
+        return C_("folder", "Home")
+    if f.get_parent() is None:
+        if f.has_uri_scheme("trash"):
+            return _("Trash")
+        return "/" if f.has_uri_scheme("file") else f.get_uri()
+    path = f.get_path()
+    return label(GLib.filename_display_basename(path) if path else f.get_basename() or "?")
+
+
+def trash_uri():
+    """Where the Trash is listed: trash:/// with GVfs, else the home Trash's folder of files."""
+    if "trash" in Gio.Vfs.get_default().get_supported_uri_schemes():
+        return "trash:///"
+    files = os.path.join(GLib.get_user_data_dir(), "Trash", "files")
+    try:
+        os.makedirs(files, mode=0o700, exist_ok=True)
+    except OSError:
+        pass
+    return Gio.File.new_for_path(files).get_uri()
+
+
+def _forget_trashinfo(uris):
+    """After files in the home Trash's folder were deleted for good, their .trashinfo files go too."""
+    files = os.path.join(GLib.get_user_data_dir(), "Trash", "files")
+    for u in uris:
+        path = Gio.File.new_for_uri(u).get_path() if u else None
+        if not path or os.path.dirname(path) != files or os.path.lexists(path):
+            continue
+        try:
+            os.unlink(os.path.join(os.path.dirname(files), "info", os.path.basename(path) + ".trashinfo"))
+        except OSError:
+            pass
+
+
+def _parent_is(uri, folder):
+    p = Gio.File.new_for_uri(uri).get_parent()
+    return p is not None and p.equal(folder)
+
+
+def _child_towards(parent, f):
+    """The child of parent that leads to f, or None if f is not below parent."""
+    while f is not None:
+        up = f.get_parent()
+        if up is not None and up.equal(parent):
+            return f
+        f = up
+    return None
+
+
+class Recent:
+    """The files used lately, as GTK keeps them, with a Folder's ways: listed by their own URIs, so that what is
+    done to one is done to that very file; what is not on this computer, or no longer there, is left out."""
+
+    def __init__(self, uri, on_batch, on_done, on_change, on_gone):
+        self.uri = uri
+        self._on_batch, self._on_done, self._on_change = on_batch, on_done, on_change
+        self._manager = Gtk.RecentManager.get_default()
+        self._cancel = Gio.Cancellable()
+        self._known = {}        # URI -> Entry
+        self._items = {}        # an entry's URI -> its item's URI, as the list has it
+        self._first, self._asking, self._again, self._id = True, 0, False, 0
+
+    def load(self):
+        self._id = self._manager.connect("changed", lambda *_: self.rescan())
+        self.rescan()
+
+    def cancel(self):
+        self._cancel.cancel()
+        if self._id:
+            self._manager.disconnect(self._id)
+            self._id = 0
+
+    def rescan(self):
+        if self._cancel.is_cancelled():
+            return
+        if self._asking:
+            self._again = True
+            return
+        files = [(item.get_uri(), Gio.File.new_for_uri(item.get_uri())) for item in self._manager.get_items()]
+        files = [(u, f) for u, f in files if f.get_path() is not None]
+        found = []
+        self._asking = len(files)
+        if not files:
+            self._tell(found)
+        for u, f in files:
+            f.query_info_async(_ATTRIBUTES, Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_DEFAULT, self._cancel,
+                               self._looked, (u, found))
+
+    def _looked(self, f, result, data):
+        if self._cancel.is_cancelled():
+            return
+        u, found = data
+        try:
+            found.append((u, _entry(f, f.query_info_finish(result))))
+        except GLib.Error:
+            pass
+        self._asking -= 1
+        if not self._asking:
+            self._tell(found)
+
+    def _tell(self, found):
+        now = {e.uri: e for _u, e in found}
+        self._items = {e.uri: u for u, e in found}
+        if self._first:
+            self._first = False
+            self._known = now
+            if now:
+                self._on_batch(list(now.values()))
+            self._on_done(None)
+        else:
+            added = [e for u, e in now.items() if u not in self._known]
+            removed = [u for u in self._known if u not in now]
+            changed = [e for u, e in now.items() if u in self._known and self._known[u] != e]
+            self._known = now
+            if added or removed or changed:
+                self._on_change(added, removed, changed)
+        if self._again:
+            self._again = False
+            self.rescan()
+
+    def forget(self, uris):
+        """Take these out of the list; the files stay where they are."""
+        for u in uris:
+            try:
+                self._manager.remove_item(self._items.get(u, u))
+            except GLib.Error:
+                pass
+
+
+class Tab(Gtk.Box):
+    """One folder being looked at, with its own history."""
+
+    __gsignals__ = {"moved": (GObject.SignalFlags.RUN_LAST, None, ())}
+
+    def __init__(self, window):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        self.window = window
+        self.uri = None
+        self.back, self.forward = [], []
+        self.folder = None
+        self.entries = {}
+        self.view_prefs = None
+        self.loading = False
+        self.stale = False
+        self._select = []
+        self._timer = 0
+        self._cost = 0.0
+        self._fresh = True
+        self.message = Gtk.Label(xalign=0, wrap=True)
+        close = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU)
+        close.connect("clicked", lambda *_: self.unsay())
+        line = Gtk.Box(spacing=8)
+        line.get_style_context().add_class("message")
+        line.pack_start(self.message, True, True, 0)
+        line.pack_end(close, False, False, 0)
+        self.bar = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.NONE)
+        self.bar.add(line)
+        # in the Trash: put back what is selected, or empty it
+        trash = Gtk.Box(spacing=8)
+        trash.get_style_context().add_class("trashbar")
+        trash.pack_start(Gtk.Label(label=_("Trash"), xalign=0), True, True, 0)
+        for text, action in ((_("Restore"), "win.restore"), (_("Empty Trash"), "win.empty-trash")):
+            b = Gtk.Button(label=text, can_focus=False)
+            b.set_action_name(action)
+            trash.pack_end(b, False, False, 0)
+        self.trashbar = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.NONE)
+        self.trashbar.add(trash)
+        # searching: by name, in this folder and every one below it
+        self.recent = False         # the files used lately are shown, not a folder
+        self.query = None           # what is searched for, if anything
+        self.results = {}           # URI -> Entry found
+        self._next = None           # what the same search, made again, finds: it replaces results at its end
+        self.search_done = True
+        self._search_cancel = None
+        self._enter = 0.0           # when Enter was pressed before anything was found
+        self._full = False          # the search stopped at _FOUND_MAX, and says so
+        self._quiet_entry = False
+        self.search_entry = Gtk.SearchEntry(hexpand=True, placeholder_text=_("Search"))
+        self.search_entry.connect("search-changed", self._search_changed)
+        self.search_entry.connect("stop-search", lambda *_: self.leave_search())
+        self.search_entry.connect("activate", self._search_enter)
+        self.search_entry.connect("key-press-event", self._search_key)
+        find = Gtk.Box(spacing=8)
+        find.get_style_context().add_class("searchbar")
+        find.pack_start(self.search_entry, True, True, 0)
+        self.searchbar = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.NONE)
+        self.searchbar.add(find)
+        self._later, self._later_until = [], 0.0
+        self.view = FileView(window.colours)
+        self._quiet = False         # while the tab itself changes the selection
+        self.view.connect("activated", self._activated)
+        self.view.connect("selection-changed", self._selection_changed)
+        self.view.connect("group-toggled", self._toggled)
+        self.view.connect("zoom", lambda v, d: self.zoom(d))
+        self.view.connect("preview", lambda v: window.show_preview(self))
+        self.view.connect("typed", self._typed)
+        self.view.connect("escape", lambda v: self.leave_search())
+        self.view.connect("dropped", lambda v, uris, folder, plan: window.dropped(self, uris, folder, plan))
+        self.view.connect("context", lambda v, entry, event: window.context_menu(self, event))
+        self.view.drawn = lambda: window.describe_items(self)
+        self.view.thumbs = window.thumbs
+        self.pack_start(self.trashbar, False, False, 0)
+        self.pack_start(self.searchbar, False, False, 0)
+        self.pack_start(self.bar, False, False, 0)
+        self.pack_start(self.view, True, True, 0)
+        self.connect("destroy", lambda *_: self.stop())
+
+    def say(self, text):
+        self._full = False      # what is said now is no longer the notice of a search that stopped
+        self.message.set_text(text)
+        self.bar.set_reveal_child(True)
+        self.window.said(self)
+
+    def unsay(self):
+        self.bar.set_reveal_child(False)
+        self.window.said(self)
+
+    def select_later(self, uris):
+        """Select these once they show, as after they were made; for a few seconds."""
+        self._later = [u for u in uris if u]
+        self._later_until = time.monotonic() + 5
+        if self._later:
+            self.refresh()
+
+    def stop(self):
+        self._stop_search()
+        if self.folder:
+            self.folder.cancel()
+            self.folder = None
+        if self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = 0
+
+    # ---- moving
+
+    def navigate(self, uri, select=(), history=True):
+        old = Gio.File.new_for_uri(self.uri) if self.uri else None
+        if history and self.uri and self.uri != uri:
+            self.back.append(self.uri)
+            self.forward.clear()
+        self._go(uri, select, old)
+
+    def _go(self, uri, select=(), old=None):
+        self.stop()
+        self.bar.set_reveal_child(False)
+        self.uri = uri
+        self._later = []
+        self.trashbar.set_reveal_child(in_trash(uri))     # below trash:/// too, as GVfs shows it
+        self.recent = is_recent(uri)
+        self._end_search()
+        here = Gio.File.new_for_uri(uri)
+        select = list(select)
+        if not select and old is not None:
+            child = _child_towards(here, old)        # coming up from below: the folder one came from
+            if child is not None:
+                select = [child.get_uri()]
+        self._select = select
+        self.view_prefs = self.window.prefs.get(uri)
+        self.view_prefs.zoom = clamp_zoom(self.view_prefs.zoom)
+        self.entries = {}
+        self._fresh = True
+        self._quiet = True
+        self.view.reset()
+        self._quiet = False
+        self.loading = True
+        self.folder = (Recent if self.recent else Folder)(uri, self._batch, self._done, self._change, self._gone)
+        self.folder.load()
+        self.emit("moved")
+
+    def go_back(self):
+        if self.back:
+            old = Gio.File.new_for_uri(self.uri)
+            self.forward.append(self.uri)
+            self._go(self.back.pop(), old=old)
+
+    def go_forward(self):
+        if self.forward:
+            old = Gio.File.new_for_uri(self.uri)
+            self.back.append(self.uri)
+            self._go(self.forward.pop(), old=old)
+
+    def go_up(self):
+        parent = Gio.File.new_for_uri(self.uri).get_parent()
+        if parent is not None:
+            self.navigate(parent.get_uri())
+
+    def reload(self):
+        if self.query is not None and not self.recent:
+            self._search(again=True)
+        else:
+            self._go(self.uri, [e.uri for e in self.view.selection()])
+
+    # ---- searching
+
+    def open_search(self, text=None):
+        """Show the search bar, with text in it if given, and type there."""
+        self.searchbar.set_reveal_child(True)
+        self.view.searching = True
+        if text is not None:
+            self.search_entry.set_text(text)
+        self.search_entry.grab_focus_without_selecting()
+        self.search_entry.set_position(-1)
+
+    def search_for(self, text):
+        """Search for text now, as if typed: for scripts."""
+        self.open_search(text)
+        self._search()
+
+    def leave_search(self):
+        """Back to the folder, with what was selected among the results that is in it still selected."""
+        if not self.searchbar.get_reveal_child() and self.query is None:
+            return
+        chosen = [e.uri for e in self.view.selection()]
+        self._end_search()
+        self.refresh()
+        if chosen:
+            self.view.select([u for u in chosen if u in self.entries])
+        self.view.area.grab_focus()
+
+    def _end_search(self):
+        self._stop_search()
+        self.searchbar.set_reveal_child(False)
+        self.view.searching = False
+        self._quiet_entry = True
+        self.search_entry.set_text("")
+        self._quiet_entry = False
+        self.query, self.results, self._next, self.search_done, self._enter = None, {}, None, True, 0.0
+        self._unsay_full()
+        self._showing()
+
+    def _stop_search(self):
+        if self._search_cancel is not None:
+            self._search_cancel.cancel()
+            self._search_cancel = None
+
+    def _typed(self, view, char):
+        text = self.search_entry.get_text()
+        self.open_search(text[:-1] if char == "\b" else text + char)
+
+    def _search_changed(self, entry):
+        if not self._quiet_entry:
+            self._search()
+
+    def _search(self, again=False):
+        text = self.search_entry.get_text()
+        query = text if text.strip() else None
+        if query == self.query and not again:
+            return
+        self._stop_search()
+        # the same search again (after an operation, say): what was found stays in sight until it ends
+        self._next = {} if again and query is not None and query == self.query and not self.recent else None
+        if self._next is None:
+            self.results = {}
+        self.query, self._enter = query, 0.0
+        self._unsay_full()
+        self.search_done = query is None or self.recent
+        if not self.search_done:
+            c = self._search_cancel = Gio.Cancellable()
+            search(self.uri, query, self.window.show_hidden, self._found, self._searched, c, limit=_FOUND_MAX,
+                   on_full=self._search_full)
+        if not again:
+            self.view.adj.set_value(0)
+        self._showing()
+        self._fresh = True
+        self.refresh()
+
+    def _showing(self):
+        """The view follows what is shown: a folder, or files from many (found, or used lately)."""
+        many = self.query is not None or self.recent
+        # files dropped on no folder in particular have nowhere to go
+        self.view.folder_uri = None if many else self.uri
+        root = None if self.recent else self.uri
+        self.view.set_place((lambda e: folder_label(e.uri, root)) if many else None)
+        if self.query is not None:
+            self.view.empty_text = _("Searching…") if not self.search_done else _("Nothing found")
+        else:
+            self.view.empty_text = _("No files used lately") if self.recent else None
+        self.window.searched(self)
+
+    def _found(self, entries):
+        into = self.results if self._next is None else self._next
+        for e in entries:
+            into[e.uri] = e
+        if self._next is None:
+            self._schedule()
+
+    def _search_full(self):
+        if self.bar.get_reveal_child():
+            return      # what an operation said, say, stays: it matters more
+        self.say(_("Showing the first %d found; refine the search to see the rest.") % _FOUND_MAX)
+        self._full = True
+
+    def _unsay_full(self):
+        if self._full:
+            self._full = False
+            self.unsay()
+
+    def _searched(self):
+        self._search_cancel = None
+        self.search_done = True
+        if self._next is not None:
+            self.results, self._next = self._next, None
+        self._showing()
+        if self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = 0
+        self.refresh()
+
+    def _search_enter(self, entry):
+        self._search()      # what was just typed, without waiting for the entry to tell it
+        if self.query is None:
+            return
+        if not self.search_done and not self.view.shown_entries():
+            self._enter = time.monotonic()      # once there is something, if that is soon
+            return
+        self._open_found()
+
+    def _enter_now(self):
+        """Enter was pressed before anything was found: open the first found, but only while the search still
+        has the keys and for a moment; nothing opens seconds later, when the user is elsewhere."""
+        if not self._enter:
+            return
+        if time.monotonic() - self._enter > _ENTER or not self.search_entry.has_focus() or self.query is None:
+            self._enter = 0.0
+        elif self.view.shown_entries():
+            self._enter = 0.0
+            self._open_found()
+        elif self.search_done:
+            self._enter = 0.0
+
+    def _open_found(self):
+        """Enter in the search: open what is selected, or the first found."""
+        chosen = self.view.selection() or self.view.shown_entries()[:1]
+        if len(chosen) == 1:
+            self._activated(self.view, chosen[0])
+        else:
+            for e in chosen:
+                if not e.is_dir:
+                    self._activated(self.view, e)
+
+    def _search_key(self, entry, event):
+        if event.keyval in (Gdk.KEY_Down, Gdk.KEY_KP_Down, Gdk.KEY_Page_Down):
+            self.view.area.grab_focus()
+            first = self.view.shown_entries()[:1]
+            if not self.view.selection() and first:
+                self.view.select([first[0].uri])
+            return True
+        return False
+
+    def operation_done(self, gone=()):
+        """An operation ended: what was found or used lately may have changed; gone, what it took away, is no
+        longer shown among what was found, at once."""
+        if self.recent:
+            self.folder.rescan()
+        elif self.query is not None:
+            for u in gone:
+                self.results.pop(u, None)
+            self._search(again=True)
+
+    def hidden_changed(self):
+        if self.query is not None and not self.recent:
+            self._search(again=True)
+
+    # ---- what the folder says
+
+    def _batch(self, entries):
+        for e in entries:
+            self.entries[e.uri] = e
+        self._schedule()
+
+    def _change(self, added, removed, changed):
+        for uri in removed:
+            self.entries.pop(uri, None)
+            self.results.pop(uri, None)
+            if self._next is not None:
+                self._next.pop(uri, None)
+        for e in added + changed:
+            self.entries[e.uri] = e
+            if e.uri in self.results:
+                self.results[e.uri] = e
+        self._schedule()
+
+    def _done(self, error):
+        self.loading = False
+        if error:
+            self.say(_("This folder could not be read: %s") % error)
+        if self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = 0
+        self.refresh()
+
+    def _gone(self, parent):
+        name = display_name(Gio.File.new_for_uri(self.uri))
+        self.folder = None
+        self._go(parent, old=Gio.File.new_for_uri(self.uri))
+        self.say(_("“%s” is no longer there; this is the nearest folder above it.") % name)
+
+    def _schedule(self):
+        """Show what came, at most as often as is cheap: a folder of many files keeps the window answering."""
+        if self._timer:
+            return
+        delay = 0 if self._fresh else max(_REFRESH_MIN, int(self._cost * 4000))
+        self._timer = GLib.timeout_add(delay, self._timed)
+
+    def _timed(self):
+        self._timer = 0
+        self.refresh()
+        return False
+
+    # ---- showing
+
+    def refresh(self):
+        if self.window.tab is not self:
+            self.stale = True       # until it is shown
+            return
+        self.stale = False
+        start = time.monotonic()
+        v = self.view_prefs
+        have = self.shown_from()
+        shown = have.values() if self.window.show_hidden else [e for e in have.values() if not e.hidden]
+        ordered = sort_entries(shown, v.sort, v.descending)
+        groups = group_entries(ordered, v.group, datetime.now())
+        self._quiet = True
+        try:
+            self.view.set_groups(groups, v.collapsed, v.mode, v.zoom)
+            if self._select and self.view.select(self._select):
+                if not self.loading or all(u in have for u in self._select):
+                    self._select = []
+            if self._later and time.monotonic() < self._later_until:
+                found = [u for u in self._later if u in have]
+                if found and self.view.select(found):
+                    if len(found) == len(self._later):
+                        self._later = []
+        finally:
+            self._quiet = False
+        if not self.loading:
+            self._select = []
+        self.window.selection_changed(self)
+        self._fresh = False
+        if self.query is not None:
+            self._enter_now()
+        self._cost = time.monotonic() - start
+
+    def shown_from(self):
+        """URI -> Entry of what is shown: the folder's, or what was found in it."""
+        if self.query is None:
+            return self.entries
+        if self.recent:
+            return {u: e for u, e in self.entries.items() if matches(e.name, self.query)}
+        return self.results
+
+    def _selection_changed(self, view):
+        if not self._quiet:
+            self._select = []       # the user chose: what was to be selected is forgotten
+            self._later = []
+        self.window.selection_changed(self)
+
+    def save(self):
+        self.window.prefs.set(self.uri, self.view_prefs)
+        self.refresh()
+
+    def zoom(self, delta):
+        z = clamp_zoom(self.view_prefs.zoom + delta) if delta else 1
+        if z != self.view_prefs.zoom:
+            self.view_prefs.zoom = z
+            self.save()
+
+    def _toggled(self, view, group_id):
+        c = self.view_prefs.collapsed
+        if group_id in c:
+            c.remove(group_id)
+        else:
+            c.append(group_id)
+        self.save()
+
+    def _activated(self, view, entry):
+        if entry.is_dir:
+            self.navigate(entry.uri)
+            return
+        if Gio.File.new_for_uri(entry.uri).get_path() is not None and not in_trash(entry.uri):
+            Gtk.RecentManager.get_default().add_item(entry.uri)
+        Gio.AppInfo.launch_default_for_uri_async(entry.uri, None, None, self._launched, entry)
+
+    def _launched(self, source, result, entry):
+        try:
+            Gio.AppInfo.launch_default_for_uri_finish(result)
+        except GLib.Error as e:
+            self.say(_("“%(name)s” could not be opened: %(error)s") % {"name": label(entry.name), "error": e.message})
+
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app, prefs, colours):
+        super().__init__(application=app, title=_("Files"), icon_name="system-file-manager")
+        self.prefs, self.colours = prefs, colours
+        self.jobs = app.jobs
+        self.show_hidden = False
+        self.thumbs = Thumbs(self._thumb_ready)
+        self.preview = Preview(self, self.thumbs, self._previewed, self._preview_state)
+        self._preview_tab, self._preview_all = None, True
+        self.get_style_context().add_class("files")
+        self.set_default_size(980, 640)
+        # translucent where the files are, if a compositor shows it so
+        screen = self.get_screen()
+        visual = screen.get_rgba_visual()
+        if visual is not None:
+            self.set_visual(visual)
+        self._composited_id = screen.connect("composited-changed", lambda *_: self._composited())
+        self.connect("destroy", lambda *_: screen.disconnect(self._composited_id))
+        self._composited()
+        self._actions()
+        self.notebook = Gtk.Notebook(show_border=False, scrollable=True, show_tabs=False)
+        self.current = None     # the tab shown, already while it is switched to
+        self.notebook.connect("switch-page", self._switched)
+        self.notebook.connect("page-removed", self._removed)
+        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        main.get_style_context().add_class("main")
+        main.pack_start(self._toolbar(), False, False, 0)
+        main.pack_start(self.notebook, True, True, 0)
+        self.progress = Progress(self.jobs)
+        main.pack_start(self.progress, False, False, 0)
+        self._jobs_id = self.jobs.connect("changed", lambda *_: self._jobs_changed())
+        self.connect("destroy", lambda *_: self.jobs.disconnect(self._jobs_id))
+        self._items, self._items_pending = None, 0
+        self._gone = False
+        self.connect("destroy", lambda *_: setattr(self, "_gone", True))
+        self.sidebar = Sidebar(lambda uri, new_tab: self.open(uri, new_tab=new_tab), self._error,
+                               lambda uris, folder, plan: self.tab and self.dropped(self.tab, uris, folder, plan))
+        self._described = 0
+        self.sidebar.connect("changed", lambda *_: self._describe())
+        self.sidebar.connect("size-allocate", lambda *_: self._describe())
+        box = Gtk.Box()
+        box.pack_start(self.sidebar, False, False, 0)
+        box.pack_start(main, True, True, 0)
+        self.add(box)
+        box.show_all()
+        self.location.hide()
+        self.progress.update()
+        self._jobs_changed()
+
+    # ---- public
+
+    def open(self, uri, select=(), new_tab=False):
+        """Show uri, in a new tab if asked or if there is none; a file is shown selected in its folder."""
+        if uri.startswith("trash:") and Gio.File.new_for_uri(uri).get_parent() is None:
+            uri = trash_uri()
+        if is_recent(uri):
+            uri = RECENT
+        f = Gio.File.new_for_uri(uri)
+        if uri != RECENT and f.query_file_type(Gio.FileQueryInfoFlags.NONE, None) not in (Gio.FileType.DIRECTORY,
+                                                                        Gio.FileType.UNKNOWN) \
+                and f.get_parent() is not None:
+            select, uri = [uri], f.get_parent().get_uri()
+        tab = self.tab
+        if new_tab or tab is None:
+            tab = self._new_tab()
+            tab.navigate(uri, select)
+            self.notebook.set_current_page(self.notebook.page_num(tab))
+        else:
+            tab.navigate(uri, select)
+        tab.view.area.grab_focus()
+        return tab
+
+    @property
+    def tab(self):
+        return self.current
+
+    # ---- thumbnails and the preview
+
+    def _thumb_ready(self, uri):
+        if self.tab is not None:
+            self.tab.view.thumb_ready(uri)
+        self.preview.thumb_ready(uri)
+
+    def show_preview(self, tab):
+        """Space: the selection, if more than one is selected, else all the files shown from the cursor on."""
+        view = tab.view
+        chosen = view.selection()
+        cursor = view.cursor()
+        if len(chosen) > 1:
+            entries = chosen
+        else:
+            entries = view.shown_entries()
+            cursor = cursor or (chosen[0] if chosen else None)
+        if cursor is None or cursor not in entries:
+            cursor = chosen[0] if chosen and len(chosen) > 1 else None
+        if cursor is None:
+            return
+        self._preview_tab, self._preview_all = tab, len(chosen) <= 1
+        self.preview.show(entries, entries.index(cursor))
+
+    def _previewed(self, entry):
+        """The file previewed becomes the one selected, so that closing leaves one where one was."""
+        tab = self._preview_tab
+        if tab is not None and self._preview_all and tab.view.cursor() is not entry:
+            tab.view.select([entry.uri])
+
+    def _preview_state(self, uri, kind):
+        self.a_preview.set_state(GLib.Variant("(ss)", (uri, kind)))
+        if not uri and self._preview_tab is not None:
+            self._preview_tab = None
+            if self.tab is not None:
+                self.tab.view.area.grab_focus()
+
+    def do_key_press_event(self, event):
+        # a text entry has the keys first: Ctrl+C, Ctrl+V and Delete there are for its text, not for files
+        focus = self.get_focus()
+        if not isinstance(focus, Gtk.Editable):
+            return Gtk.ApplicationWindow.do_key_press_event(self, event)
+        if self.propagate_key_event(event):
+            return True
+        self._typing = True         # what the entry left: no file operation runs from it
+        try:
+            return Gtk.ApplicationWindow.do_key_press_event(self, event)
+        finally:
+            self._typing = False
+
+    def _composited(self):
+        screen = self.get_screen()
+        ctx = self.get_style_context()
+        if screen.is_composited() and self.get_visual() == screen.get_rgba_visual():
+            ctx.add_class("translucent")
+        else:
+            ctx.remove_class("translucent")
+
+    def _error(self, text):
+        if self.tab is not None:
+            self.tab.say(text)
+
+    def _describe(self):
+        """The sidebar's places, in the action places, when idle."""
+        if not self._described:
+            self._described = GLib.idle_add(self._described_now)
+
+    def _described_now(self):
+        self._described = 0
+        self.a_places.set_state(GLib.Variant("a(sssiiiii)", self.sidebar.describe()))
+        return False
+
+    # ---- tabs
+
+    def _new_tab(self):
+        tab = Tab(self)
+        title = Gtk.Label(max_width_chars=24, ellipsize=Pango.EllipsizeMode.MIDDLE)
+        close = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU)
+        close.set_tooltip_text(_("Close tab"))
+        close.connect("clicked", lambda *_: self._close(tab))
+        head = Gtk.Box(spacing=6)
+        head.pack_start(title, True, True, 0)
+        head.pack_start(close, False, False, 0)
+        head.show_all()
+        tab.label = title
+        tab.connect("moved", self._moved)
+        tab.show_all()
+        tab.bar.set_reveal_child(False)
+        n = self.notebook.get_current_page()
+        self.notebook.insert_page(tab, head, n + 1 if n >= 0 else -1)
+        self.notebook.set_tab_reorderable(tab, True)
+        self.notebook.set_show_tabs(self.notebook.get_n_pages() > 1)
+        return tab
+
+    def _close(self, tab):
+        if self.notebook.get_n_pages() == 1:
+            self.close()
+            return
+        tab.stop()
+        self.notebook.remove_page(self.notebook.page_num(tab))
+        tab.destroy()
+
+    def _removed(self, nb, child, n):
+        self.notebook.set_show_tabs(self.notebook.get_n_pages() > 1)
+        if child is self.current:
+            n = self.notebook.get_current_page()
+            self.current = self.notebook.get_nth_page(n) if n >= 0 else None
+        self._update()
+
+    def _switched(self, nb, tab, n):
+        # at once, not when idle: folders being listed would keep an idle callback waiting
+        self.preview.close()
+        self.current = tab
+        if tab.stale:
+            tab.refresh()
+        self._update(n)
+
+    def _moved(self, tab):
+        if tab is self._preview_tab:
+            self.preview.close()
+        name = display_name(Gio.File.new_for_uri(tab.uri))
+        tab.label.set_text(name)
+        tab.label.set_width_chars(min(len(name), 24))     # an ellipsized label would want no room at all
+        if tab is self.tab:
+            self._update()
+
+    # ---- actions
+
+    def _actions(self):
+        def simple(name, callback, param=None):
+            a = Gio.SimpleAction.new(name, GLib.VariantType(param) if param else None)
+            a.connect("activate", callback)
+            self.add_action(a)
+            return a
+
+        def stateful(name, value, callback):
+            param = None if isinstance(value, bool) else GLib.VariantType(
+                "s" if isinstance(value, str) else "i")
+            variant = GLib.Variant("b" if isinstance(value, bool) else "s" if isinstance(value, str) else "i", value)
+            a = Gio.SimpleAction.new_stateful(name, param, variant)
+            a.connect("change-state", callback)
+            self.add_action(a)
+            return a
+
+        self.a_back = simple("back", lambda *_: self.tab and self.tab.go_back())
+        self.a_forward = simple("forward", lambda *_: self.tab and self.tab.go_forward())
+        self.a_up = simple("up", lambda *_: self.tab and self.tab.go_up())
+        simple("home", lambda *_: self.open(Gio.File.new_for_path(GLib.get_home_dir()).get_uri()))
+        simple("reload", lambda *_: self.tab and self.tab.reload())
+        simple("new-tab", lambda *_: self.tab and self.open(self.tab.uri, new_tab=True))
+        simple("close-tab", lambda *_: self.tab and self._close(self.tab))
+        simple("next-tab", lambda *_: self._step_tab(1))
+        simple("previous-tab", lambda *_: self._step_tab(-1))
+        simple("edit-location", lambda *_: self._edit_location())
+        simple("zoom-in", lambda *_: self.tab and self.tab.zoom(1))
+        simple("zoom-out", lambda *_: self.tab and self.tab.zoom(-1))
+        simple("zoom-normal", lambda *_: self.tab and self.tab.zoom(0))
+        simple("select-all", lambda *_: self.tab and self.tab.view.select_all())
+        simple("bookmark", lambda *_: self.tab and not self.tab.recent and self.sidebar.add_bookmark(self.tab.uri))
+        simple("find", lambda *_: self.tab and self.tab.open_search())
+        # what is searched for in the tab shown; setting it searches, "" leaves the search
+        self.a_search = stateful("search", "", self._set_search)
+        def files(callback):
+            """An operation on files: not from keys a text entry had first."""
+            return lambda *_: None if self._typing else callback()
+        self._typing = False
+        self.a_copy = simple("copy", files(lambda: self._copy(False)))
+        self.a_cut = simple("cut", files(lambda: self._copy(True)))
+        self.a_paste = simple("paste", files(self._paste))
+        self.a_rename = simple("rename", files(self._rename))
+        self.a_new_folder = simple("new-folder", files(self._new_folder))
+        self.a_new_file = simple("new-file", files(self._new_file))
+        self.a_link = simple("link", files(self._link))
+        self.a_compress = simple("compress", files(self._compress))
+        self.a_extract = simple("extract", files(self._extract))
+        self.a_open = simple("open", files(self._open_selected))
+        self.a_open_with = simple("open-with", lambda a, v: None if self._typing else self._open_with(v.get_string()),
+                                  "s")
+        self.a_open_other = simple("open-with-other", files(self._open_with_other))
+        self.a_wallpaper = simple("wallpaper", files(self._wallpaper))
+        self.a_terminal = simple("open-terminal", files(self._open_terminal))
+        self.a_properties = simple("properties", files(self._properties))
+        self.a_trash = simple("trash", files(self._trash))
+        self.a_delete = simple("delete", files(self._delete))
+        self.a_restore = simple("restore", files(self._restore))
+        self.a_empty = simple("empty-trash", files(self._empty_trash))
+        self.a_undo = simple("undo", files(lambda: self._undo(False)))
+        self.a_redo = simple("redo", files(lambda: self._undo(True)))
+        self.a_location = stateful("location", "", self._set_location)
+        self.a_tab = stateful("tab", 0, self._set_tab)
+        self.a_hidden = stateful("show-hidden", False, self._set_hidden)
+        self.a_mode = stateful("mode", "grid", self._set_pref("mode"))
+        self.a_sort = stateful("sort", "name", self._set_pref("sort"))
+        self.a_descending = stateful("descending", False, self._set_pref("descending"))
+        self.a_group = stateful("group", "none", self._set_pref("group"))
+        # what the tab says, also for scripts and tests; read only
+        self.a_message = stateful("message", "", lambda *_: None)
+        # the sidebar's places and where they are, for scripts and tests; read only
+        self.a_places = Gio.SimpleAction.new_stateful("places", None, GLib.Variant("a(sssiiiii)", []))
+        self.add_action(self.a_places)
+        # what the preview shows: its URI and how (image, video, text, thumbnail, info, open); read only
+        self.a_preview = Gio.SimpleAction.new_stateful("preview", None, GLib.Variant("(ss)", ("", "")))
+        self.add_action(self.a_preview)
+        # how many operations run, in any window; read only
+        self.a_operations = Gio.SimpleAction.new_stateful("operations", None, GLib.Variant("i", 0))
+        self.add_action(self.a_operations)
+        # the file area's items in sight and where they are, for scripts and tests; read only
+        self.a_items = Gio.SimpleAction.new_stateful("items", None, GLib.Variant("a(siiii)", []))
+        self.add_action(self.a_items)
+
+    def _set_search(self, action, value):
+        tab, text = self.tab, value.get_string()
+        if tab is not None:
+            if text:
+                tab.search_for(text)
+            else:
+                tab.leave_search()
+
+    def searched(self, tab):
+        if tab is self.tab:
+            self.a_search.set_state(GLib.Variant("s", tab.query or ""))
+
+    def _set_location(self, action, value):
+        self.open(value.get_string())
+
+    def _set_tab(self, action, value):
+        n = value.get_int32()
+        if 0 <= n < self.notebook.get_n_pages():
+            self.notebook.set_current_page(n)
+
+    def _step_tab(self, step):
+        n = self.notebook.get_n_pages()
+        if n > 1:
+            self.notebook.set_current_page((self.notebook.get_current_page() + step) % n)
+
+    def _set_hidden(self, action, value):
+        action.set_state(value)
+        self.show_hidden = value.get_boolean()
+        for i in range(self.notebook.get_n_pages()):
+            self.notebook.get_nth_page(i).hidden_changed()
+            self.notebook.get_nth_page(i).refresh()
+
+    def _set_pref(self, name):
+        def change(action, value):
+            tab = self.tab
+            if tab is None:
+                return
+            action.set_state(value)
+            v = value.unpack()
+            setattr(tab.view_prefs, name, None if name == "group" and v == "none" else v)
+            tab.save()
+        return change
+
+    def _update(self, n=None):
+        """The toolbar, title and states follow the current tab."""
+        tab = self.tab
+        if tab is None or tab.uri is None:
+            return False
+        f = Gio.File.new_for_uri(tab.uri)
+        self.set_title(display_name(f))
+        self.a_back.set_enabled(bool(tab.back))
+        self.a_forward.set_enabled(bool(tab.forward))
+        self.a_up.set_enabled(f.get_parent() is not None)
+        self.a_location.set_state(GLib.Variant("s", tab.uri))
+        self.a_tab.set_state(GLib.Variant("i", self.notebook.get_current_page() if n is None else n))
+        v = tab.view_prefs
+        self.a_mode.set_state(GLib.Variant("s", v.mode))
+        self.a_sort.set_state(GLib.Variant("s", v.sort))
+        self.a_descending.set_state(GLib.Variant("b", v.descending))
+        self.a_group.set_state(GLib.Variant("s", v.group or "none"))
+        self.mode_icon.set_from_icon_name("view-list-symbolic" if v.mode == "list" else "view-grid-symbolic",
+                                          Gtk.IconSize.BUTTON)
+        self.said(tab)
+        self.searched(tab)
+        self._path(f)
+        self.sidebar.set_current("trash:///" if in_trash(tab.uri) else tab.uri)
+        self.selection_changed(tab)
+        if not self.location.get_visible():
+            tab.view.area.grab_focus()
+        return False
+
+    def said(self, tab):
+        if tab is self.tab:
+            text = tab.message.get_text() if tab.bar.get_reveal_child() else ""
+            self.a_message.set_state(GLib.Variant("s", text))
+
+    # ---- operations
+
+    def _selected(self):
+        tab = self.tab
+        return [e.uri for e in tab.view.selection()] if tab is not None else []
+
+    @staticmethod
+    def _many(tab):
+        """Whether tab shows files from many folders (found, or used lately), not those of its folder."""
+        return tab.query is not None or tab.recent
+
+    def _folder_of(self, tab, chosen):
+        """The folder the chosen files are in, as a URI: the one shown, or, for files from many, the one they
+        share; None if they share none."""
+        if not self._many(tab):
+            return tab.uri
+        parents = {p.get_uri() if p is not None else None
+                   for p in (Gio.File.new_for_uri(e.uri).get_parent() for e in chosen)}
+        return parents.pop() if len(parents) == 1 else None
+
+    @staticmethod
+    def _parent_uri(uri):
+        p = Gio.File.new_for_uri(uri).get_parent()
+        return p.get_uri() if p is not None else None
+
+    def _names_beside(self, tab, chosen):
+        """The names in each folder of the chosen files: folder URI -> names."""
+        names = {}
+        for e in chosen:
+            folder = self._parent_uri(e.uri)
+            if folder is None or folder in names:
+                continue
+            path = Gio.File.new_for_uri(folder).get_path()
+            if not self._many(tab) and folder == tab.uri:
+                names[folder] = {x.name for x in tab.entries.values()}
+            elif path is not None:
+                try:
+                    names[folder] = set(os.listdir(path))
+                except OSError:
+                    names[folder] = set()
+            else:
+                names[folder] = set()
+        return names
+
+    @staticmethod
+    def _trash_top(tab, chosen):
+        """Whether the chosen files are right in the Trash shown, where they can be restored or deleted from."""
+        here = Gio.File.new_for_uri(tab.uri)
+        return is_trash(tab.uri) and all(_parent_is(e.uri, here) for e in chosen)
+
+    def selection_changed(self, tab):
+        """Which operations can be done follows what is selected, and where."""
+        if tab is not self.tab or tab.uri is None:
+            return
+        chosen = tab.view.selection()
+        some = bool(chosen)
+        many = self._many(tab)
+        inside = in_trash(tab.uri) or any(in_trash(e.uri) for e in chosen)
+        trash = self._trash_top(tab, chosen)
+        below = inside and not trash
+        folder = self._folder_of(tab, chosen) if some or not many else None
+        local = folder is not None and Gio.File.new_for_uri(folder).get_path() is not None
+        for a, on in ((self.a_copy, some), (self.a_cut, some and not inside), (self.a_rename, some and not inside),
+                      (self.a_trash, some and not below), (self.a_delete, some and not below and not tab.recent),
+                      (self.a_restore, some and trash), (self.a_paste, not inside and not many),
+                      (self.a_new_folder, not inside and not many), (self.a_new_file, not inside and not many),
+                      (self.a_empty, in_trash(tab.uri)),
+                      (self.a_link, some and not inside and local), (self.a_compress, some and not inside and local),
+                      (self.a_extract, some and not inside and local and
+                       all(can_extract(e.content_type) for e in chosen)),
+                      (self.a_open, some), (self.a_open_with, some and not inside),
+                      (self.a_open_other, some and not inside),
+                      (self.a_wallpaper, len(chosen) == 1 and not inside and self._image(chosen[0])),
+                      (self.a_terminal, self._terminal_folder(tab) is not None)):
+            a.set_enabled(on)
+
+    def _jobs_changed(self):
+        self.a_operations.set_state(GLib.Variant("i", len(self.jobs.running)))
+        self.a_undo.set_enabled(self.jobs.journal.can_undo)
+        self.a_redo.set_enabled(self.jobs.journal.can_redo)
+
+    def _tell(self, tab, text):
+        """Say text in tab, or in the tab shown if that one is closed; nothing if the window is."""
+        if self._gone:
+            return
+        if tab is not None and tab.get_parent() is self.notebook:
+            tab.say(text)
+        elif self.tab is not None:
+            self.tab.say(text)
+
+    def _run(self, title, work, tab, select=False, alone=False, bytes_=False, confirm=None, after=None, gone=(),
+             crumble=False):
+        """Run work(ops, job) as an operation; then say what went wrong, select what it made, and after(result).
+
+        gone: the URIs it takes away (moved, trashed, deleted, renamed): no longer shown among what was found, at
+        once; what is still there comes back with the search made again."""
+        folder = tab.uri if tab is not None else None
+        gone = list(gone)
+        shots = tab.view.snapshot(gone) if crumble and tab is not None else {}     # while they are there
+
+        def done(result, message):
+            if shots and tab.uri == folder and tab.get_parent() is self.notebook:
+                tab.view.crumble({u: s for u, s in shots.items()
+                                  if not Gio.File.new_for_uri(u).query_exists(None)})     # only what did go
+            if message:
+                self._tell(tab, message)
+            if tab is not None and tab.get_parent() is self.notebook and tab.uri == folder:
+                tab.operation_done(gone)
+            if select and result and tab is not None and tab.uri == folder and tab.get_parent() is self.notebook:
+                tab.select_later([u for u in result if u])
+            if after is not None:
+                after(result)
+        return self.jobs.start(title, self, work, done, alone=alone, bytes_=bytes_, confirm=confirm)
+
+    def _copy(self, cut):
+        uris = self._selected()
+        if uris:
+            self.jobs.clipboard.set(uris, cut)
+
+    def _paste(self):
+        tab = self.tab
+        if tab is None or in_trash(tab.uri) or self._many(tab):
+            return
+        folder = tab.uri
+
+        def got(uris, cut):
+            if not uris:
+                tab.say(_("There are no files on the clipboard."))
+            else:
+                self.transfer(tab, uris, folder, "move" if cut else "copy", from_cut=cut)
+        self.jobs.clipboard.request(got)
+
+    def transfer(self, tab, uris, folder, how, from_cut=False):
+        """Copy, move or link uris into folder. A copy into the folder it comes from is made beside it; moving
+        there does nothing."""
+        if in_trash(folder):
+            return      # nothing goes into the Trash but by trashing it
+        d = Gio.File.new_for_uri(folder)
+        here = [u for u in uris if how != "link" and _parent_is(u, d)]
+        rest = [u for u in uris if u not in here]
+        if how == "move":
+            here = []
+        # what comes out of the Trash, also as a cut another program offers, is a copy: it stays there with
+        # its .trashinfo
+        out = [u for u in rest if how == "move" and in_trash(u)]
+        rest = [u for u in rest if u not in out]
+        if not here and not rest and not out:
+            return
+
+        def work(ops, job):
+            got = []
+            if rest:
+                got += getattr(ops, how)(rest, folder, job.cancellable)
+            if out and not job.cancellable.is_cancelled():
+                got += ops.copy(out, folder, job.cancellable)
+            if here and not job.cancellable.is_cancelled():
+                got += ops.duplicate(here, job.cancellable)
+            return got
+
+        def after(result):
+            if from_cut and result:
+                self.jobs.clipboard.forget_cut(uris)
+        title = {"copy": _("Copying"), "move": _("Moving"), "link": _("Making links")}[how]
+        self._run(title, work, tab, select=True, bytes_=how != "link", after=after,
+                  gone=rest if how == "move" else ())
+
+    def dropped(self, tab, uris, folder, plan):
+        """Files dropped on tab, into folder: plan is what lumen_files_view.drop_plan says to do."""
+        if plan == "trash":
+            if is_trash(folder) and not any(in_trash(u) for u in uris):
+                self._trash_uris(tab, uris)
+        elif plan in ("copy", "move", "link"):
+            self.transfer(tab, uris, folder, plan)
+
+    def _rename(self):
+        tab = self.tab
+        chosen = tab.view.selection() if tab is not None else []
+        if not chosen or in_trash(tab.uri) or any(in_trash(e.uri) for e in chosen):
+            return
+        existing = self._names_beside(tab, chosen)
+        folders = [self._parent_uri(e.uri) for e in chosen]
+        if len(chosen) == 1:
+            e = chosen[0]
+            shown = label(e.name)
+
+            def check(text):
+                return None if text == shown else name_problems([e.name], [text], existing, folders)[0]
+
+            def done(text):
+                if text != shown:
+                    self._run(_("Renaming"), lambda ops, job: [ops.rename(e.uri, text, job.cancellable)], tab,
+                              select=True, gone=[e.uri])
+            name_dialog(self, _("Rename"), _("_Rename"), shown, check, done, select_stem=not e.is_dir)
+            return
+
+        def done_many(names):
+            pairs = [(e.uri, n) for e, n in zip(chosen, names) if n != e.name]
+            if pairs:
+                self._run(_("Renaming"), lambda ops, job: ops.rename_many([u for u, _n in pairs],
+                                                                          [n for _u, n in pairs], job.cancellable),
+                          tab, select=True, gone=[u for u, _n in pairs])
+        BatchRename(self, [e.name for e in chosen], existing, done_many, folders)
+
+    def _new_folder(self):
+        tab = self.tab
+        if tab is None or in_trash(tab.uri) or self._many(tab):
+            return
+        existing = {e.name for e in tab.entries.values()}
+        name, n = _("New folder"), 2
+        while name in existing:
+            name, n = "%s (%d)" % (_("New folder"), n), n + 1
+        folder = tab.uri
+
+        def done(text):
+            self._run(_("Making a folder"), lambda ops, job: [ops.mkdir(folder, text, job.cancellable)], tab,
+                      select=True)
+        name_dialog(self, _("New folder"), _("C_reate"), name, lambda t: name_problems([""], [t], existing)[0], done,
+                    select_stem=False)
+
+    def _new_file(self):
+        tab = self.tab
+        if tab is None or in_trash(tab.uri) or self._many(tab):
+            return
+        existing = {e.name for e in tab.entries.values()}
+        name, n = _("New file"), 2
+        while name in existing:
+            name, n = "%s (%d)" % (_("New file"), n), n + 1
+        folder = tab.uri
+
+        def done(text):
+            self._run(_("Making a file"), lambda ops, job: [ops.mkfile(folder, text, job.cancellable)], tab,
+                      select=True)
+        name_dialog(self, _("New file"), _("C_reate"), name, lambda t: name_problems([""], [t], existing)[0], done,
+                    select_stem=True)
+
+    def _link(self):
+        tab, uris = self.tab, self._selected()
+        if not uris or in_trash(tab.uri) or any(in_trash(u) for u in uris):
+            return
+        folder = self._folder_of(tab, tab.view.selection())
+        if folder is None:
+            return
+        self._run(_("Making links"), lambda ops, job: ops.link(uris, folder, job.cancellable), tab, select=True)
+
+    def _compress(self):
+        tab = self.tab
+        chosen = tab.view.selection() if tab is not None else []
+        if not chosen or in_trash(tab.uri) or any(in_trash(e.uri) for e in chosen):
+            return
+        where = self._folder_of(tab, chosen)
+        if where is None:
+            return
+        uris = [e.uri for e in chosen]
+        existing = self._names_beside(tab, chosen).get(where, set())
+        folder = Gio.File.new_for_uri(where)
+        stem = label(archive_name([e.name for e in chosen], chosen[0].is_dir, _("Archive")))
+
+        def done(name):
+            dest = folder.get_child(name).get_uri()
+            self._run(_("Compressing"), lambda ops, job: [ops.compress(uris, dest, job.cancellable)], tab,
+                      select=True)
+        compress_dialog(self, stem, existing, done)
+
+    def _extract(self):
+        tab = self.tab
+        chosen = tab.view.selection() if tab is not None else []
+        uris = [e.uri for e in chosen if can_extract(e.content_type)]
+        if not uris or in_trash(tab.uri) or any(in_trash(u) for u in uris):
+            return
+        folder = self._folder_of(tab, chosen)
+        if folder is None:
+            return
+
+        def work(ops, job):
+            got = []
+            for u in uris:
+                if job.cancellable.is_cancelled():
+                    break
+                got.append(ops.extract(u, folder, job.cancellable))
+            return got
+        self._run(_("Extracting"), work, tab, select=True)
+
+    # ---- opening, and what runs on files
+
+    def _launch_failed(self, name, error):
+        self._error(_("“%(name)s” could not be opened: %(error)s") % {"name": name, "error": error})
+
+    def _open_selected(self):
+        tab = self.tab
+        chosen = tab.view.selection() if tab is not None else []
+        folders = [e for e in chosen if e.is_dir]
+        for e in chosen:
+            if not e.is_dir:
+                tab._activated(tab.view, e)
+        for i, e in enumerate(folders):
+            self.open(e.uri, new_tab=len(chosen) > 1 or i > 0)
+
+    def _content_type(self):
+        chosen = self.tab.view.selection() if self.tab is not None else []
+        return chosen[0].content_type if chosen else None
+
+    def _launch(self, app, uris):
+        ctx = self.get_display().get_app_launch_context()
+        try:
+            app.launch_uris(uris, ctx)
+        except GLib.Error as e:
+            self._launch_failed(app.get_display_name() or app.get_name() or "?", e.message)
+
+    def _open_with(self, app_id):
+        uris = self._selected()
+        if not uris or in_trash(self.tab.uri):
+            return
+        try:
+            app = Gio.DesktopAppInfo.new(app_id)
+        except TypeError:
+            app = None
+        if app is None:
+            self._error(_("There is no application “%s”.") % app_id)
+            return
+        self._launch(app, uris)
+
+    def _open_with_other(self):
+        uris, ct = self._selected(), self._content_type()
+        if not uris or in_trash(self.tab.uri):
+            return
+        d = Gtk.AppChooserDialog.new_for_content_type(self, Gtk.DialogFlags.MODAL, ct or "application/octet-stream")
+        d.get_style_context().add_class("files-dialog")
+        always = Gtk.CheckButton.new_with_mnemonic(_("_Always use it for this kind of file"))
+        d.get_content_area().pack_start(always, False, False, 0)
+        always.show()
+
+        def response(dialog, r):
+            app = dialog.get_app_info() if r == Gtk.ResponseType.OK else None
+            default = always.get_active()
+            dialog.destroy()
+            if app is None:
+                return
+            if default and ct:
+                try:
+                    app.set_as_default_for_type(ct)
+                except GLib.Error as e:
+                    self._error(_("It could not be made the default: %s") % e.message)
+            self._launch(app, uris)
+        d.connect("response", response)
+        d.show()
+
+    @staticmethod
+    def _image(entry):
+        return (not entry.is_dir and (entry.content_type or "").startswith("image/")
+                and Gio.File.new_for_uri(entry.uri).get_path() is not None)
+
+    def _terminal_folder(self, tab):
+        """Where Open Terminal Here opens one: the folder selected, if one is, else the one shown."""
+        chosen = tab.view.selection()
+        uri = chosen[0].uri if len(chosen) == 1 and chosen[0].is_dir else tab.uri
+        return Gio.File.new_for_uri(uri).get_path() if uri else None
+
+    def _spawn(self, argv, cwd=None):
+        """Run argv on its own, in cwd; whether it started. Its end is waited for, so it leaves no zombie."""
+        try:
+            p = subprocess.Popen([os.fsencode(a) for a in argv], cwd=os.fsencode(cwd) if cwd else None,
+                                 stdin=subprocess.DEVNULL, start_new_session=True)
+        except OSError as e:
+            self._error(_("“%(name)s” could not be run: %(error)s") % {"name": os.path.basename(argv[0]),
+                                                                        "error": e.strerror or str(e)})
+            return False
+        GLib.child_watch_add(GLib.PRIORITY_DEFAULT, p.pid, lambda *_a: setattr(p, "returncode", 0))
+        return True
+
+    def _open_terminal(self):
+        tab = self.tab
+        folder = self._terminal_folder(tab) if tab is not None else None
+        if folder is None:
+            return
+        argv = terminal()
+        if argv is None:
+            self._error(_("There is no terminal to open."))
+            return
+        self._spawn(argv, folder)
+
+    def _wallpaper(self):
+        tab = self.tab
+        chosen = tab.view.selection() if tab is not None else []
+        if len(chosen) != 1 or not self._image(chosen[0]):
+            return
+        exe = shutil.which("lumen-wallpaper")
+        if exe is None:
+            self._error(_("lumen-wallpaper is not installed."))
+            return
+        # an absolute path: it never reads as an option
+        self._spawn([exe, os.path.abspath(Gio.File.new_for_uri(chosen[0].uri).get_path())])
+
+    def _properties(self):
+        tab = self.tab
+        if tab is None or not (self._selected() or not self._many(tab)):
+            return
+        Properties(self, self._selected() or [tab.uri], self._icons_changed)
+
+    def _icons_changed(self):
+        """A folder was given another icon: show it wherever it is."""
+        for w in self.get_application().get_windows():
+            if isinstance(w, Window):
+                for tab in w.notebook.get_children():
+                    tab.reload()
+                w.sidebar.rebuild()
+
+    def _trash(self):
+        """Delete: to the Trash; in the Trash, for good (once agreed); in Recent, out of the list only."""
+        tab, uris = self.tab, self._selected()
+        if not uris:
+            return
+        if tab.recent:
+            tab.folder.forget(uris)
+            return
+        chosen = tab.view.selection()
+        if self._trash_top(tab, chosen):
+            self._delete_from_trash(tab, uris)
+        elif not in_trash(tab.uri) and not any(in_trash(u) for u in uris):
+            self._trash_uris(tab, uris)
+
+    def _trash_uris(self, tab, uris):
+        confirm = (_("“%s” cannot go to the Trash there: it will be deleted for good."),
+                   _("%d items cannot go to the Trash there: they will be deleted for good."), _("_Delete"))
+        self._run(_("Moving to the Trash"), lambda ops, job: ops.trash(uris, job.cancellable), tab, confirm=confirm,
+                  gone=uris, crumble=True)
+
+    def _delete(self):
+        tab, uris = self.tab, self._selected()
+        if not uris or tab.recent:
+            return
+        if self._trash_top(tab, tab.view.selection()):
+            self._delete_from_trash(tab, uris)
+        elif not in_trash(tab.uri) and not any(in_trash(u) for u in uris):
+            self._run(_("Deleting"), lambda ops, job: ops.delete(uris, job.cancellable), tab, gone=uris, crumble=True)
+
+    @staticmethod
+    def _delete_trashed(ops, job, uris):
+        """Delete for good what is in the Trash, once the user agrees."""
+        if not uris[0].startswith("trash:"):
+            got = ops.delete(uris, job.cancellable)
+            _forget_trashinfo(got)
+            return got
+        if not ops.callbacks.confirm_unrecoverable(uris):    # GVfs deletes each with all in it, and its info
+            return []
+        done = []
+        for u in uris:
+            f = Gio.File.new_for_uri(u)
+            while not job.cancellable.is_cancelled():
+                try:
+                    f.delete(job.cancellable)
+                    done.append(u)
+                    break
+                except GLib.Error as e:
+                    if job.cancellable.is_cancelled():
+                        break
+                    answer = ops.callbacks.ask_error(u, e.message)
+                    if answer == "skip":
+                        break
+                    if answer != "retry":
+                        return done
+        return done
+
+    def _delete_from_trash(self, tab, uris):
+        self._run(_("Deleting"), lambda ops, job: self._delete_trashed(ops, job, uris), tab, gone=uris,
+                  crumble=True)
+
+    def _restore(self):
+        tab, uris = self.tab, self._selected()
+        if uris and self._trash_top(tab, tab.view.selection()):
+            self._run(_("Restoring"), lambda ops, job: ops.restore(uris, job.cancellable), tab, gone=uris)
+
+    def _empty_trash(self):
+        where = trash_uri()
+
+        def work(ops, job):
+            f = Gio.File.new_for_uri(where)
+            uris = [f.get_child(i.get_name()).get_uri() for i in
+                    f.enumerate_children("standard::name", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, job.cancellable)]
+            return self._delete_trashed(ops, job, uris) if uris else []
+        confirm = (_("“%s”, in the Trash, will be deleted for good."),
+                   _("The %d items in the Trash will be deleted for good."), _("_Empty Trash"))
+        self._run(_("Emptying the Trash"), work, self.tab, confirm=confirm)
+
+    def _undo(self, redo):
+        journal = self.jobs.journal
+        if not (journal.can_redo if redo else journal.can_undo):
+            return
+
+        def work(ops, job):
+            if redo:
+                journal.redo(ops.callbacks, job.cancellable)
+                return []
+            return journal.undo(ops.callbacks, job.cancellable)
+
+        def after(skipped):
+            if skipped:
+                self._tell(tab, N_("%d item was left as it is: it changed since.",
+                                   "%d items were left as they are: they changed since.", len(skipped)) % len(skipped))
+        tab = self.tab
+        self._run(_("Redoing") if redo else _("Undoing"), work, tab, alone=True, after=after)
+
+    def context_menu(self, tab, event):
+        chosen = tab.view.selection()
+        trash = in_trash(tab.uri) or any(in_trash(e.uri) for e in chosen)
+        many = self._many(tab)
+        menu = Gio.Menu()
+        if chosen and not trash:
+            first = Gio.Menu()
+            first.append(_("Open"), "win.open")
+            apps = Gio.Menu()
+            ct = chosen[0].content_type
+            for app in (Gio.AppInfo.get_all_for_type(ct) if ct else [])[:_OPEN_WITH_MAX]:
+                if app.get_id():
+                    item = Gio.MenuItem.new(_menu_text(app.get_display_name() or app.get_name()), None)
+                    item.set_action_and_target_value("win.open-with", GLib.Variant("s", app.get_id()))
+                    apps.append_item(item)
+            other = Gio.Menu()
+            other.append(_("Other Application…"), "win.open-with-other")
+            apps.append_section(None, other)
+            first.append_submenu(_("Open With"), apps)
+            menu.append_section(None, first)
+        clip = Gio.Menu()
+        if is_trash(tab.uri):
+            clip.append(_("Restore"), "win.restore")
+        elif not trash:
+            for text, action in ((_("Cut"), "win.cut"), (_("Copy"), "win.copy"), (_("Paste"), "win.paste")):
+                if action != "win.paste" or not many:
+                    clip.append(text, action)
+        menu.append_section(None, clip)
+        second = Gio.Menu()
+        if not trash:
+            second.append(_("Rename…"), "win.rename")
+            if not many:
+                second.append(_("New folder…"), "win.new-folder")
+                second.append(_("New file…"), "win.new-file")
+            second.append(_("Create Link"), "win.link")
+            # in Recent, Delete takes a file out of the list: the file stays
+            second.append(_("Remove from Recent") if tab.recent else _("Move to the Trash"), "win.trash")
+        if not tab.recent:
+            second.append(_("Delete for good…"), "win.delete")
+        if in_trash(tab.uri):
+            second.append(_("Empty Trash"), "win.empty-trash")
+        menu.append_section(None, second)
+        if not trash:
+            more = Gio.Menu()
+            if chosen and self.a_compress.get_enabled():
+                more.append(_("Compress…"), "win.compress")
+            if self.a_extract.get_enabled():
+                more.append(_("Extract Here"), "win.extract")
+            if self.a_wallpaper.get_enabled():
+                more.append(_("Set as Wallpaper"), "win.wallpaper")
+            more.append(_("Open Terminal Here"), "win.open-terminal")
+            menu.append_section(None, more)
+        props = Gio.Menu()
+        props.append(_("Properties"), "win.properties")
+        menu.append_section(None, props)
+        third = Gio.Menu()
+        third.append(_("Undo"), "win.undo")
+        third.append(_("Redo"), "win.redo")
+        menu.append_section(None, third)
+        popup = Gtk.Menu.new_from_model(menu)
+        popup.get_style_context().add_class("files-menu")
+        popup.attach_to_widget(self, None)
+        popup.connect("deactivate", lambda m: GLib.idle_add(m.destroy))
+        popup.popup_at_pointer(event)
+
+    def describe_items(self, tab):
+        if tab is self.tab and not self._items_pending:
+            self._items_pending = GLib.idle_add(self._items_now)
+
+    def _items_now(self):
+        self._items_pending = 0
+        if self._gone:
+            return False
+        items = self.tab.view.describe() if self.tab is not None else []
+        if items != self._items:
+            self._items = items
+            self.a_items.set_state(GLib.Variant("a(siiii)", items))
+        return False
+
+    # ---- toolbar
+
+    def _button(self, icon, tip, action=None):
+        b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+        b.set_tooltip_text(tip)
+        b.set_can_focus(False)
+        if action:
+            b.set_action_name(action)
+        return b
+
+    def _menu_button(self, icon, tip, menu):
+        b = Gtk.MenuButton(menu_model=menu, can_focus=False, tooltip_text=tip)
+        image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+        b.add(image)
+        return b, image
+
+    def _toolbar(self):
+        bar = Gtk.Box(spacing=4)
+        bar.get_style_context().add_class("toolbar")
+        for icon, tip, action in (("go-previous-symbolic", _("Back"), "win.back"),
+                                  ("go-next-symbolic", _("Forward"), "win.forward"),
+                                  ("go-up-symbolic", _("Up"), "win.up")):
+            bar.pack_start(self._button(icon, tip, action), False, False, 0)
+        self.segments = Gtk.Box()
+        self.segments.get_style_context().add_class("path")
+        self.path_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.EXTERNAL,
+                                              vscrollbar_policy=Gtk.PolicyType.NEVER, hexpand=True)
+        self.path_scroll.set_propagate_natural_height(True)
+        self.path_scroll.add(self.segments)
+        # the end of the path, where one is, stays in sight
+        self.path_scroll.get_hadjustment().connect("changed", lambda adj: adj.set_value(adj.get_upper()))
+        self.path_scroll.get_child().set_shadow_type(Gtk.ShadowType.NONE)
+        self.location = Gtk.Entry(hexpand=True, no_show_all=True)
+        self.location.connect("activate", self._location_entered)
+        self.location.connect("key-press-event", self._location_key)
+        self.location.connect("focus-out-event", lambda *_: self._end_location())
+        self.location.set_placeholder_text(_("Folder or file"))
+        bar.pack_start(self.path_scroll, True, True, 6)
+        bar.pack_start(self.location, True, True, 6)
+
+        view = Gio.Menu()
+        modes = Gio.Menu()
+        modes.append(_("Icons"), "win.mode::grid")
+        modes.append(_("List"), "win.mode::list")
+        view.append_section(None, modes)
+        zoom = Gio.Menu()
+        zoom.append(_("Zoom in"), "win.zoom-in")
+        zoom.append(_("Zoom out"), "win.zoom-out")
+        zoom.append(_("Normal size"), "win.zoom-normal")
+        view.append_section(None, zoom)
+        view.append(_("Show hidden files"), "win.show-hidden")
+        b, self.mode_icon = self._menu_button("view-grid-symbolic", _("View"), view)
+        sort = Gio.Menu()
+        keys = Gio.Menu()
+        for key, title in _SORTS:
+            keys.append(title, "win.sort::" + key)
+        sort.append_section(None, keys)
+        sort.append(_("Descending"), "win.descending")
+        s, _image = self._menu_button("view-sort-ascending-symbolic", _("Sort"), sort)
+        group = Gio.Menu()
+        for key, title in _GROUPS:
+            group.append(title, "win.group::" + key)
+        g, _image = self._menu_button("view-list-bullet-symbolic", _("Group"), group)
+        for w in (b, s, g):
+            bar.pack_start(w, False, False, 0)
+        return bar
+
+    def _path(self, f):
+        """The path as buttons, from the root or the home folder down to f."""
+        for child in self.segments.get_children():
+            child.destroy()
+        chain = []
+        home = Gio.File.new_for_path(GLib.get_home_dir())
+        x = f
+        while x is not None:
+            chain.insert(0, x)
+            if x.equal(home):
+                break
+            x = x.get_parent()
+        for i, x in enumerate(chain):
+            b = Gtk.Button(can_focus=False)
+            if x.equal(home):
+                b.set_image(Gtk.Image.new_from_icon_name("user-home-symbolic", Gtk.IconSize.BUTTON))
+                b.set_always_show_image(True)
+            b.set_label(display_name(x) if not x.equal(home) else C_("folder", "Home"))
+            b.get_child().set_property("ellipsize", Pango.EllipsizeMode.MIDDLE) \
+                if isinstance(b.get_child(), Gtk.Label) else None
+            if x.equal(f):
+                b.get_style_context().add_class("here")
+            uri = x.get_uri()
+            b.connect("clicked", lambda _b, uri=uri: self.open(uri))
+            b.connect("draw", self._crumb, i)
+            self.segments.pack_start(b, False, False, 0)
+        self.segments.show_all()
+
+    def _crumb(self, button, cr, level):
+        """The background of the path's step at level: a chevron, 5 % darker at each level."""
+        w, h, point = button.get_allocated_width(), button.get_allocated_height(), 9
+        bg, fg = Gdk.RGBA(), Gdk.RGBA()
+        bg.parse(self.colours["bg"])
+        fg.parse(self.colours["fg"])
+        # the first stands out from the toolbar, more on a dark theme, which has room to darken
+        lift = .10 if bg.red + bg.green + bg.blue < 1.5 else .05
+        dark = max(1 - .05 * level, .4)
+        if button.get_state_flags() & Gtk.StateFlags.PRELIGHT:
+            dark *= .92
+        cr.move_to(0, 0)
+        cr.line_to(w - point, 0)
+        cr.line_to(w, h / 2)
+        cr.line_to(w - point, h)
+        cr.line_to(0, h)
+        if level:
+            cr.line_to(point, h / 2)
+        cr.close_path()
+        cr.set_source_rgb(*((b + (f - b) * lift) * dark
+                            for b, f in ((bg.red, fg.red), (bg.green, fg.green), (bg.blue, fg.blue))))
+        cr.fill()
+        return False        # the label goes on top
+
+    def _edit_location(self):
+        tab = self.tab
+        if tab is None:
+            return
+        f = Gio.File.new_for_uri(tab.uri)
+        self.path_scroll.hide()
+        self.location.show()
+        self.location.set_text(f.get_parse_name())     # a path, or a URI with what is not UTF-8 escaped
+        self.location.grab_focus()
+
+    def _end_location(self):
+        if self.location.get_visible():
+            self.location.hide()
+            self.path_scroll.show()
+        return False
+
+    def _location_key(self, entry, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self._end_location()
+            if self.tab:
+                self.tab.view.area.grab_focus()
+            return True
+        return False
+
+    def _location_entered(self, entry):
+        text = entry.get_text().strip()
+        if not text:
+            return
+        if text == "~" or text.startswith("~/"):
+            text = GLib.get_home_dir() + text[1:]
+        f = Gio.File.parse_name(text)
+        if not f.query_exists(None):
+            self.tab.say(_("There is no “%s”.") % text)
+            return
+        self._end_location()
+        self.open(f.get_uri())

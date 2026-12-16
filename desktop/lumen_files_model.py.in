@@ -1,0 +1,196 @@
+"""What lumen-files shows and how it is ordered: entries, sorting, grouping and each folder's preferences."""
+import gettext, json, locale, os, re, tempfile, unicodedata
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, time, timedelta
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+
+
+def N_(s):
+    return s
+
+
+def label(name):
+    """A name as it can be shown: bytes that are not UTF-8 become �, and so do control characters such as a
+    newline; names come from the file system and may hold both."""
+    try:
+        text = name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+    except UnicodeEncodeError:      # a surrogate that no byte could have made
+        text = name.encode("utf-8", "replace").decode("utf-8")
+    if text.isprintable():
+        return text
+    return "".join("\ufffd" if unicodedata.category(c) == "Cc" else c for c in text)
+
+
+@dataclass(frozen=True)
+class Entry:
+    uri: str
+    name: str
+    is_dir: bool
+    size: int
+    mtime: int
+    created: int | None
+    content_type: str
+    hidden: bool
+    is_link: bool
+    icon: str | None = None       # the picture the user gave a folder
+
+
+def _natural(name):
+    """A key that puts file2 before file10, and the text between numbers where the locale does."""
+    parts = re.split(r"(\d+)", name.casefold())
+    parts[1::2] = [int(p) for p in parts[1::2]]
+    parts[0::2] = [locale.strxfrm(p) for p in parts[0::2]]
+    return parts, name
+
+
+_KEYS = {"name": lambda e: _natural(e.name), "mtime": lambda e: e.mtime, "created": lambda e: e.created,
+         "size": lambda e: 0 if e.is_dir else e.size, "type": lambda e: e.content_type}
+
+
+def sort_entries(entries, key, descending=False):
+    """Folders first; ties by name; an unknown creation time goes last either way."""
+    value = _KEYS[key]
+    by_name = sorted(entries, key=_KEYS["name"])
+    if key == "name":     # sorted already; equal names, if any, may come in either order
+        known = by_name[::-1] if descending else by_name
+    else:
+        known = sorted((e for e in by_name if value(e) is not None), key=value, reverse=descending)
+    ordered = known + [e for e in by_name if value(e) is None]
+    return sorted(ordered, key=lambda e: not e.is_dir)
+
+
+@dataclass
+class Group:
+    id: str
+    title: str
+    entries: list
+
+
+_DOCUMENTS = ("text/", "application/vnd.oasis.opendocument.", "application/vnd.openxmlformats-officedocument.",
+              "application/vnd.ms-")
+_DOCUMENT_TYPES = {"application/pdf", "application/postscript", "application/epub+zip", "application/msword",
+                   "application/rtf", "application/json", "application/xml", "application/toml",
+                   "application/x-yaml", "application/x-shellscript"}
+_ARCHIVE_TYPES = {"application/" + t for t in (
+    "zip", "gzip", "zstd", "x-tar", "x-compressed-tar", "x-bzip", "x-bzip2", "x-bzip-compressed-tar",
+    "x-bzip2-compressed-tar", "x-xz", "x-xz-compressed-tar", "x-zstd-compressed-tar", "x-lzma",
+    "x-lzma-compressed-tar", "x-7z-compressed", "vnd.rar", "x-rar", "x-rar-compressed", "x-cpio",
+    "java-archive", "vnd.ms-cab-compressed", "vnd.debian.binary-package", "x-rpm")}
+
+_TYPES = (("folders", N_("Folders")), ("images", N_("Images")), ("videos", N_("Videos")), ("audio", N_("Audio")),
+          ("documents", N_("Documents")), ("archives", N_("Archives")), ("other", N_("Other files")))
+_DATES = (("today", N_("Today")), ("yesterday", N_("Yesterday")), ("week", N_("This week")),
+          ("month", N_("This month")), ("earlier", N_("Earlier")))
+_SIZES = (("folders", N_("Folders")), ("small", N_("Small")), ("medium", N_("Medium")), ("large", N_("Large")),
+          ("huge", N_("Huge")))
+
+
+def _type_of(e):
+    if e.is_dir:
+        return "folders"
+    t = e.content_type
+    for prefix, group in (("image/", "images"), ("video/", "videos"), ("audio/", "audio")):
+        if t.startswith(prefix):
+            return group
+    if t in _ARCHIVE_TYPES:     # before the documents: one of them is vnd.ms- too
+        return "archives"
+    if t in _DOCUMENT_TYPES or t.startswith(_DOCUMENTS):
+        return "documents"
+    return "other"
+
+
+def _size_of(e):
+    if e.is_dir:
+        return "folders"
+    return "small" if e.size < 10 ** 6 else "medium" if e.size < 10 ** 8 else "large" if e.size < 10 ** 9 else "huge"
+
+
+def _date_of(now):
+    """The date group of an entry. Timestamps are compared, so that no mtime is too odd to convert."""
+    today = now.date()
+
+    def start(day):
+        return datetime.combine(day, time()).timestamp()
+    starts = (("today", start(today)), ("yesterday", start(today - timedelta(1))),
+              ("week", start(today - timedelta(today.weekday()))), ("month", start(today.replace(day=1))))
+    return lambda e: next((group for group, since in starts if e.mtime >= since), "earlier")
+
+
+def group_entries(entries, by, now):
+    """The groups that have something, each in the order the entries came; by None, a single untitled one."""
+    if by is None:
+        entries = list(entries)
+        return [Group("all", "", entries)] if entries else []
+    groups, of = {"type": (_TYPES, _type_of), "size": (_SIZES, _size_of), "date": (_DATES, _date_of(now))}[by]
+    found = {group: [] for group, title in groups}
+    for e in entries:
+        found[of(e)].append(e)
+    return [Group(group, _(title), found[group]) for group, title in groups if found[group]]
+
+
+@dataclass
+class View:
+    """How one folder is shown."""
+    mode: str = "grid"
+    sort: str = "name"
+    descending: bool = False
+    group: str | None = None
+    collapsed: list = field(default_factory=list)
+    zoom: int = 1
+
+
+_VALID = {"mode": lambda v: v in ("grid", "list"),
+          "sort": lambda v: isinstance(v, str) and v in _KEYS,
+          "descending": lambda v: isinstance(v, bool),
+          "group": lambda v: v in (None, "type", "date", "size"),
+          "collapsed": lambda v: isinstance(v, list) and all(isinstance(i, str) for i in v),
+          "zoom": lambda v: type(v) is int}
+
+
+class Prefs:
+    """Each folder's View, kept by URI in a JSON file."""
+
+    def __init__(self, path=None):
+        state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+        self.path = path or os.path.join(state, "lumen-files.json")
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                self._views = json.load(f)
+        except (OSError, ValueError, RecursionError):
+            self._views = {}
+        if not isinstance(self._views, dict):
+            self._views = {}
+
+    def get(self, uri):
+        """A copy: changing it changes nothing until set()."""
+        saved = self._views.get(uri)
+        if not isinstance(saved, dict):
+            return View()
+        view = View(**{k: v for k, v in saved.items() if k in _VALID and _VALID[k](v)})
+        view.collapsed = list(view.collapsed)
+        return view
+
+    def set(self, uri, view):
+        self._views[uri] = asdict(view)
+        folder = os.path.dirname(os.path.abspath(self.path))
+        os.makedirs(folder, exist_ok=True)
+        fd, new = tempfile.mkstemp(dir=folder, prefix=".lumen-files-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(self._views, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(new, self.path)
+        except BaseException:
+            os.unlink(new)
+            raise
+
+
+def folder_icon(path, home, special):
+    """The icon's name of the folder at path; special holds (path, name) of the user's own folders."""
+    if path is None:
+        return "folder"
+    if path == home:
+        return "user-home"      # a folder of the user's that is switched off points here
+    return dict(special).get(path, "folder")

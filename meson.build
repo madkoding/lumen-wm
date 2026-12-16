@@ -569,22 +569,30 @@ tools.set('localedir', localedir)
 tools.set('themedir', themedir.startswith('/') ? themedir : prefix / themedir)
 pkgdatadir = get_option('datadir') / meson.project_name()
 tools.set('pkgdatadir', prefix / pkgdatadir)
+tools.set('bindir', prefix / bindir)
 tools.set('sysconfdir', prefix / get_option('sysconfdir'))
 foreach m : ['lumen_theme', 'lumen_tray', 'lumen_markup', 'lumen_config', 'lumen_system', 'lumen_ui',
              'lumen_pages', 'lumen_pages_look', 'lumen_pages_wm', 'lumen_pages_keys', 'lumen_pages_system', 'lumen_pages_screens', 'lumen_previews',
-             'lumen_work', 'lumen_pages_work']
+             'lumen_work', 'lumen_pages_work',
+             'lumen_files_model',
+             'lumen_files_list', 'lumen_files_layout', 'lumen_files_view',
+             'lumen_files_window', 'lumen_files_side', 'lumen_files_thumbs',
+             'lumen_files_preview', 'lumen_files_ops', 'lumen_files_dialogs',
+             'lumen_files_search', 'lumen_files_dbus',
+             'lumen_files_icons', 'lumen_files_dust']
   configure_file(input: 'desktop' / m + '.py.in', output: m + '.py',
                  configuration: tools, install_dir: pkgdatadir)
 endforeach
 install_data('data/lumen-settings.desktop',
              install_dir: get_option('datadir') / 'applications')
-foreach t : ['lumen-start', 'lumen-wallpaper', 'lumen-notify', 'lumen-settings', 'lumen-setup']
+foreach t : ['lumen-start', 'lumen-wallpaper', 'lumen-notify', 'lumen-settings', 'lumen-setup', 'lumen-files']
   configure_file(input: 'desktop' / t + '.py.in', output: t,
                  configuration: tools, install_dir: bindir,
                  install_mode: 'rwxr-xr-x')
 endforeach
 install_data('desktop/examples/autostart', 'desktop/examples/picom.conf',
              install_dir: pkgdatadir / 'setup')
+install_data('data/lumen-files.desktop', install_dir: get_option('datadir') / 'applications')
 install_data('desktop/lumen-media', install_dir: bindir,
              install_mode: 'rwxr-xr-x')
 install_data('desktop/examples/autostart', 'desktop/examples/picom.conf',
