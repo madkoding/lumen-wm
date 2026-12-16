@@ -5,7 +5,8 @@ cc = meson.get_compiler('c')
 
 # use git describe if that's available
 git = find_program('git', required: false)
-if git.found()
+# Built inside Lumen, git would describe Lumen's repository
+if git.found() and not meson.is_subproject()
 	gitv = run_command('git', 'rev-parse', '--short=7', 'HEAD', check: false)
 	if gitv.returncode() == 0
 		commit_hash_short = gitv.stdout().strip()
@@ -22,17 +23,17 @@ if git.found()
 	endif
 endif
 
-add_global_arguments('-DPICOM_VERSION="v'+meson.project_version()+'"', language: 'c')
+add_project_arguments('-DPICOM_VERSION="v'+meson.project_version()+'"', language: 'c')
 if is_variable('repository')
-	add_global_arguments('-DPICOM_FULL_VERSION="v'+meson.project_version()+' ('+repository+' revision '+commit_hash_short+')"', language: 'c')
+	add_project_arguments('-DPICOM_FULL_VERSION="v'+meson.project_version()+' ('+repository+' revision '+commit_hash_short+')"', language: 'c')
 elif is_variable('commit_hash_short')
-	add_global_arguments('-DPICOM_FULL_VERSION="v'+meson.project_version()+' (revision '+commit_hash_short+')"', language: 'c')
+	add_project_arguments('-DPICOM_FULL_VERSION="v'+meson.project_version()+' (revision '+commit_hash_short+')"', language: 'c')
 else
-	add_global_arguments('-DPICOM_FULL_VERSION="v'+meson.project_version()+'"', language: 'c')
+	add_project_arguments('-DPICOM_FULL_VERSION="v'+meson.project_version()+(meson.is_subproject() ? ' (Lumen)' : '')+'"', language: 'c')
 endif
 
-if get_option('buildtype') == 'release'
-	add_global_arguments('-DNDEBUG', language: 'c')
+if get_option('buildtype') == 'release' or get_option('ndebug')
+	add_project_arguments('-DNDEBUG', language: 'c')
 endif
 
 if get_option('sanitize')
@@ -43,14 +44,14 @@ if get_option('sanitize')
 	if cc.has_argument('-fsanitize=nullability')
 		sanitizers += ['nullability']
 	endif
-	add_global_arguments('-fsanitize='+','.join(sanitizers), language: 'c')
-	add_global_link_arguments('-fsanitize='+','.join(sanitizers), language: 'c')
+	add_project_arguments('-fsanitize='+','.join(sanitizers), language: 'c')
+	add_project_link_arguments('-fsanitize='+','.join(sanitizers), language: 'c')
 	if cc.has_argument('-fno-sanitize=unsigned-integer-overflow')
-		add_global_arguments('-fno-sanitize=unsigned-integer-overflow', language: 'c')
+		add_project_arguments('-fno-sanitize=unsigned-integer-overflow', language: 'c')
 	endif
 	if cc.has_argument('-fno-sanitize=unsigned-shift-base')
 		# uthash does a lot of this
-		add_global_arguments('-fno-sanitize=unsigned-shift-base', language: 'c')
+		add_project_arguments('-fno-sanitize=unsigned-shift-base', language: 'c')
 	endif
 endif
 
@@ -59,25 +60,25 @@ if get_option('llvm_coverage')
 		error('option \'llvm_coverage\' requires clang')
 	endif
 	coverage_flags = ['-fprofile-instr-generate', '-fcoverage-mapping']
-	add_global_arguments(coverage_flags, language: 'c')
-	add_global_link_arguments(coverage_flags, language: 'c')
+	add_project_arguments(coverage_flags, language: 'c')
+	add_project_link_arguments(coverage_flags, language: 'c')
 endif
 
 if get_option('modularize')
 	if not cc.has_argument('-fmodules')
 		error('option \'modularize\' requires clang')
 	endif
-	add_global_arguments(['-fmodules',
+	add_project_arguments(['-fmodules',
 	                      '-fmodule-map-file='+
 	                      meson.current_source_dir()+
 	                      '/src/picom.modulemap'],
 	                     language: 'c')
 endif
 
-add_global_arguments('-D_GNU_SOURCE', language: 'c')
+add_project_arguments('-D_GNU_SOURCE', language: 'c')
 
 if cc.has_header('stdc-predef.h')
-	add_global_arguments('-DHAS_STDC_PREDEF_H', language: 'c')
+	add_project_arguments('-DHAS_STDC_PREDEF_H', language: 'c')
 endif
 
 if get_option('warning_level') != '0'
@@ -97,7 +98,7 @@ if get_option('warning_level') != '0'
   endif
   foreach w : warns
           if cc.has_argument('-W'+w)
-                  add_global_arguments('-W'+w, language: 'c')
+                  add_project_arguments('-W'+w, language: 'c')
           endif
   endforeach
 endif
@@ -108,18 +109,20 @@ subdir('src')
 subdir('man')
 subdir('tools')
 
-install_data('bin/picom-trans', install_dir: get_option('bindir'))
-install_data('picom.desktop', install_dir: 'share/applications')
-install_data('picom.desktop', install_dir: get_option('sysconfdir') / 'xdg' / 'autostart')
+if get_option('install_extras')
+	install_data('bin/picom-trans', install_dir: get_option('bindir'))
+	install_data('picom.desktop', install_dir: 'share/applications')
+	install_data('picom.desktop', install_dir: get_option('sysconfdir') / 'xdg' / 'autostart')
 
-pkgconf = import('pkgconfig')
+	pkgconf = import('pkgconfig')
 
-picom_pc = pkgconf.generate(
-  name: 'picom-api',
-  description: 'picom API headers',
-  requires: [ 'pixman-1', 'xcb' ],
-  subdirs: 'picom',
-)
+	picom_pc = pkgconf.generate(
+	  name: 'picom-api',
+	  description: 'picom API headers',
+	  requires: [ 'pixman-1', 'xcb' ],
+	  subdirs: 'picom',
+	)
+endif
 
 if get_option('compton')
 	install_data('compton.desktop', install_dir: 'share/applications')

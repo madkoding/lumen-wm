@@ -12,6 +12,10 @@ option('compton', type: 'boolean', value: true, description: 'Install backwards 
 
 option('with_docs', type: 'boolean', value: false, description: 'Build documentation and man pages')
 
+option('exe_name', type: 'string', value: 'picom', description: 'Name of the installed program')
+option('install_extras', type: 'boolean', value: true, description: 'Install picom-trans, picom-inspect, the .desktop files, the XDG autostart entry and the pkg-config file')
+option('ndebug', type: 'boolean', value: false, description: 'Leave out assertions whatever the build type (when built as a subproject)')
+
 option('unittest', type: 'boolean', value: false, description: 'Enable unittests in the code')
 
 # Experimental options

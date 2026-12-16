@@ -193,8 +193,13 @@ const char blit_shader_glsl[] = GLSL(330,
 	vec4 window_shader();
 	float mask_factor();
 
+	in float shade;
 	void main() {
-		gl_FragColor = window_shader() * mask_factor();
+		vec4 c = window_shader() * mask_factor();
+		// Light and shade of a deformed (cloth) window; premultiplied, so a
+		// highlight can't outshine the alpha.
+		c.rgb = min(c.rgb * shade, vec3(c.a));
+		gl_FragColor = c;
 	}
 );
 
@@ -216,10 +221,13 @@ const char vertex_shader[] = GLSL(330,
 	uniform float scale = 1.0f;
 	layout(location = 0) in vec2 coord;
 	layout(location = 1) in vec2 in_texcoord;
+	layout(location = 2) in float in_shade;
 	out vec2 texcoord;
+	out float shade;
 	void main() {
 		gl_Position = projection * vec4(coord, 0, scale);
 		texcoord = in_texcoord;
+		shade = in_shade;
 	}
 );
 /// Add dithering for downsampling from 16-bit color to 8-bit color.

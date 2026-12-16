@@ -99,6 +99,50 @@ struct win_state_change {
 	struct win_geometry g;
 };
 
+/// Size of the cloth a curtain window is simulated as.
+#define WIN_CLOTH_COLS 14
+#define WIN_CLOTH_ROWS 10
+#define WIN_CLOTH_NODES (WIN_CLOTH_COLS * WIN_CLOTH_ROWS)
+
+/// Wobbly windows: what makes a window bend while it is dragged.
+struct win_wobble {
+	/// The window is bending.
+	bool active;
+	/// `last_pos` and `last_size` are valid.
+	bool has_last;
+	ivec2 last_pos;
+	ivec2 last_size;
+
+	/// "sheet": where the window was grabbed, 0 to 1 across and down it, and a
+	/// 4x4 net of springs lagging behind it: how far each is from where it would
+	/// be on a flat window, and how fast it moves, row-major.
+	vec2 grab;
+	vec2 offset[16];
+	vec2 velocity[16];
+
+	/// "curtain": the window as cloth, a grid of particles hanging from its top
+	/// edge. Position now and a step ago (Verlet), on screen, z towards the viewer.
+	double x[WIN_CLOTH_NODES], y[WIN_CLOTH_NODES], z[WIN_CLOTH_NODES];
+	double px[WIN_CLOTH_NODES], py[WIN_CLOTH_NODES], pz[WIN_CLOTH_NODES];
+	/// Seconds since the cloth started moving, for the air's turbulence.
+	double time;
+	/// How fast the window moves, smoothed, in pixels a second.
+	double speed;
+	/// Seconds the window has been still.
+	double still;
+	/// Cloth time not yet stepped through, in seconds.
+	double backlog;
+	/// How much of the cloth's bending is shown: 1 while moving, down to 0 over a
+	/// second once let go.
+	double fade;
+
+	/// What is drawn: a `cols` x `rows` grid of how far each point moves, and how
+	/// lit it is.
+	int cols, rows;
+	vec2 shape[WIN_CLOTH_NODES];
+	float shade[WIN_CLOTH_NODES];
+};
+
 struct win {
 	/// Reference back to the position of this window inside the window tree.
 	struct wm_ref *tree_ref;
@@ -173,6 +217,15 @@ struct win {
 	bool to_paint;
 	/// Whether this window is in open/close state.
 	bool in_openclose;
+	/// Wobbly windows state.
+	struct win_wobble wobble;
+	/// Smooth moves: where the window is drawn, gliding after where it is.
+	struct {
+		bool active;
+		bool has_last;
+		double x, y;
+		ivec2 last_size;
+	} glide;
 
 	// Client window related members
 	/// A bitflag of window types. According to ICCCM, a window can have more than one

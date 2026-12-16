@@ -40,6 +40,29 @@ static const char *driver_names[] = {
 /// Note, this is a best-effort test, so no guarantee all drivers will be detected.
 enum driver detect_driver(xcb_connection_t *, struct backend_base *, xcb_window_t);
 
+/// The monitor whose vblanks picom paces its frames to. On a multi-monitor NVIDIA setup
+/// the driver syncs OpenGL to only one of the monitors, and this is the one.
+struct sync_output {
+	/// Whether the rest of this struct is filled in.
+	bool valid;
+	/// More than one monitor is lit.
+	bool multi_head;
+	/// The lit monitors don't all refresh at the same rate.
+	bool mixed_refresh;
+	/// RandR name of the output, e.g. "DP-2".
+	char name[64];
+	/// Where the output is on the root window.
+	int16_t x, y;
+	uint16_t width, height;
+	/// Refresh rate, in Hz.
+	double refresh;
+};
+
+/// Find the output to sync to: `wanted` if it names a lit output, otherwise the one with
+/// the highest refresh rate, preferring the primary output and then the larger one.
+bool find_sync_output(xcb_connection_t *c, xcb_window_t root, const char *wanted,
+                      struct sync_output *out);
+
 /// Apply driver specified global workarounds. It's safe to call this multiple times.
 void apply_driver_workarounds(struct session *ps, enum driver);
 /// Choose a vblank scheduler based on the driver.

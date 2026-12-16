@@ -841,6 +841,7 @@ void ev_handle(session_t *ps, xcb_generic_event_t *ev) {
 		if (ps->randr_exists &&
 		    ev->response_type == (ps->randr_event + XCB_RANDR_SCREEN_CHANGE_NOTIFY)) {
 			x_update_monitors_async(&ps->c, &ps->monitors);
+			session_update_sync_output(ps);
 			break;
 		}
 		if (ps->damage_event + XCB_DAMAGE_NOTIFY == ev->response_type) {

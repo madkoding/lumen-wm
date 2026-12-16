@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) Yuxuan Shui <yshuiv7@gmail.com>
 
+#include <math.h>
 #include <stddef.h>
 #include <uthash.h>
 
@@ -39,6 +40,9 @@ struct layout_manager {
 
 /// Compute layout of a layer from a window. Returns false if the window is not
 /// visible / should not be rendered. `out_layer` is modified either way.
+static_assert(WIN_CLOTH_COLS <= BACKEND_WOBBLE_MAX_COLS && WIN_CLOTH_ROWS <= BACKEND_WOBBLE_MAX_ROWS,
+              "cloth grid too large for the backend");
+
 static bool layer_from_window(struct layer *out_layer, struct win *w, ivec2 size) {
 	bool to_paint = false;
 	auto w_opts = win_options(w);
@@ -54,9 +58,12 @@ static bool layer_from_window(struct layer *out_layer, struct win *w, ivec2 size
 	    .x = win_animatable_get(w, WIN_SCRIPT_SCALE_X),
 	    .y = win_animatable_get(w, WIN_SCRIPT_SCALE_Y),
 	};
+	// Smooth moves: drawn where it glides, not quite yet where it is
+	double gx = w->glide.active ? round(w->glide.x) : w->g.x;
+	double gy = w->glide.active ? round(w->glide.y) : w->g.y;
 	out_layer->window.origin =
-	    vec2_as((vec2){.x = w->g.x + win_animatable_get(w, WIN_SCRIPT_OFFSET_X),
-	                   .y = w->g.y + win_animatable_get(w, WIN_SCRIPT_OFFSET_Y)});
+	    vec2_as((vec2){.x = gx + win_animatable_get(w, WIN_SCRIPT_OFFSET_X),
+	                   .y = gy + win_animatable_get(w, WIN_SCRIPT_OFFSET_Y)});
 	out_layer->window.size = vec2_as((vec2){.width = w->widthb, .height = w->heightb});
 	out_layer->crop.origin = vec2_as((vec2){
 	    .x = win_animatable_get(w, WIN_SCRIPT_CROP_X),
@@ -72,9 +79,9 @@ static bool layer_from_window(struct layer *out_layer, struct win *w, ivec2 size
 		    .y = win_animatable_get(w, WIN_SCRIPT_SHADOW_SCALE_Y),
 		};
 		out_layer->shadow.origin =
-		    vec2_as((vec2){.x = w->g.x + w->shadow_dx +
+		    vec2_as((vec2){.x = gx + w->shadow_dx +
 		                        win_animatable_get(w, WIN_SCRIPT_SHADOW_OFFSET_X),
-		                   .y = w->g.y + w->shadow_dy +
+		                   .y = gy + w->shadow_dy +
 		                        win_animatable_get(w, WIN_SCRIPT_SHADOW_OFFSET_Y)});
 		out_layer->shadow.size =
 		    vec2_as((vec2){.width = w->shadow_width, .height = w->shadow_height});
@@ -116,6 +123,26 @@ static bool layer_from_window(struct layer *out_layer, struct win *w, ivec2 size
 	// their extent rectangle.
 	out_layer->is_opaque =
 	    !win_has_alpha(w) && out_layer->opacity == 1.0F && !w->bounding_shaped;
+	out_layer->wobbling = w->wobble.active;
+	if (out_layer->wobbling) {
+		out_layer->wobble.origin = out_layer->window.origin;
+		out_layer->wobble.size = window_scaled.size;
+		out_layer->wobble.cols = w->wobble.cols;
+		out_layer->wobble.rows = w->wobble.rows;
+		double most = 0;
+		for (int i = 0; i < w->wobble.cols * w->wobble.rows; i++) {
+			out_layer->wobble.offset[i] = w->wobble.shape[i];
+			out_layer->wobble.shade[i] = w->wobble.shade[i];
+			most = max2(most, fabs(w->wobble.shape[i].x));
+			most = max2(most, fabs(w->wobble.shape[i].y));
+		}
+		// What is under a deformed window shows through where it used to be.
+		out_layer->is_opaque = false;
+		// The blur behind can't bend with the window: fade it out while the
+		// window wobbles, back in as it settles.
+		double fade = 1 - most / 8.0;
+		out_layer->blur_opacity *= (float)(fade < 0 ? 0 : fade);
+	}
 	out_layer->next_rank = -1;
 	out_layer->prev_rank = -1;
 	out_layer->key = wm_ref_treeid(w->tree_ref);

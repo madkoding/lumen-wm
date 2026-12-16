@@ -1,0 +1,31 @@
+# picom, as Lumen's compositor
+
+This is picom v12.5 (https://github.com/yshui/picom, tag `v12.5`), built and
+installed with Lumen as `lumen-compositor`. It reads picom's configuration
+(`~/.config/picom/picom.conf`) and takes picom's options. What Lumen changed:
+
+- **Several monitors on NVIDIA.** The driver flips every monitor at the pace of
+  the first one, so a 75 Hz monitor beside a 60 Hz one showed 60 frames a second
+  and dragged windows juddered. On NVIDIA with several monitors it now syncs to
+  the fastest one (`__GL_SYNC_DISPLAY_DEVICE`, unless set already), paces frames
+  by the Present extension on a window over that monitor, and finds it again
+  when the monitors change (`src/backend/driver.c`, `src/picom.c`). Run
+  `nvidia-settings -a AllowFlipping=0` too, or the driver keeps flipping at the
+  first monitor's pace.
+- **Frame pacing.** When a frame isn't finished by the next vblank it polls for it
+  (every 0.5 ms, a few times) instead of skipping a whole refresh.
+- **`smooth-move`**, **`smooth-move-time`** (ms, default 15): a window is drawn
+  gliding after where the window manager puts it, so one dragged by the mouse
+  moves evenly every frame.
+- **`wobbly-windows`**, **`wobbly-style`** (`"curtain"` or `"sheet"`),
+  **`wobbly-strength`** (0 to 3): dragged windows bend. "curtain" is a cloth
+  simulation (Verlet particles held by distance constraints, after
+  https://github.com/Ashutos1997/Cloth-Sim) hanging from the title bar, lit per
+  vertex; once let go it glides back flat in a second. "sheet" is a net of
+  springs held where the window was grabbed.
+
+Building it as a subproject: `add_global_*` became `add_project_*`, libconfig
+comes from the system, and three options were added: `exe_name`,
+`install_extras` (picom-trans, picom-inspect, the .desktop files, the XDG
+autostart entry and the pkg-config file, which would clash with a picom
+package) and `ndebug`.

@@ -315,6 +315,18 @@ typedef struct options {
 	bool use_damage;
 	/// Disable frame pacing
 	bool frame_pacing;
+	/// Wobbly windows: windows bend like a sheet while they are dragged.
+	bool wobbly;
+	/// How much they bend, 1 is the default.
+	double wobbly_strength;
+	/// How they bend: like a sheet held where it was grabbed, or like a curtain
+	/// hanging from the window's top edge.
+	bool wobbly_curtain;
+	/// Smooth moves: windows are drawn gliding after where they are, so a window
+	/// dragged by the mouse moves evenly, frame after frame.
+	bool smooth_move;
+	/// How far behind they glide: the time constant, in seconds.
+	double smooth_move_time;
 
 	// === Shadow ===
 	/// Red, green and blue tone of the shadow.

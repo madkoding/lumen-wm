@@ -42,6 +42,8 @@ void configure_root(session_t *ps);
 void quit(session_t *ps);
 
 xcb_window_t session_get_target_window(session_t *);
+/// The monitors changed: keep the vblank timing window on the monitor picom syncs to.
+void session_update_sync_output(session_t *);
 
 uint8_t session_redirection_mode(session_t *ps);
 

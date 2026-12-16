@@ -302,6 +302,8 @@ static inline bool gl_check_fb_complete_(const char *func, int line, GLenum fb) 
 
 static const GLuint vert_coord_loc = 0;
 static const GLuint vert_in_texcoord_loc = 1;
+/// Light of each vertex, for deformed (cloth) windows. 1 when not given.
+static const GLuint vert_in_shade_loc = 2;
 
 // Add one level of indirection so macros in VA_ARGS can be expanded.
 #define GLSL_(version, ...)                                                              \

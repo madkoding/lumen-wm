@@ -50,6 +50,10 @@ commands_for_window_body(struct layer *layer, struct backend_command *cmd_base,
 	if (layer->options.corner_radius > 0) {
 		win_region_remove_corners(w, layer->window.origin, &cmd->opaque_region);
 	}
+	if (layer->wobbling) {
+		// Deformed, the window no longer covers its rectangle.
+		pixman_region32_clear(&cmd->opaque_region);
+	}
 	struct shader_info *shader = NULL;
 	if (layer->options.shader != NULL) {
 		HASH_FIND_STR(shaders, layer->options.shader, shader);
@@ -75,6 +79,8 @@ commands_for_window_body(struct layer *layer, struct backend_command *cmd_base,
 	    .color_inverted = layer->options.invert_color,
 	    .source_mask = NULL,
 	    .max_brightness = max_brightness,
+	    .wobble = layer->wobbling ? &layer->wobble : NULL,
+	    .wobble_shading = layer->wobbling,
 	};
 	region_scale(&cmd->target_mask, layer->window.origin, layer->scale);
 	region_scale(&cmd->opaque_region, layer->window.origin, layer->scale);
@@ -209,6 +215,7 @@ command_for_shadow(struct layer *layer, struct backend_command *cmd,
 	    .scale = layer->shadow_scale,
 	    .effective_size = layer->shadow.size,
 	    .target_mask = &cmd->target_mask,
+	    .wobble = layer->wobbling ? &layer->wobble : NULL,
 	};
 	pixman_region32_init(&cmd->opaque_region);
 	return 1;

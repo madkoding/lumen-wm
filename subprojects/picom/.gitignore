@@ -78,3 +78,6 @@ doxygen/
 
 # Subproject files
 subprojects/libconfig
+
+# Lumen: the sample configuration is part of the source
+!picom.sample.conf

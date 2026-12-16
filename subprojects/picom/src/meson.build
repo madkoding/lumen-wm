@@ -59,24 +59,9 @@ foreach i : required_xcb_packages
 	base_deps += [dependency(i, version: '>=1.12.0', required: true)]
 endforeach
 
-libconfig_dep = dependency('libconfig', version: '>=1.7', required: false)
-
-if not libconfig_dep.found()
-	warning('Trying to clone and build libconfig as a subproject.')
-
-	cmake = import('cmake')
-	sub_libconfig_opts = cmake.subproject_options()
-	sub_libconfig_opts.add_cmake_defines(
-		{
-			'BUILD_SHARED_LIBS': false,
-		},
-	)
-	sub_libconfig_opts.set_install(false)
-	sub_libconfig = cmake.subproject('libconfig', options: sub_libconfig_opts)
-	base_deps += [sub_libconfig.dependency('config')]
-else
-	base_deps += [libconfig_dep]
-endif
+# Lumen: the system's libconfig, never one cloned while building
+libconfig_dep = dependency('libconfig', version: '>=1.7', required: true)
+base_deps += [libconfig_dep]
 
 if not cc.has_header('uthash.h')
 	error('Dependency uthash not found')
@@ -156,7 +141,7 @@ libtools = static_library(
 )
 
 picom = executable(
-	'picom',
+	get_option('exe_name'),
 	srcs,
 	c_args: cflags,
 	dependencies: [base_deps, deps, test_h_dep] + dl_dep,
@@ -170,7 +155,9 @@ if get_option('unittest')
 	test('picom unittest', picom, args: ['--unittest'])
 endif
 
-install_symlink('picom-inspect', install_dir: 'bin', pointing_to: 'picom')
+if get_option('install_extras')
+	install_symlink('picom-inspect', install_dir: 'bin', pointing_to: get_option('exe_name'))
+endif
 
 if cc.has_argument('-fsanitize=fuzzer')
 	c2_fuzz = executable(

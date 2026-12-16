@@ -140,6 +140,12 @@ typedef struct session {
 	ev_timer unredir_timer;
 	/// Use an ev_timer callback for drawing
 	ev_timer draw_timer;
+	/// Polls, shortly after a vblank, for the last frame to finish, so that a frame
+	/// finishing a fraction of a millisecond after the vblank event doesn't cost a
+	/// whole refresh.
+	ev_timer render_done_timer;
+	/// How many times `render_done_timer` has polled since it was started.
+	int render_done_polls;
 	/// Called every time we have timeouts or new data on socket,
 	/// so we can be sure if xcb read from X socket at anytime during event
 	/// handling, we will not left any event unhandled in the queue
@@ -156,6 +162,11 @@ typedef struct session {
 	void *backend_blur_context;
 	/// graphic drivers used
 	enum driver drivers;
+	/// The monitor whose vblanks we pace frames to, when it has to be chosen
+	/// (multi-monitor NVIDIA).
+	struct sync_output sync_output;
+	/// An unmapped window on `sync_output`, whose Present events tick with it.
+	xcb_window_t vblank_window;
 	/// file watch handle
 	void *file_watch_handle;
 	/// libev mainloop
@@ -246,6 +257,8 @@ typedef struct session {
 	/// to the screen that's neither included in the current render, nor on the
 	/// screen.
 	bool render_queued;
+	/// Whether a `reschedule_render_at_vblank` callback is registered.
+	bool render_reschedule_pending;
 	// TODO(yshui) remove this after we remove the legacy backends
 	/// For tracking damage regions
 	struct damage_ring damage_ring;

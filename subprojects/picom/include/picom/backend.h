@@ -112,6 +112,24 @@ struct backend_blur_args {
 	double opacity;
 };
 
+/// Largest grid a `backend_wobble` can have.
+#define BACKEND_WOBBLE_MAX_COLS 16
+#define BACKEND_WOBBLE_MAX_ROWS 12
+
+/// A smooth deformation of what is drawn around a window ("wobbly windows", cloth):
+/// a `cols` x `rows` grid laid evenly over the window's box, giving at each node how
+/// far that point moves on screen and how lit it is (1 for as is, less for shadow,
+/// more for a highlight). Between nodes it is interpolated smoothly; points outside
+/// the box move as the nearest point on its edge.
+struct backend_wobble {
+	ivec2 origin;
+	ivec2 size;
+	int cols, rows;
+	/// Row-major, `cols` x `rows`.
+	vec2 offset[BACKEND_WOBBLE_MAX_COLS * BACKEND_WOBBLE_MAX_ROWS];
+	float shade[BACKEND_WOBBLE_MAX_COLS * BACKEND_WOBBLE_MAX_ROWS];
+};
+
 struct backend_blit_args {
 	/// Source image, can be NULL.
 	image_handle source_image;
@@ -147,6 +165,11 @@ struct backend_blit_args {
 	int border_width;
 	/// Whether the source image should be inverted.
 	bool color_inverted;
+	/// Deform what is drawn, in target coordinates. NULL for none. Backends that
+	/// can't deform ignore it.
+	const struct backend_wobble *wobble;
+	/// Light and shade what is drawn by `wobble`'s shade.
+	bool wobble_shading;
 };
 
 enum backend_image_format {

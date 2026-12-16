@@ -1083,6 +1083,27 @@ bool parse_config_libconfig(options_t *opt, const char *config_file) {
 	}
 	// --use-damage
 	lcfg_lookup_bool(&cfg, "use-damage", &opt->use_damage);
+	lcfg_lookup_bool(&cfg, "smooth-move", &opt->smooth_move);
+	if (config_lookup_float(&cfg, "smooth-move-time", &dval)) {
+		// in milliseconds
+		opt->smooth_move_time = (dval < 1 ? 1 : dval > 200 ? 200 : dval) / 1000.0;
+	}
+	lcfg_lookup_bool(&cfg, "wobbly-windows", &opt->wobbly);
+	if (config_lookup_float(&cfg, "wobbly-strength", &dval)) {
+		opt->wobbly_strength = dval < 0 ? 0 : dval > 3 ? 3 : dval;
+	}
+	if (config_lookup_string(&cfg, "wobbly-style", &sval)) {
+		if (strcmp(sval, "curtain") == 0) {
+			opt->wobbly_curtain = true;
+		} else if (strcmp(sval, "sheet") == 0) {
+			opt->wobbly_curtain = false;
+		} else {
+			log_error("Invalid wobbly-style \"%s\", it can be \"curtain\" or "
+			          "\"sheet\".",
+			          sval);
+			goto out;
+		}
+	}
 
 	// --max-brightness
 	if (config_lookup_float(&cfg, "max-brightness", &opt->max_brightness) &&

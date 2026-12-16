@@ -138,22 +138,18 @@ static inline int64_t timespec_ms(struct timespec ts) {
 	return (int64_t)ts.tv_sec * 1000 + (int64_t)ts.tv_nsec / 1000000;
 }
 
-enum vblank_callback_action check_render_finish(struct vblank_event *e attr_unused, void *ud) {
-	auto ps = (session_t *)ud;
-	if (!ps->backend_busy) {
-		return VBLANK_CALLBACK_DONE;
-	}
+/// How often, and for how long, to look again for the last frame to finish after a
+/// vblank found it unfinished: 0.5 ms, for up to 4 ms.
+#define RENDER_DONE_POLL_INTERVAL 0.0005
+#define RENDER_DONE_MAX_POLLS 8
 
+/// If the last render has finished, record how long it took and mark the backend idle.
+static bool try_finish_render(session_t *ps) {
 	struct timespec render_time;
 	bool completed =
 	    ps->backend_data->ops.last_render_time(ps->backend_data, &render_time);
 	if (!completed) {
-		// Render hasn't completed yet, we can't start another render.
-		// Check again at the next vblank.
-		log_debug("Last render did not complete during vblank, msc: "
-		          "%" PRIu64,
-		          ps->last_msc);
-		return VBLANK_CALLBACK_AGAIN;
+		return false;
 	}
 
 	// The frame has been finished and presented, record its render time.
@@ -167,6 +163,37 @@ enum vblank_callback_action check_render_finish(struct vblank_event *e attr_unus
 		            render_time_us, (int)ps->last_schedule_delay, ps->last_msc);
 	}
 	ps->backend_busy = false;
+	return true;
+}
+
+/// Start polling for the last render to finish, unless we are already.
+static void start_render_done_poll(session_t *ps) {
+	if (ev_is_active(&ps->render_done_timer)) {
+		return;
+	}
+	ps->render_done_polls = 0;
+	ev_timer_set(&ps->render_done_timer, RENDER_DONE_POLL_INTERVAL,
+	             RENDER_DONE_POLL_INTERVAL);
+	ev_timer_start(ps->loop, &ps->render_done_timer);
+}
+
+enum vblank_callback_action check_render_finish(struct vblank_event *e attr_unused, void *ud) {
+	auto ps = (session_t *)ud;
+	if (!ps->backend_busy) {
+		return VBLANK_CALLBACK_DONE;
+	}
+
+	if (!try_finish_render(ps)) {
+		// Render hasn't completed yet, we can't start another render. It often
+		// completes a moment after the vblank event (NVIDIA reports the vblank
+		// before the frame's queries are ready), so look again shortly, and in
+		// any case at the next vblank.
+		log_debug("Last render did not complete during vblank, msc: "
+		          "%" PRIu64,
+		          ps->last_msc);
+		start_render_done_poll(ps);
+		return VBLANK_CALLBACK_AGAIN;
+	}
 	return VBLANK_CALLBACK_DONE;
 }
 
@@ -239,8 +266,14 @@ void schedule_render(session_t *ps, bool triggered_by_vblank);
 enum vblank_callback_action reschedule_render_at_vblank(struct vblank_event *e, void *ud) {
 	auto ps = (session_t *)ud;
 	assert(ps->frame_pacing);
-	assert(ps->render_queued);
 	assert(ps->vblank_scheduler);
+
+	if (!ps->render_queued || ev_is_active(&ps->draw_timer)) {
+		// The render-done poll got there first: the render has been scheduled,
+		// or even done, already.
+		ps->render_reschedule_pending = false;
+		return VBLANK_CALLBACK_DONE;
+	}
 
 	log_verbose("Rescheduling render at vblank, msc: %" PRIu64, e->msc);
 
@@ -251,8 +284,32 @@ enum vblank_callback_action reschedule_render_at_vblank(struct vblank_event *e, 
 		return VBLANK_CALLBACK_AGAIN;
 	}
 
+	ps->render_reschedule_pending = false;
 	schedule_render(ps, false);
 	return VBLANK_CALLBACK_DONE;
+}
+
+/// Timer callback, started when a vblank found the last render unfinished.
+static void render_done_poll_callback(EV_P_ ev_timer *w, int revents attr_unused) {
+	session_t *ps = session_ptr(w, render_done_timer);
+	if (!ps->backend_busy) {
+		ev_timer_stop(EV_A_ w);
+		return;
+	}
+	if (!try_finish_render(ps)) {
+		if (++ps->render_done_polls >= RENDER_DONE_MAX_POLLS) {
+			// Give up, the vblank callbacks still registered will look again
+			// at the next vblank.
+			ev_timer_stop(EV_A_ w);
+		}
+		return;
+	}
+	ev_timer_stop(EV_A_ w);
+	log_verbose("Last render finished %d us after the vblank",
+	            (ps->render_done_polls + 1) * (int)(RENDER_DONE_POLL_INTERVAL * 1e6));
+	if (ps->render_queued && !ev_is_active(&ps->draw_timer)) {
+		schedule_render(ps, false);
+	}
 }
 
 /// How many seconds into the future should we start rendering the next frame.
@@ -320,11 +377,15 @@ void schedule_render(session_t *ps, bool triggered_by_vblank attr_unused) {
 		assert(ps->vblank_scheduler);
 		assert(ps->frame_pacing);
 		log_verbose("Backend busy, will reschedule render at next vblank.");
+		if (ps->render_reschedule_pending) {
+			return;
+		}
 		if (!vblank_scheduler_schedule(ps->vblank_scheduler,
 		                               reschedule_render_at_vblank, ps)) {
 			// TODO(yshui): handle error here
 			abort();
 		}
+		ps->render_reschedule_pending = true;
 		return;
 	}
 
@@ -1299,6 +1360,52 @@ uint8_t session_redirection_mode(session_t *ps) {
 	return XCB_COMPOSITE_REDIRECT_MANUAL;
 }
 
+/// An unmapped 1x1 window in the middle of `ps->sync_output`, to time vblanks with.
+static xcb_window_t session_vblank_window(session_t *ps) {
+	if (ps->vblank_window != XCB_NONE) {
+		return ps->vblank_window;
+	}
+	auto out = &ps->sync_output;
+	ps->vblank_window = x_new_id(&ps->c);
+	uint32_t override_redirect = 1;
+	auto e = xcb_request_check(
+	    ps->c.c, xcb_create_window_checked(
+	                 ps->c.c, XCB_COPY_FROM_PARENT, ps->vblank_window,
+	                 ps->c.screen_info->root, (int16_t)(out->x + out->width / 2),
+	                 (int16_t)(out->y + out->height / 2), 1, 1, 0,
+	                 XCB_WINDOW_CLASS_INPUT_OUTPUT, ps->c.screen_info->root_visual,
+	                 XCB_CW_OVERRIDE_REDIRECT, &override_redirect));
+	if (e) {
+		log_error("Failed to create the window for vblank timing, using the "
+		          "overlay window.");
+		free(e);
+		ps->vblank_window = XCB_NONE;
+		return session_get_target_window(ps);
+	}
+	return ps->vblank_window;
+}
+
+/// The monitors changed: keep the vblank timing window on the monitor we sync to.
+void session_update_sync_output(session_t *ps) {
+	if (!ps->sync_output.valid || ps->vblank_window == XCB_NONE) {
+		return;
+	}
+	// The OpenGL driver read __GL_SYNC_DISPLAY_DEVICE when picom started, so keep
+	// following that output wherever it went.
+	struct sync_output out;
+	if (!find_sync_output(ps->c.c, ps->c.screen_info->root, ps->sync_output.name, &out) ||
+	    strcmp(out.name, ps->sync_output.name) != 0) {
+		log_warn("The monitor picom syncs to, %s, is gone. Restart picom to sync "
+		         "to another.",
+		         ps->sync_output.name);
+		return;
+	}
+	ps->sync_output = out;
+	uint32_t pos[] = {(uint32_t)(out.x + out.width / 2), (uint32_t)(out.y + out.height / 2)};
+	xcb_configure_window(ps->c.c, ps->vblank_window,
+	                     XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, pos);
+}
+
 /**
  * Redirect all windows.
  *
@@ -1366,14 +1473,24 @@ static bool redirect_start(session_t *ps) {
 		render_statistics_reset(&ps->render_stats);
 		enum vblank_scheduler_type scheduler_type =
 		    choose_vblank_scheduler(ps->drivers);
+		xcb_window_t vblank_target = session_get_target_window(ps);
+		if ((ps->drivers & DRIVER_NVIDIA) && ps->sync_output.valid &&
+		    ps->sync_output.multi_head) {
+			// glXWaitVideoSyncSGI ticks with NVIDIA's first monitor, whatever
+			// __GL_SYNC_DISPLAY_DEVICE says, so it would pace frames to the
+			// wrong monitor. Present ticks with the monitor a window is on, so
+			// ask it about a window on the monitor the swaps are synced to.
+			scheduler_type = VBLANK_SCHEDULER_PRESENT;
+			vblank_target = session_vblank_window(ps);
+		}
 		if (global_debug_options.force_vblank_scheduler != LAST_VBLANK_SCHEDULER) {
 			scheduler_type =
 			    (enum vblank_scheduler_type)global_debug_options.force_vblank_scheduler;
 		}
 		log_info("Using vblank scheduler: %s.", vblank_scheduler_str[scheduler_type]);
 		ps->vblank_scheduler =
-		    vblank_scheduler_new(ps->loop, &ps->c, session_get_target_window(ps),
-		                         scheduler_type, ps->o.use_realtime_scheduling);
+		    vblank_scheduler_new(ps->loop, &ps->c, vblank_target, scheduler_type,
+		                         ps->o.use_realtime_scheduling);
 		if (!ps->vblank_scheduler) {
 			return false;
 		}
@@ -1431,6 +1548,11 @@ static void unredirect(session_t *ps) {
 		vblank_scheduler_free(ps->vblank_scheduler);
 		ps->vblank_scheduler = NULL;
 	}
+	// The vblank callbacks went with the scheduler, and the frame in flight with
+	// the backend.
+	ev_timer_stop(ps->loop, &ps->render_done_timer);
+	ps->render_reschedule_pending = false;
+	ps->backend_busy = false;
 
 	// Must call XSync() here
 	xcb_aux_sync(ps->c.c);
@@ -1717,6 +1839,496 @@ static void exit_enable(EV_P attr_unused, ev_signal *w, int revents attr_unused)
 	quit(ps);
 }
 
+/// "sheet": spring constant and damping of the 4x4 springs, about 2.2 wobbles a
+/// second, each about a fifth of the one before.
+#define WOBBLE_STIFFNESS 200.0
+#define WOBBLE_DAMPING 8.0
+
+/// "curtain": the window is simulated as silk, after github.com/Ashutos1997/Cloth-Sim:
+/// a grid of particles moved by Verlet integration and held together by distance
+/// constraints, structural (to the neighbours), shear (diagonals) and bend (two
+/// apart), relaxed a few times per step. Silk is light and loose: few relaxations,
+/// weak shear and bend, little drag, and the air makes it flutter.
+#define CLOTH_STEP (1.0 / 240.0)
+/// The cloth moves at this fraction of real time: slow, dreamy silk.
+#define CLOTH_TIME_SCALE 0.5
+#define CLOTH_ITERATIONS 4
+#define CLOTH_SHEAR 0.08
+#define CLOTH_BEND 0.12
+/// While the window moves: velocity lost to the air, per second, and the spring
+/// pulling the cloth back to the flat window (s^-2), weak so the cloth flows.
+#define CLOTH_DRAG 2.2
+#define CLOTH_RESTORE 26.0
+/// Once the window is let go (still for CLOTH_LET_GO seconds), both change, over
+/// CLOTH_SETTLE seconds, to critical damping: the cloth glides back flat in about a
+/// second, without swinging past.
+#define CLOTH_DRAG_LET_GO 11.0
+#define CLOTH_RESTORE_LET_GO 30.0
+#define CLOTH_LET_GO 0.08
+#define CLOTH_SETTLE 0.15
+/// Once let go, what is drawn glides from the bent cloth to the flat window over
+/// this many seconds, whatever the cloth does meanwhile: even one folded over
+/// itself, which its springs alone may never undo. If the window moves again, the
+/// bending comes back over CLOTH_FADE_IN seconds.
+#define CLOTH_FADE 1.0
+#define CLOTH_FADE_IN 0.25
+/// A curtain hangs: each row stays at least this fraction of a row's height below
+/// the one above, so it never flips up over its rod.
+#define CLOTH_HANG 0.3
+/// How much the air the window moves through makes it flutter, towards and away
+/// from the viewer.
+#define CLOTH_FLUTTER 1.6
+/// How long the window's speed is averaged over, in seconds, so the cloth answers
+/// the drag as a whole, not each jerk of the mouse.
+#define CLOTH_SPEED_SMOOTHING 0.5
+/// Distance of the viewer, in pixels, for perspective.
+#define CLOTH_EYE 1400.0
+/// Passes of smoothing over what is drawn, each mixing every point with its
+/// neighbours, for round folds.
+#define CLOTH_SMOOTH_PASSES 2
+
+static bool win_can_wobble(const session_t *ps, const struct win *w) {
+	return ps->o.wobbly && w->state == WSTATE_MAPPED && !w->is_fullscreen &&
+	       !w->a.override_redirect && !w->in_openclose &&
+	       (w->window_types & ((1U << WINTYPE_NORMAL) | (1U << WINTYPE_DIALOG))) != 0;
+}
+
+static void win_wobble_stop(struct win *w) {
+	auto wb = &w->wobble;
+	wb->active = false;
+	wb->time = 0;
+	wb->speed = 0;
+	wb->still = 0;
+	memset(wb->offset, 0, sizeof(wb->offset));
+	memset(wb->velocity, 0, sizeof(wb->velocity));
+}
+
+/// Where a cloth node sits on the flat window whose top left corner is (ox, oy).
+static inline void cloth_rest(int i, double ox, double oy, ivec2 size, double *x, double *y) {
+	*x = ox + (i % WIN_CLOTH_COLS) * (double)size.width / (WIN_CLOTH_COLS - 1);
+	*y = oy + (i / WIN_CLOTH_COLS) * (double)size.height / (WIN_CLOTH_ROWS - 1);
+}
+
+static void cloth_reset(struct win_wobble *wb, ivec2 pos, ivec2 size) {
+	for (int i = 0; i < WIN_CLOTH_NODES; i++) {
+		cloth_rest(i, pos.x, pos.y, size, &wb->x[i], &wb->y[i]);
+		wb->z[i] = 0;
+		wb->px[i] = wb->x[i];
+		wb->py[i] = wb->y[i];
+		wb->pz[i] = 0;
+	}
+}
+
+/// Pull two cloth nodes towards `rest` apart, by `stiffness` of the way.
+static inline void cloth_constrain(struct win_wobble *wb, int a, int b, double rest,
+                                   double stiffness) {
+	double dx = wb->x[b] - wb->x[a], dy = wb->y[b] - wb->y[a], dz = wb->z[b] - wb->z[a];
+	double dist = sqrt(dx * dx + dy * dy + dz * dz);
+	if (dist < 1e-6) {
+		return;
+	}
+	double diff = (dist - rest) / dist * stiffness;
+	bool pa = a < WIN_CLOTH_COLS, pb = b < WIN_CLOTH_COLS;        // top row: pinned
+	double fa = pa ? 0 : pb ? 1 : 0.5, fb = pb ? 0 : pa ? 1 : 0.5;
+	wb->x[a] += dx * diff * fa;
+	wb->y[a] += dy * diff * fa;
+	wb->z[a] += dz * diff * fa;
+	wb->x[b] -= dx * diff * fb;
+	wb->y[b] -= dy * diff * fb;
+	wb->z[b] -= dz * diff * fb;
+}
+
+/// Move the cloth on by one step, the window's top left corner now at (ox, oy).
+static void cloth_step(struct win_wobble *wb, double ox, double oy, ivec2 size,
+                       double restore, double drag, double flutter) {
+	const double h = CLOTH_STEP;
+	const double keep = exp(-drag * h);
+	double sw = (double)size.width / (WIN_CLOTH_COLS - 1);
+	double sh = (double)size.height / (WIN_CLOTH_ROWS - 1);
+	double t = wb->time;
+	for (int i = 0; i < WIN_CLOTH_NODES; i++) {
+		double rx, ry;
+		cloth_rest(i, ox, oy, size, &rx, &ry);
+		if (i < WIN_CLOTH_COLS) {
+			// The top edge is the curtain rod: it goes with the window
+			wb->x[i] = wb->px[i] = rx;
+			wb->y[i] = wb->py[i] = ry;
+			wb->z[i] = wb->pz[i] = 0;
+			continue;
+		}
+		int c = i % WIN_CLOTH_COLS, r = i / WIN_CLOTH_COLS;
+		double vx = (wb->x[i] - wb->px[i]) * keep;
+		double vy = (wb->y[i] - wb->py[i]) * keep;
+		double vz = (wb->z[i] - wb->pz[i]) * keep;
+		wb->px[i] = wb->x[i];
+		wb->py[i] = wb->y[i];
+		wb->pz[i] = wb->z[i];
+		// Turbulent air, more the lower down and the faster the window moves
+		double depth = (double)r / (WIN_CLOTH_ROWS - 1);
+		double gust = 0.6 * sin(0.9 * c + 1.1 * r - 2.2 * t) +
+		              0.4 * sin(-0.7 * c + 1.5 * r + 1.4 * t);
+		double az = flutter * depth * gust - restore * wb->z[i];
+		double ax = restore * (rx - wb->x[i]) + 0.25 * flutter * depth * gust;
+		double ay = restore * (ry - wb->y[i]);
+		wb->x[i] += vx + ax * h * h;
+		wb->y[i] += vy + ay * h * h;
+		wb->z[i] += vz + az * h * h;
+	}
+	for (int k = 0; k < CLOTH_ITERATIONS; k++) {
+		for (int r = 0; r < WIN_CLOTH_ROWS; r++) {
+			for (int c = 0; c < WIN_CLOTH_COLS; c++) {
+				int i = r * WIN_CLOTH_COLS + c;
+				if (c + 1 < WIN_CLOTH_COLS) {
+					cloth_constrain(wb, i, i + 1, sw, 1.0);
+				}
+				if (r + 1 < WIN_CLOTH_ROWS) {
+					cloth_constrain(wb, i, i + WIN_CLOTH_COLS, sh, 1.0);
+				}
+				if (c + 1 < WIN_CLOTH_COLS && r + 1 < WIN_CLOTH_ROWS) {
+					double d = hypot(sw, sh);
+					cloth_constrain(wb, i, i + WIN_CLOTH_COLS + 1, d, CLOTH_SHEAR);
+					cloth_constrain(wb, i + 1, i + WIN_CLOTH_COLS, d, CLOTH_SHEAR);
+				}
+				if (c + 2 < WIN_CLOTH_COLS) {
+					cloth_constrain(wb, i, i + 2, 2 * sw, CLOTH_BEND);
+				}
+				if (r + 2 < WIN_CLOTH_ROWS) {
+					cloth_constrain(wb, i, i + 2 * WIN_CLOTH_COLS, 2 * sh,
+					                CLOTH_BEND);
+				}
+			}
+		}
+	}
+	for (int i = WIN_CLOTH_COLS; i < WIN_CLOTH_NODES; i++) {
+		double lowest = wb->y[i - WIN_CLOTH_COLS] + CLOTH_HANG * sh;
+		if (wb->y[i] < lowest) {
+			wb->y[i] = lowest;
+		}
+	}
+	wb->time += h;
+}
+
+/// What to draw for the cloth: how far each node moves on screen, with perspective,
+/// and how it is lit: from the top left, with silk's sheen.
+static void cloth_shape(struct win_wobble *wb, ivec2 pos, ivec2 size, double show) {
+	static const double L[3] = {-0.37, -0.55, 0.75};        // light, normalised below
+	double ll = sqrt(L[0] * L[0] + L[1] * L[1] + L[2] * L[2]);
+	double lx = L[0] / ll, ly = L[1] / ll, lz = L[2] / ll;
+	double hx = lx, hy = ly, hz = lz + 1;        // half way to the viewer
+	double hl = sqrt(hx * hx + hy * hy + hz * hz);
+	hx /= hl, hy /= hl, hz /= hl;
+	double flat_sheen = pow(hz, 40);
+	double cx = pos.x + size.width / 2.0, cy = pos.y + size.height / 2.0;
+
+	wb->cols = WIN_CLOTH_COLS;
+	wb->rows = WIN_CLOTH_ROWS;
+	for (int i = 0; i < WIN_CLOTH_NODES; i++) {
+		int c = i % WIN_CLOTH_COLS, r = i / WIN_CLOTH_COLS;
+		double rx, ry;
+		cloth_rest(i, pos.x, pos.y, size, &rx, &ry);
+		double s = CLOTH_EYE / (CLOTH_EYE - min2(wb->z[i], CLOTH_EYE / 5));
+		wb->shape[i] = (vec2){
+		    .x = (cx + (wb->x[i] - cx) * s - rx) * show,
+		    .y = (cy + (wb->y[i] - cy) * s - ry) * show,
+		};
+
+		int l = c > 0 ? i - 1 : i, rt = c + 1 < WIN_CLOTH_COLS ? i + 1 : i;
+		int up = r > 0 ? i - WIN_CLOTH_COLS : i;
+		int dn = r + 1 < WIN_CLOTH_ROWS ? i + WIN_CLOTH_COLS : i;
+		double ux = wb->x[rt] - wb->x[l], uy = wb->y[rt] - wb->y[l],
+		       uz = wb->z[rt] - wb->z[l];
+		double vx = wb->x[dn] - wb->x[up], vy = wb->y[dn] - wb->y[up],
+		       vz = wb->z[dn] - wb->z[up];
+		double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+		double nl = sqrt(nx * nx + ny * ny + nz * nz);
+		double light = 1;
+		if (nl > 1e-6) {
+			nx /= nl, ny /= nl, nz /= nl;
+			if (nz < 0) {
+				nx = -nx, ny = -ny, nz = -nz;
+			}
+			double diffuse = nx * lx + ny * ly + nz * lz;
+			double sheen = pow(max2(nx * hx + ny * hy + nz * hz, 0.0), 16);
+			// Flat is lit as is; folds turn towards or away from the light
+			light = 1 + 1.1 * (diffuse - lz) + 0.3 * (sheen - flat_sheen);
+		}
+		light = light < 0.65 ? 0.65 : light > 1.25 ? 1.25 : light;
+		wb->shade[i] = (float)(1 + (light - 1) * show);
+	}
+	for (int pass = 0; pass < CLOTH_SMOOTH_PASSES; pass++) {
+		vec2 shape[WIN_CLOTH_NODES];
+		float shade[WIN_CLOTH_NODES];
+		memcpy(shape, wb->shape, sizeof(shape));
+		memcpy(shade, wb->shade, sizeof(shade));
+		// The top row stays on its rod
+		for (int i = WIN_CLOTH_COLS; i < WIN_CLOTH_NODES; i++) {
+			int c = i % WIN_CLOTH_COLS, r = i / WIN_CLOTH_COLS;
+			double sx = 4 * shape[i].x, sy = 4 * shape[i].y, sl = 4 * shade[i];
+			double total = 4;
+			const int dc[4] = {-1, 1, 0, 0}, dr[4] = {0, 0, -1, 1};
+			for (int k = 0; k < 4; k++) {
+				int nc = c + dc[k], nr = r + dr[k];
+				if (nc < 0 || nc >= WIN_CLOTH_COLS || nr < 0 || nr >= WIN_CLOTH_ROWS) {
+					continue;
+				}
+				int j = nr * WIN_CLOTH_COLS + nc;
+				sx += shape[j].x;
+				sy += shape[j].y;
+				sl += shade[j];
+				total += 1;
+			}
+			wb->shape[i] = (vec2){.x = sx / total, .y = sy / total};
+			wb->shade[i] = (float)(sl / total);
+		}
+	}
+}
+
+/// What to draw for the "sheet": its 4x4 springs as a Bezier patch, sampled on a grid.
+static void sheet_shape(struct win_wobble *wb) {
+	const int n = 8;
+	wb->cols = wb->rows = n;
+	for (int j = 0; j < n; j++) {
+		double t = j / (n - 1.0);
+		double bt[4] = {(1 - t) * (1 - t) * (1 - t), 3 * t * (1 - t) * (1 - t),
+		                3 * t * t * (1 - t), t * t * t};
+		for (int k = 0; k < n; k++) {
+			double u = k / (n - 1.0);
+			double bu[4] = {(1 - u) * (1 - u) * (1 - u), 3 * u * (1 - u) * (1 - u),
+			                3 * u * u * (1 - u), u * u * u};
+			vec2 d = {0, 0};
+			for (int r = 0; r < 4; r++) {
+				for (int c = 0; c < 4; c++) {
+					d.x += bt[r] * bu[c] * wb->offset[r * 4 + c].x;
+					d.y += bt[r] * bu[c] * wb->offset[r * 4 + c].y;
+				}
+			}
+			wb->shape[j * n + k] = d;
+			wb->shade[j * n + k] = 1;
+		}
+	}
+}
+
+/// Move the "sheet" springs on by `dt`; the window moved by (dx, dy). Returns whether
+/// it has settled.
+static bool sheet_update(session_t *ps, struct win_wobble *wb, ivec2 pos, ivec2 size,
+                         double dx, double dy, double dt) {
+	double W = size.width, H = size.height;
+	if (dx != 0 || dy != 0) {
+		if (!wb->active) {
+			// The point under the pointer stays under it, the rest lags
+			auto reply = xcb_query_pointer_reply(
+			    ps->c.c, xcb_query_pointer(ps->c.c, ps->c.screen_info->root), NULL);
+			wb->grab = (vec2){.x = 0.5, .y = 0.1};
+			if (reply) {
+				double gx = (reply->root_x - pos.x) / W;
+				double gy = (reply->root_y - pos.y) / H;
+				wb->grab.x = gx < 0 ? 0 : gx > 1 ? 1 : gx;
+				wb->grab.y = gy < 0 ? 0 : gy > 1 ? 1 : gy;
+				free(reply);
+			}
+		}
+		double reach = 0.9 * max2(W, H);
+		for (int i = 0; i < 16; i++) {
+			double cx = (i % 4) / 3.0, cy = (i / 4) / 3.0;
+			double dist = hypot((cx - wb->grab.x) * W, (cy - wb->grab.y) * H);
+			double weight = min2(dist / reach, 1.0) * ps->o.wobbly_strength;
+			wb->offset[i].x -= dx * weight;
+			wb->offset[i].y -= dy * weight;
+		}
+	}
+	double limit = min2(140.0, 0.35 * min2(W, H));
+	bool settled = dx == 0 && dy == 0;
+	for (double t = 0; t < dt; t += CLOTH_STEP) {
+		double h = min2(CLOTH_STEP, dt - t);
+		for (int i = 0; i < 16; i++) {
+			auto o = &wb->offset[i];
+			auto v = &wb->velocity[i];
+			v->x += (-WOBBLE_STIFFNESS * o->x - WOBBLE_DAMPING * v->x) * h;
+			v->y += (-WOBBLE_STIFFNESS * o->y - WOBBLE_DAMPING * v->y) * h;
+			o->x += v->x * h;
+			o->y += v->y * h;
+		}
+	}
+	for (int i = 0; i < 16; i++) {
+		auto o = &wb->offset[i];
+		double len = hypot(o->x, o->y);
+		if (len > limit) {
+			o->x *= limit / len;
+			o->y *= limit / len;
+		}
+		if (len > 0.3 || hypot(wb->velocity[i].x, wb->velocity[i].y) > 4) {
+			settled = false;
+		}
+	}
+	sheet_shape(wb);
+	return settled;
+}
+
+/// Move the "curtain" cloth on by `dt`; the window's top left corner went from
+/// `wb->last_pos` to `pos`. Returns whether it has settled.
+static bool curtain_update(session_t *ps, struct win_wobble *wb, ivec2 pos, ivec2 size,
+                           double dt) {
+	ivec2 from = wb->last_pos;
+	double moved = hypot(pos.x - from.x, pos.y - from.y);
+	if (!wb->active) {
+		cloth_reset(wb, from, size);
+		wb->fade = 1;
+		wb->backlog = 0;
+	}
+	double frame = dt > 0 ? dt : CLOTH_STEP;
+	double follow = 1 - exp(-frame / CLOTH_SPEED_SMOOTHING);
+	wb->speed += (moved / frame - wb->speed) * follow;
+	wb->still = moved > 0 ? 0 : wb->still + dt;
+	double let_go = (wb->still - CLOTH_LET_GO) / CLOTH_SETTLE;
+	let_go = let_go < 0 ? 0 : let_go > 1 ? 1 : let_go;
+	double restore = CLOTH_RESTORE + let_go * (CLOTH_RESTORE_LET_GO - CLOTH_RESTORE);
+	double drag = CLOTH_DRAG + let_go * (CLOTH_DRAG_LET_GO - CLOTH_DRAG);
+	double flutter = CLOTH_FLUTTER * ps->o.wobbly_strength * wb->speed;
+
+	// At least one step, so the rod is where the window is; what that takes
+	// beyond its share comes off the next frames.
+	wb->backlog += frame * CLOTH_TIME_SCALE;
+	int steps = (int)floor(wb->backlog / CLOTH_STEP);
+	steps = steps < 1 ? 1 : steps > 24 ? 24 : steps;
+	wb->backlog -= steps * CLOTH_STEP;
+	wb->backlog = wb->backlog < -CLOTH_STEP ? -CLOTH_STEP : wb->backlog;
+	for (int s = 1; s <= steps; s++) {
+		// The rod moves smoothly along the way the window went this frame
+		double f = (double)s / steps;
+		cloth_step(wb, from.x + (pos.x - from.x) * f, from.y + (pos.y - from.y) * f,
+		           size, restore, drag, flutter);
+	}
+	if (wb->still > CLOTH_LET_GO) {
+		wb->fade -= dt / CLOTH_FADE;
+	} else {
+		wb->fade = min2(wb->fade + dt / CLOTH_FADE_IN, 1.0);
+	}
+	if (wb->fade <= 0) {
+		return true;        // flat: stop, the cloth starts afresh next time
+	}
+	double f = wb->fade;
+	cloth_shape(wb, pos, size, f * f * (3 - 2 * f));
+	return false;
+}
+
+/// Where a window is drawn: where it is, or, while it glides there, on the way.
+static inline ivec2 win_drawn_pos(const struct win *w) {
+	if (w->glide.active) {
+		return (ivec2){.x = (int)lround(w->glide.x), .y = (int)lround(w->glide.y)};
+	}
+	return (ivec2){.x = w->g.x, .y = w->g.y};
+}
+
+/// Smooth moves: glide each window `dt` seconds on towards where it is. Returns
+/// whether any glides, which then needs another frame.
+static bool glide_update(session_t *ps, double dt) {
+	if (!ps->o.smooth_move) {
+		return false;
+	}
+	bool any = false;
+	double follow = 1 - exp(-dt / ps->o.smooth_move_time);
+	wm_stack_foreach(ps->wm, cursor) {
+		auto w = wm_ref_deref(cursor);
+		if (w == NULL) {
+			continue;
+		}
+		auto g = &w->glide;
+		ivec2 size = {.width = w->widthb, .height = w->heightb};
+		if (w->state != WSTATE_MAPPED || w->a.override_redirect || w->is_fullscreen ||
+		    !g->has_last || size.width != g->last_size.width ||
+		    size.height != g->last_size.height) {
+			// Only moves glide: not new windows, resizes, menus...
+			if (g->active) {
+				any = true;        // one more frame, in place
+			}
+			g->active = false;
+			g->has_last = w->state == WSTATE_MAPPED;
+			g->x = w->g.x;
+			g->y = w->g.y;
+			g->last_size = size;
+			continue;
+		}
+		double dx = w->g.x - g->x, dy = w->g.y - g->y;
+		if (fabs(dx) < 0.5 && fabs(dy) < 0.5) {
+			if (g->active) {
+				any = true;
+			}
+			g->active = false;
+			g->x = w->g.x;
+			g->y = w->g.y;
+			continue;
+		}
+		g->active = true;
+		g->x += dx * follow;
+		g->y += dy * follow;
+		any = true;
+	}
+	if (any && ps->o.use_damage) {
+		add_damage(ps, &ps->screen_reg);
+	}
+	return any;
+}
+
+/// Move the wobbly windows on by `dt` seconds. Returns whether anything wobbled, which
+/// then needs another frame.
+static bool wobble_update(session_t *ps, double dt) {
+	if (!ps->o.wobbly) {
+		return false;
+	}
+	if (dt > 0.05) {
+		dt = 0.05;
+	}
+	bool any = false;
+	wm_stack_foreach(ps->wm, cursor) {
+		auto w = wm_ref_deref(cursor);
+		if (w == NULL) {
+			continue;
+		}
+		auto wb = &w->wobble;
+		ivec2 pos = win_drawn_pos(w);
+		ivec2 size = {.width = w->widthb, .height = w->heightb};
+		if (!win_can_wobble(ps, w) || size.width <= 0 || size.height <= 0) {
+			if (wb->active) {
+				win_wobble_stop(w);
+				any = true;        // one more frame, flat
+			}
+			wb->has_last = false;
+			continue;
+		}
+		if (!wb->has_last || size.width != wb->last_size.width ||
+		    size.height != wb->last_size.height) {
+			// New, or resized (maximised, snapped...): only moves wobble
+			if (wb->active) {
+				win_wobble_stop(w);
+				any = true;
+			}
+			wb->has_last = true;
+			wb->last_pos = pos;
+			wb->last_size = size;
+			continue;
+		}
+		double dx = pos.x - wb->last_pos.x, dy = pos.y - wb->last_pos.y;
+		if (!wb->active && dx == 0 && dy == 0) {
+			continue;
+		}
+		bool settled = ps->o.wobbly_curtain
+		                   ? curtain_update(ps, wb, pos, size, dt)
+		                   : sheet_update(ps, wb, pos, size, dx, dy, dt);
+		wb->last_pos = pos;
+		wb->active = true;
+		if (settled) {
+			win_wobble_stop(w);
+		}
+		any = true;
+	}
+	if (any && ps->o.use_damage) {
+		// The deformed window reaches outside of its rectangle, where no damage
+		// is tracked.
+		add_damage(ps, &ps->screen_reg);
+	}
+	return any;
+}
+
 static void draw_callback_impl(EV_P_ session_t *ps, int revents attr_unused) {
 	assert(!ps->backend_busy);
 	assert(ps->render_queued);
@@ -1741,6 +2353,8 @@ static void draw_callback_impl(EV_P_ session_t *ps, int revents attr_unused) {
 	}
 
 	handle_pending_updates(ps, (double)delta_ms / 1000.0);
+	bool gliding = glide_update(ps, (double)delta_ms / 1000.0);
+	bool wobbling = wobble_update(ps, (double)delta_ms / 1000.0) || gliding;
 
 	int64_t after_handle_pending_updates_us;
 	clock_gettime(CLOCK_MONOTONIC, &now);
@@ -1805,6 +2419,7 @@ static void draw_callback_impl(EV_P_ session_t *ps, int revents attr_unused) {
 	}
 
 	ps->tmout_unredir_hit = false;
+	animation = animation || wobbling;
 
 	if (!was_redirected && ps->redirected) {
 		// paint_preprocess redirected the screen, which might change the state of
@@ -2454,6 +3069,7 @@ static session_t *session_init(int argc, char **argv, Display *dpy,
 	ev_io_start(ps->loop, &ps->xiow);
 	ev_init(&ps->unredir_timer, tmout_unredir_callback);
 	ev_init(&ps->draw_timer, draw_callback);
+	ev_init(&ps->render_done_timer, render_done_poll_callback);
 
 	// Set up SIGUSR1 signal handler to reset program
 	ev_signal_init(&ps->usr1_signal, reset_enable, SIGUSR1);
@@ -2682,6 +3298,11 @@ static void session_destroy(session_t *ps) {
 		ps->reg_win = XCB_NONE;
 	}
 
+	if (ps->vblank_window != XCB_NONE) {
+		xcb_destroy_window(ps->c.c, ps->vblank_window);
+		ps->vblank_window = XCB_NONE;
+	}
+
 	if (ps->debug_window != XCB_NONE) {
 		xcb_destroy_window(ps->c.c, ps->debug_window);
 		ps->debug_window = XCB_NONE;
@@ -2722,6 +3343,7 @@ static void session_destroy(session_t *ps) {
 	// Stop libev event handlers
 	ev_timer_stop(ps->loop, &ps->unredir_timer);
 	ev_timer_stop(ps->loop, &ps->draw_timer);
+	ev_timer_stop(ps->loop, &ps->render_done_timer);
 	ev_prepare_stop(ps->loop, &ps->event_check);
 	ev_signal_stop(ps->loop, &ps->usr1_signal);
 	ev_signal_stop(ps->loop, &ps->int_signal);

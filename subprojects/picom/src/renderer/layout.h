@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <xcb/xproto.h>
 
+#include <picom/backend.h>
 #include <picom/types.h>
 
 #include "config.h"
@@ -55,6 +56,10 @@ struct layer {
 
 	/// Is this window completely opaque?
 	bool is_opaque;
+
+	/// Whether the window is wobbling, and how it is deformed if so.
+	bool wobbling;
+	struct backend_wobble wobble;
 
 	// TODO(yshui) make opaqueness/blur finer grained maybe? to support
 	// things like blur-background-frame

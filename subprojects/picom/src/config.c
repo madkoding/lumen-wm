@@ -661,6 +661,11 @@ bool parse_config(options_t *opt, const char *config_file) {
 	    .log_level = LOG_LEVEL_WARN,
 
 	    .use_damage = true,
+	    .wobbly = false,
+	    .wobbly_strength = 1.0,
+	    .wobbly_curtain = true,
+	    .smooth_move = false,
+	    .smooth_move_time = 0.015,
 	    .frame_pacing = true,
 
 	    .shadow_red = 0.0,
