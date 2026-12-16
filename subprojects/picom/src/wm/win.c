@@ -1830,6 +1830,15 @@ bool win_process_animation_and_state_change(struct session *ps, struct win *w, d
 	bool geometry_changed = !win_geometry_eq(w->previous.g, w->g);
 	auto old_state = w->previous.state;
 
+	// Lumen: a window manager marks a window minimized (_NET_WM_STATE_HIDDEN) right
+	// before it unmaps it, and the rules are only matched again for mapped windows.
+	// Match them now, so its "hide" animation is the one for minimized windows.
+	if (old_state == WSTATE_MAPPED && w->state == WSTATE_UNMAPPED &&
+	    win_check_flags_all(w, WIN_FLAGS_FACTOR_CHANGED)) {
+		win_on_factor_change(ps, w);
+		win_clear_flags(w, WIN_FLAGS_FACTOR_CHANGED);
+	}
+
 	w->previous.state = w->state;
 	w->previous.opacity = w->opacity;
 	w->previous.g = w->g;
@@ -1876,8 +1885,13 @@ bool win_process_animation_and_state_change(struct session *ps, struct win *w, d
 			                          : ANIMATION_TRIGGER_SHOW;
 			break;
 		case WSTATE_PAIR(WSTATE_UNMAPPED, WSTATE_DESTROYED):
+			// Lumen: a window being hidden or closed already goes away;
+			// closing it again would play a second animation over the first
+			// (a window manager unmaps a frame before destroying it)
 			if ((!ps->o.no_fading_destroyed_argb || !win_has_alpha(w)) &&
-			    w->running_animation_instance != NULL) {
+			    w->running_animation_instance != NULL &&
+			    w->running_animation_trigger != ANIMATION_TRIGGER_HIDE &&
+			    w->running_animation_trigger != ANIMATION_TRIGGER_CLOSE) {
 				trigger = ANIMATION_TRIGGER_CLOSE;
 			}
 			break;
@@ -2024,6 +2038,7 @@ bool win_process_animation_and_state_change(struct session *ps, struct win *w, d
 	}
 	w->running_animation_instance = new_animation;
 	w->running_animation = wopts.animations[trigger];
+	w->running_animation_trigger = trigger;
 	script_instance_evaluate(w->running_animation_instance, &win_ctx);
 	return script_instance_is_finished(w->running_animation_instance);
 }

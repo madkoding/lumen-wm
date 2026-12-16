@@ -776,6 +776,12 @@ bool ct_window_closed(ct_win *w)
     return w->closed;
 }
 
+bool ct_window_close_announced(ct_win *w)
+{
+    (void)w;
+    return false; /* no frames of Lumen's own to mark (CT_CAP_CLOSE_MARK) */
+}
+
 int ct_window_sync_requests(ct_win *w)
 {
     return w->sync_requests;

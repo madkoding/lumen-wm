@@ -50,6 +50,12 @@ class Case(unittest.TestCase):
         self.assertEqual(errors, [])
         return app.widgets
 
+    def build(self, page):
+        app.build(page)
+        spin(0.6)
+        self.assertEqual(errors, [])
+        return app.widgets
+
     def value(self, path):
         spin()
         return lumen_config.Config(RC).get(path)
@@ -94,6 +100,32 @@ class Case(unittest.TestCase):
         w = self.open("appearance")
         w["theme:Lumen-Nord"].clicked()
         self.assertEqual(self.value("theme/name"), "Lumen-Nord")
+
+    def test_minimizing_is_animated_by_lumen_or_the_compositor(self):
+        os.makedirs(CONF + "/picom", exist_ok=True)
+        with open(os.path.dirname(os.path.abspath(__file__)) + "/../../desktop/examples/picom.conf") as f:
+            example = f.read()
+        with open(CONF + "/picom/picom.conf", "w") as f:
+            f.write(example)
+        try:
+            w = self.build("appearance")
+            own, picom = w["theme/animateIconify"], w["picom:animations"]
+            self.assertTrue(picom.get_active())
+            self.assertTrue(own.get_active(), "an rc.xml from before: both on")
+            self.assertTrue(own.get_sensitive(), "so it can be turned off")
+            picom.set_active(False)
+            picom.set_active(True)
+            self.assertEqual(self.value("theme/animateIconify"), "no")
+            self.assertFalse(own.get_sensitive())
+            picom.set_active(False)
+            self.assertEqual(self.value("theme/animateIconify"), "yes")
+            self.assertTrue(own.get_sensitive())
+            w = self.build("appearance")       # made anew: the compositor's off, Lumen's on
+            self.assertTrue(w["theme/animateIconify"].get_sensitive())
+            w["picom:animations"].set_active(True)
+            self.assertEqual(self.value("theme/animateIconify"), "no")
+        finally:
+            os.remove(CONF + "/picom/picom.conf")
 
     def test_taskbar(self):
         w = self.open("taskbar")

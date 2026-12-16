@@ -94,6 +94,8 @@ void x11_events_stop(void);
 ObSurfaceId *x11_existing_surfaces(guint *n);
 /*! The managed window w is, or whose frame it is; None for any other. */
 Window x11_managed_of(Window w);
+/* the frame around a managed window, None if it has none */
+Window x11_frame_of(Window w);
 /*! Whether w is a dock app's icon window. */
 gboolean x11_is_dockapp(Window w);
 /*! Whether parent is w's frame. */

@@ -12,6 +12,13 @@ installed with Lumen as `lumen-compositor`. It reads picom's configuration
   when the monitors change (`src/backend/driver.c`, `src/picom.c`). Run
   `nvidia-settings -a AllowFlipping=0` too, or the driver keeps flipping at the
   first monitor's pace.
+- **Minimizing and closing.** A window manager unmaps a frame before destroying
+  it, and marks a minimized window `_NET_WM_STATE_HIDDEN` just before unmapping
+  it. The rules of a window that was just unmapped are matched again before its
+  animation is chosen, so a rule on `_NET_WM_STATE@[*] = '_NET_WM_STATE_HIDDEN'`
+  tells minimizing from closing; and a window already playing its "hide" or
+  "close" animation plays no second "close" when it is destroyed
+  (`src/wm/win.c`).
 - **Frame pacing.** When a frame isn't finished by the next vblank it polls for it
   (every 0.5 ms, a few times) instead of skipping a whole refresh.
 - **`smooth-move`**, **`smooth-move-time`** (ms, default 15): a window is drawn

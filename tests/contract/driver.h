@@ -30,6 +30,7 @@ typedef enum {
     CT_CAP_OPACITY         = 1 << 7, /* clients can ask to be see-through */
     CT_CAP_CLIENT_DESKTOP  = 1 << 8, /* a client can ask for a desktop */
     CT_CAP_PIXELS          = 1 << 9, /* the driver can read the screen */
+    CT_CAP_CLOSE_MARK      = 1 << 10, /* frames say when they are closing */
 } ct_caps;
 
 typedef enum {
@@ -108,6 +109,8 @@ int ct_window_desktop(ct_win *w);
 int ct_window_stack_index(ct_win *w);
 /* the window asked to close itself and is gone */
 bool ct_window_closed(ct_win *w);
+/* when it was asked to close, its frame already said it was closing */
+bool ct_window_close_announced(ct_win *w);
 
 /* Requests, as a pager or a taskbar would send them. */
 void ct_request_state(ct_win *w, ct_state s, bool on);

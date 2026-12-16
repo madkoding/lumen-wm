@@ -24,6 +24,7 @@
 struct ct_win {
     Window id;
     bool destroyed, closed, clicked;
+    bool close_announced; /* the frame said it was closing when asked */
     unsigned long sync_counter; /* an XSyncCounter, or 0 */
     int sync_requests;
     XSizeHints hints;
@@ -31,6 +32,7 @@ struct ct_win {
 };
 
 static Display *dpy;
+static bool frame_says_closing(ct_win *w);
 static Window root;
 static ct_win *windows;
 
@@ -47,6 +49,7 @@ enum {
     MOTIF_WM_HINTS, NET_RESTACK_WINDOW, NET_MOVERESIZE_WINDOW,
     NET_WM_MOVERESIZE, NET_WM_SYNC_REQUEST, NET_WM_SYNC_REQUEST_COUNTER,
     NET_WM_WINDOW_OPACITY, NET_SUPPORTED, NET_WM_STATE_MAX,
+    LUMEN_CLOSING,
     NUM_ATOMS
 };
 
@@ -66,6 +69,7 @@ static char *atom_names[NUM_ATOMS] = {
     "_NET_MOVERESIZE_WINDOW", "_NET_WM_MOVERESIZE", "_NET_WM_SYNC_REQUEST",
     "_NET_WM_SYNC_REQUEST_COUNTER", "_NET_WM_WINDOW_OPACITY",
     "_NET_SUPPORTED", "_NET_WM_STATE",
+    "_LUMEN_CLOSING",
 };
 
 static Atom atoms[NUM_ATOMS];
@@ -177,7 +181,7 @@ ct_caps ct_driver_caps(void)
     return CT_CAP_CLIENT_POSITION | CT_CAP_DESKTOPS | CT_CAP_STRUTS |
         CT_CAP_PIXELS |
         CT_CAP_STACKING | CT_CAP_CLIENT_FOCUS | CT_CAP_OPACITY |
-        CT_CAP_CLIENT_DESKTOP
+        CT_CAP_CLIENT_DESKTOP | CT_CAP_CLOSE_MARK
 #ifdef CT_HAVE_XTEST
         | CT_CAP_INPUT
 #endif
@@ -217,11 +221,36 @@ void ct_pump(void)
         /* a well behaved client closes when asked */
         for (ct_win *w = windows; w; w = w->next)
             if (w->id == e.xclient.window && !w->destroyed) {
+                w->close_announced = frame_says_closing(w);
                 XDestroyWindow(dpy, w->id);
                 w->destroyed = w->closed = true;
             }
     }
     XFlush(dpy);
+}
+
+/* the window's frame (its parent) carries _LUMEN_CLOSING */
+static bool frame_says_closing(ct_win *w)
+{
+    Window r, parent, *children = NULL;
+    unsigned int n;
+    Atom type;
+    int format;
+    unsigned long items, after;
+    unsigned char *data = NULL;
+    bool says = false;
+
+    if (!XQueryTree(dpy, w->id, &r, &parent, &children, &n))
+        return false;
+    if (children) XFree(children);
+    if (parent == root) return false;
+    if (XGetWindowProperty(dpy, parent, atoms[LUMEN_CLOSING], 0, 1, False,
+                           XA_CARDINAL, &type, &format, &items, &after,
+                           &data) == Success && data) {
+        says = items == 1 && format == 32 && *(unsigned long *)data == 1;
+        XFree(data);
+    }
+    return says;
 }
 
 static void set_type(ct_win *w, int type)
@@ -654,6 +683,11 @@ int ct_window_stack_index(ct_win *w)
 bool ct_window_closed(ct_win *w)
 {
     return w->closed;
+}
+
+bool ct_window_close_announced(ct_win *w)
+{
+    return w->close_announced;
 }
 
 static void request_state(ct_win *w, ct_state s, long action)

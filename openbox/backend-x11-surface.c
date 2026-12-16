@@ -85,6 +85,12 @@ Window x11_managed_of(Window w)
     return d ? d->owner : None;
 }
 
+Window x11_frame_of(Window w)
+{
+    Decor *d = decor_owners ? g_hash_table_lookup(decor_owners, &w) : NULL;
+    return d ? d->frame : None;
+}
+
 gboolean x11_is_dockapp(Window w)
 {
     return has_window(dockapps, w);
