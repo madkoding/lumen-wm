@@ -795,11 +795,58 @@ static gboolean x11_surface_focus(ObSurfaceId s, guint32 time,
     return !obt_display_error_occured;
 }
 
-static void x11_surface_close(ObSurfaceId s, guint32 time)
+typedef struct {
+    Window window;
+    guint32 time;
+} CloseRequest;
+
+static void close_request_send(Window w, guint32 time)
 {
-    OBT_PROP_MSG_TO((Window)s, (Window)s, WM_PROTOCOLS,
+    obt_display_ignore_errors(TRUE);
+    OBT_PROP_MSG_TO(w, w, WM_PROTOCOLS,
                     OBT_PROP_ATOM(WM_DELETE_WINDOW), time, 0, 0, 0,
                     NoEventMask);
+    XFlush(obt_display);
+    obt_display_ignore_errors(FALSE);
+}
+
+static gboolean close_request_later(gpointer data)
+{
+    CloseRequest *r = data;
+
+    close_request_send(r->window, r->time);
+    g_slice_free(CloseRequest, r);
+    return FALSE;
+}
+
+/* how long the client waits to hear it is asked to close, after its frame
+   says so: a few refreshes, for what a compositor is still drawing of it */
+#define CLOSE_REQUEST_DELAY_MS 50
+
+static void x11_surface_close(ObSurfaceId s, guint32 time)
+{
+    Window frame = x11_frame_of((Window)s);
+    CloseRequest *r;
+    gulong closing = 1;
+
+    if (!frame) {
+        close_request_send((Window)s, time);
+        return;
+    }
+
+    /* the frame says it is being closed, and the client hears it a little
+       later: a compositor keeps what the window shows from now on, and the
+       frames it is still drawing are done before the client empties the
+       window as it goes, which would make it blink */
+    XChangeProperty(obt_display, frame,
+                    XInternAtom(obt_display, "_LUMEN_CLOSING", False),
+                    XA_CARDINAL, 32, PropModeReplace, (guchar *)&closing, 1);
+    XFlush(obt_display);
+
+    r = g_slice_new(CloseRequest);
+    r->window = (Window)s;
+    r->time = time;
+    g_timeout_add(CLOSE_REQUEST_DELAY_MS, close_request_later, r);
 }
 
 static void x11_surface_kill(ObSurfaceId s)

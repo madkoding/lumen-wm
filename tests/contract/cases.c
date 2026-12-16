@@ -168,6 +168,20 @@ static void close_falls_back(void)
     ct_window_destroy(a);
 }
 
+/* Before a window hears it is asked to close, its frame says so
+   (_LUMEN_CLOSING), so the compositor keeps what it shows: a client empties
+   its window as it goes, which would blink just before the closing animation. */
+static void close_is_announced_first(void)
+{
+    CT_REQUIRE(CT_CAP_CLOSE_MARK);
+    ct_win *w = mapped(CT_WIN_NORMAL, "announced", SMALL);
+
+    ct_request_close(w);
+    CT_EVENTUALLY(ct_window_closed(w));
+    CT_CHECK(ct_window_close_announced(w));
+    ct_window_destroy(w);
+}
+
 /* Closing the last window leaves the focus on nothing, not on whatever
    is under the pointer. */
 static void last_close_focuses_nothing(void)
@@ -760,6 +774,7 @@ const ct_case ct_cases[] = {
     { "activate_focuses_and_raises", activate_focuses_and_raises },
     { "close_falls_back", close_falls_back },
     { "last_close_focuses_nothing", last_close_focuses_nothing },
+    { "close_is_announced_first", close_is_announced_first },
     { "maximize_fills_workarea", maximize_fills_workarea },
     { "maximize_toggles", maximize_toggles },
     { "fullscreen_covers_screen", fullscreen_covers_screen },
