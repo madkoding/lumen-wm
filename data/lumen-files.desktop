@@ -1,0 +1,23 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Name[es]=Archivos
+GenericName=File Manager
+GenericName[es]=Administrador de archivos
+Comment=Browse and manage your files
+Comment[es]=Explora y organiza tus archivos
+Exec=lumen-files %U
+Icon=system-file-manager
+Terminal=false
+StartupNotify=true
+StartupWMClass=lumen-files
+Categories=System;Core;GTK;FileTools;FileManager;
+Keywords=folder;manager;explore;disk;filesystem;
+Keywords[es]=carpeta;administrador;explorar;disco;archivos;
+MimeType=inode/directory;
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Name[es]=Ventana nueva
+Exec=lumen-files --new-window

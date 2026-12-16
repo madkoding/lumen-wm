@@ -1,0 +1,1062 @@
+"""What runs file operations for lumen-files' windows: workers, their progress, the questions they ask, the
+clipboard, and the dialogs for names.
+
+Operations run in a thread each (lumen_files_ops does the work); what they ask crosses to GTK with GLib.idle_add
+and waits on a threading.Event. An undo or redo runs alone: it waits for the operations running and those wait for
+it. The application is held while any runs, so that closing the window lets them finish.
+Every dialog's default answer is the safe one: skip or cancel, never replace or delete."""
+import gettext, os, re, stat, threading, time, traceback
+from collections import Counter
+
+import gi
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango
+
+import lumen_files_icons as icons
+from lumen_files_ops import FORMATS, Callbacks, Journal, Ops, archive_kind
+from lumen_files_view import label
+
+_translation = gettext.translation("@domain@", "@localedir@", fallback=True)
+_, N_ = _translation.gettext, _translation.ngettext
+
+GNOME = "x-special/gnome-copied-files"     # also what Thunar and Caja read and write
+URIS = "text/uri-list"
+TEXT = "UTF8_STRING"
+_TARGETS = (GNOME, URIS, TEXT, "text/plain;charset=utf-8")
+_SHOW_AFTER = 0.4       # seconds an operation runs before its progress shows
+
+
+# ---- names
+
+def split_name(name):
+    """(stem, extension), as “keep both” names them: x.tar.gz → x, .tar.gz; a leading dot is no extension."""
+    m = re.search(r"(\.tar\.[^.]+|\.[^.]+)$", name)
+    if m and m.start() > 0:
+        return name[:m.start()], m.group(1)
+    return name, ""
+
+
+def replace_names(names, find, replace):
+    return [n.replace(find, replace) if find else n for n in names]
+
+
+def number_names(names, template, start=1):
+    """Each name from template, where [n] is its number (padded alike) and [name] its old name without the
+    extension, which it keeps; without [n] the number goes at the end."""
+    if "[n]" not in template:
+        template += " [n]"
+    width = len(str(start + len(names) - 1)) if len(names) > 1 else 1
+    out = []
+    for i, name in enumerate(names):
+        stem, ext = split_name(name)
+        number = str(start + i).zfill(width)
+        out.append(re.sub(r"\[(name|n)\]", lambda m: stem if m.group(1) == "name" else number, template) + ext)
+    return out
+
+
+def _invalid(name):
+    return name in ("", ".", "..") or "/" in name or "\0" in name
+
+
+def name_problems(old, new, existing, folders=None):
+    """For each file renamed from old to new, None or what is wrong; existing: the names in the folder. A name
+    another of these gives up is free.
+
+    Files from several folders: folders[i] is the folder of the i-th, and existing a dict of each folder's names;
+    names only clash within a folder."""
+    if folders is not None:
+        out = [None] * len(old)
+        for folder in set(folders):
+            at = [i for i, f in enumerate(folders) if f == folder]
+            for i, p in zip(at, name_problems([old[i] for i in at], [new[i] for i in at],
+                                              existing.get(folder, ()))):
+                out[i] = p
+        return out
+    count = Counter(new)
+    staying = {o for o, n in zip(old, new) if o == n}
+    freed = set(old) - staying
+    out = []
+    for o, n in zip(old, new):
+        if _invalid(n):
+            out.append(_("not a valid name"))
+        elif count[n] > 1:
+            out.append(_("two files would take this name"))
+        elif n != o and n in existing and n not in freed:
+            out.append(_("a file with this name exists already"))
+        else:
+            out.append(None)
+    return out
+
+
+# ---- properties and archives
+
+_WHO = {"owner": 6, "group": 3, "others": 0}
+_WHAT = {"r": 4, "w": 2, "x": 1}
+
+
+def mode_text(mode):
+    """Permissions as ls shows them, without the type: rwxr-x---, with s and t where those bits are."""
+    out = []
+    for who, special, mark in (("owner", 0o4000, "s"), ("group", 0o2000, "s"), ("others", 0o1000, "t")):
+        bits = (mode >> _WHO[who]) & 7
+        x = "x" if bits & 1 else "-"
+        if mode & special:
+            x = mark if bits & 1 else mark.upper()
+        out.append(("r" if bits & 4 else "-") + ("w" if bits & 2 else "-") + x)
+    return "".join(out)
+
+
+def with_mode(mode, who, what, on):
+    """mode with one permission (who: owner, group, others; what: r, w, x) set or cleared."""
+    bit = _WHAT[what] << _WHO[who]
+    return mode | bit if on else mode & ~bit
+
+
+def archive_name(paths, is_dir, fallback):
+    """The name offered for an archive of paths, without its end: one file's name without its extension, one
+    folder's name, or fallback for several."""
+    if len(paths) != 1:
+        return fallback
+    name = os.path.basename(paths[0].rstrip("/")) or fallback
+    return name if is_dir else split_name(name)[0]
+
+
+def archive_filename(text, end):
+    """The archive's file name from what was typed and the kind chosen: an end typed that makes an archive
+    (foo.zip, foo.tar.gz) is kept, not doubled."""
+    return text if archive_kind(text) is not None else text + end
+
+
+# ---- the clipboard's formats
+
+def clipboard_data(uris, cut):
+    """What the clipboard offers, by target: GNOME's and Thunar's format, a list of URIs, and paths as text."""
+    paths = "\n".join(Gio.File.new_for_uri(u).get_parse_name() for u in uris)
+    return {GNOME: (("cut" if cut else "copy") + "\n" + "\n".join(uris)).encode(),
+            URIS: "".join(u + "\r\n" for u in uris).encode(),
+            TEXT: paths.encode("utf-8", "replace")}
+
+
+def parse_clipboard(target, data):
+    """(URIs, cut) from what a clipboard target gave, or None if it holds no files."""
+    try:
+        text = bytes(data).decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if target == GNOME:
+        lines = text.split("\n")
+        how, uris = lines[0].strip(), [u.strip("\r") for u in lines[1:]]
+    elif target == URIS:
+        how, uris = "copy", [u for u in text.splitlines() if not u.startswith("#")]
+    else:       # Nautilus puts this as text
+        lines = text.split("\n")
+        if len(lines) < 3 or lines[0].strip() != "x-special/nautilus-clipboard":
+            return None
+        how, uris = lines[1].strip(), lines[2:]
+    uris = [u.strip() for u in uris if u.strip() and ":" in u]
+    if how not in ("copy", "cut") or not uris:
+        return None
+    return uris, how == "cut"
+
+
+class Clipboard:
+    """The files on the clipboard, offered while the application runs, read from any program. While it offers
+    them, app (if given) is held: closing the last window does not take them away; another program taking the
+    clipboard, or Ctrl+Q, does."""
+
+    def __init__(self, app=None):
+        self.app, self.held = app, False
+        self.widget = Gtk.Invisible()
+        self.widget.realize()
+        self.data = None
+        self.widget.connect("selection-get", self._get)
+        self.widget.connect("selection-clear-event", self._cleared)
+        for i, t in enumerate(_TARGETS):
+            Gtk.selection_add_target(self.widget, Gdk.SELECTION_CLIPBOARD, Gdk.Atom.intern(t, False), i)
+
+    def _hold(self, hold):
+        if self.app is not None and hold != self.held:
+            self.held = hold
+            self.app.hold() if hold else self.app.release()
+
+    def set(self, uris, cut):
+        self.data = clipboard_data(uris, cut)
+        if not Gtk.selection_owner_set(self.widget, Gdk.SELECTION_CLIPBOARD, Gtk.get_current_event_time()):
+            self.data = None
+        self._hold(self.data is not None)
+
+    def forget_cut(self, uris):
+        """After a cut is pasted, the clipboard no longer offers those files, if it is ours still."""
+        if self.data and self.data[GNOME] == clipboard_data(uris, True)[GNOME]:
+            Gtk.selection_owner_set(None, Gdk.SELECTION_CLIPBOARD, Gtk.get_current_event_time())
+            self.data = None
+            self._hold(False)
+
+    def let_go(self):
+        """The application may end once its windows and operations are gone, files on the clipboard or not."""
+        self._hold(False)
+
+    def _get(self, widget, selection, info, time_):
+        if self.data is None or not 0 <= info < len(_TARGETS):
+            return
+        t = _TARGETS[info]
+        selection.set(selection.get_target(), 8, self.data.get(t, self.data[TEXT]))
+
+    def _cleared(self, *args):
+        self.data = None
+        self._hold(False)
+        return False
+
+    def request(self, callback):
+        """callback(uris, cut) with the files on the clipboard, or (None, False) if there are none."""
+        board = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        order = [GNOME, URIS, TEXT]
+
+        def received(board, selection, *args):
+            target = order.pop(0)
+            got = None
+            if selection is not None and selection.get_length() > 0:
+                got = parse_clipboard(target, selection.get_data())
+            if got is not None:
+                callback(*got)
+            elif order:
+                board.request_contents(Gdk.Atom.intern(order[0], False), received)
+            else:
+                callback(None, False)
+        board.request_contents(Gdk.Atom.intern(order[0], False), received)
+
+
+# ---- operations at work
+
+class Job:
+    """One operation running: its progress, and how to stop it."""
+
+    def __init__(self, jobs, title, window, bytes_=False, confirm=None):
+        self.jobs, self.title, self.window = jobs, title, window
+        self.bytes = bytes_         # its progress counts bytes, not items
+        self.confirm = confirm      # (text for one, text for several, button) when asked to delete for good
+        self.cancellable = Gio.Cancellable()
+        self.done = self.total = 0
+        self.name = ""
+        self.waiting = True
+        self.dialog = None
+        self.skip_errors = False
+        self.started = time.monotonic()
+        self.rate, self._last = 0.0, (self.started, 0)
+
+    def parent(self):
+        w = self.window
+        if w is not None and w.get_visible():
+            return w
+        app = self.jobs.app
+        return app.get_active_window() if app is not None else None
+
+    def cancel(self):
+        self.cancellable.cancel()
+        if self.dialog is not None:
+            self.dialog.response(Gtk.ResponseType.CANCEL)
+
+    def tick(self, now):
+        t, d = self._last
+        if now - t >= 0.5:
+            r = (self.done - d) / (now - t)
+            self.rate = r if self.rate == 0 else self.rate * .6 + r * .4
+            self._last = (now, self.done)
+
+    def describe(self):
+        """What its progress says."""
+        if self.waiting:
+            return _("Waiting for another operation to end…")
+        if self.dialog is not None:
+            return _("Waiting for an answer…")
+        if self.bytes:
+            text = _("%(done)s of %(total)s") % {"done": GLib.format_size(self.done),
+                                                  "total": GLib.format_size(self.total)}
+            if self.rate > 0:
+                text += " — " + _("%s/s") % GLib.format_size(int(self.rate))
+        else:
+            text = _("%(done)d of %(total)d") % {"done": self.done, "total": self.total}
+        return text + ("  " + label(self.name) if self.name else "")
+
+
+class _Asking(Callbacks):
+    """lumen_files_ops' callbacks, called in the worker: each question is a dialog in GTK's thread."""
+
+    def __init__(self, job):
+        super().__init__()
+        self.job = job
+
+    def _ask(self, show, default):
+        job = self.job
+        if job.jobs.closing:
+            return default
+        event, box = threading.Event(), [default]
+
+        def answer(value):
+            box[0] = value
+            job.dialog = None
+            event.set()
+
+        def run():
+            try:
+                job.dialog = show(job.parent(), answer)
+            except Exception:
+                traceback.print_exc()
+                event.set()
+            return False
+        GLib.idle_add(run)
+        while not event.wait(0.25):
+            if job.jobs.closing:
+                break
+        return box[0]
+
+    def ask_conflict(self, src, dst):
+        about = [_about(Gio.File.new_for_uri(u)) for u in (src, dst)]
+        return self._ask(lambda parent, answer: conflict_dialog(parent, about[0], about[1], answer),
+                         ("cancel", True))
+
+    def ask_error(self, uri, message):
+        if self.job.skip_errors:
+            return "skip"
+
+        def answer_(value):
+            if value == "skip-all":
+                self.job.skip_errors = True
+                value = "skip"
+            return value
+        got = self._ask(lambda parent, answer: error_dialog(parent, uri, message, lambda v: answer(answer_(v))),
+                        "cancel")
+        return got
+
+    def confirm_unrecoverable(self, uris):
+        return self._ask(lambda parent, answer: confirm_dialog(parent, uris, self.job.confirm, answer), False)
+
+    def progress(self, done, total, name):
+        self.job.done, self.job.total, self.job.name = done, total, name
+
+
+class Jobs(GObject.Object):
+    """The operations of an application, whichever window started them; one journal for all of them."""
+
+    __gsignals__ = {"changed": (GObject.SignalFlags.RUN_LAST, None, ()),
+                    "progress": (GObject.SignalFlags.RUN_LAST, None, ())}
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.journal = Journal()
+        self.running = []
+        self.closing = False
+        self._cond = threading.Condition()
+        self._ops = 0           # operations running
+        self._alone = False     # an undo or redo running
+        self._want_alone = 0    # undos and redos waiting
+        self._threads = []
+        self._timer = 0
+        self._clipboard = None
+
+    @property
+    def clipboard(self):
+        if self._clipboard is None:
+            self._clipboard = Clipboard(self.app)
+        return self._clipboard
+
+    def let_go_of_clipboard(self):
+        if self._clipboard is not None:
+            self._clipboard.let_go()
+
+    def start(self, title, window, work, on_done=None, alone=False, bytes_=False, confirm=None):
+        """Run work(ops, job) in a thread of its own; then on_done(result, message) in GTK's, message being what
+        went wrong (a ValueError's text) or None."""
+        job = Job(self, title, window, bytes_, confirm)
+        self.running.append(job)
+        if self.app is not None:
+            self.app.hold()
+        t = threading.Thread(target=self._run, args=(job, work, on_done, alone), name="lumen-files-op")
+        self._threads = [x for x in self._threads if x.is_alive()] + [t]
+        t.start()
+        if not self._timer:
+            self._timer = GLib.timeout_add(250, self._tick)
+        self.emit("changed")
+        return job
+
+    def _run(self, job, work, on_done, alone):
+        with self._cond:
+            if alone:
+                self._want_alone += 1
+                while self._alone or self._ops:
+                    self._cond.wait()
+                self._want_alone -= 1
+                self._alone = True
+            else:
+                while self._alone or self._want_alone:
+                    self._cond.wait()
+                self._ops += 1
+        job.waiting = False
+        result, message = None, None
+        try:
+            if not job.cancellable.is_cancelled():
+                result = work(Ops(_Asking(job), self.journal), job)
+        except ValueError as e:
+            message = str(e)
+        except GLib.Error as e:
+            message = e.message
+        except Exception as e:
+            traceback.print_exc()
+            message = str(e)
+        finally:
+            with self._cond:
+                if alone:
+                    self._alone = False
+                else:
+                    self._ops -= 1
+                self._cond.notify_all()
+            GLib.idle_add(self._finished, job, on_done, result, message)
+
+    def _finished(self, job, on_done, result, message):
+        if job in self.running:
+            self.running.remove(job)
+            if self.app is not None:
+                self.app.release()
+        if on_done is not None:
+            try:
+                on_done(result, message)
+            except Exception:
+                traceback.print_exc()
+        self.emit("changed")
+        return False
+
+    def _tick(self):
+        now = time.monotonic()
+        for job in self.running:
+            job.tick(now)
+        self.emit("progress")
+        if not self.running:
+            self._timer = 0
+            return False
+        return True
+
+    def shutdown(self):
+        """The application ends: what runs is cancelled, and waited for, so that it leaves nothing half done."""
+        self.closing = True
+        for job in list(self.running):
+            job.cancel()
+        for t in self._threads:
+            t.join()
+
+
+# ---- dialogs
+
+def _about(f):
+    """(name, folder name, size text, date text, is a folder) of f, to compare in a conflict; read in the worker."""
+    try:
+        info = f.query_info("standard::type,standard::size,time::modified", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
+                            None)
+        is_dir = info.get_file_type() == Gio.FileType.DIRECTORY
+        size = "" if is_dir else GLib.format_size(info.get_size())
+        t = info.get_attribute_uint64("time::modified")
+        date = GLib.DateTime.new_from_unix_local(t).format("%x %X") if t else ""
+    except GLib.Error:
+        is_dir, size, date = False, "", ""
+    parent = f.get_parent()
+    return (label(f.get_basename() or f.get_uri()), label(parent.get_basename() or "/") if parent else "",
+            size, date or "", is_dir)
+
+
+def _dialog(parent, title):
+    d = Gtk.Dialog(title=title, transient_for=parent, modal=False, destroy_with_parent=False)
+    d.set_resizable(False)
+    d.get_style_context().add_class("files-dialog")
+    if parent is not None:
+        d.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
+    else:
+        d.set_position(Gtk.WindowPosition.CENTER)
+    box = d.get_content_area()
+    box.set_spacing(10)
+    box.set_border_width(14)
+    return d
+
+
+def _text(markup, wrap=True, dim=False):
+    l = Gtk.Label(xalign=0, wrap=wrap, max_width_chars=60, selectable=False)
+    l.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    l.set_markup(markup)
+    if dim:
+        l.get_style_context().add_class("dim-label")
+    return l
+
+
+def _e(text):
+    return GLib.markup_escape_text(text)
+
+
+def _respond(d, answer, mapping, default):
+    """answer(mapping[response]) once, whatever closes the dialog."""
+    said = []
+
+    def response(dialog, r):
+        if said:
+            return
+        said.append(r)
+        answer(mapping(r) if callable(mapping) else mapping.get(r, default))
+        dialog.destroy()
+    d.connect("response", response)
+
+
+_SKIP, _KEEP, _REPLACE, _RETRY, _SKIP_ALL = 1, 2, 3, 4, 5
+
+
+def conflict_dialog(parent, src, dst, answer):
+    """src and dst as _about gives them. answer((answer, all)) with 'replace', 'skip', 'keep_both' or 'cancel'.
+    Skip is the default."""
+    d = _dialog(parent, _("File conflict"))
+    name, folder = dst[0], dst[1]
+    box = d.get_content_area()
+    if dst[4]:
+        head = _("A folder named “%s” is already there") % name
+    else:
+        head = _("A file named “%s” is already there") % name
+    box.pack_start(_text("<b>%s</b>" % _e(head)), False, False, 0)
+    box.pack_start(_text(_e(_("In “%s”. Replacing it sends the one there to the Trash.") % folder), dim=True),
+                   False, False, 0)
+    grid = Gtk.Grid(column_spacing=14, row_spacing=4)
+    for row, (title, about) in enumerate(((_("There now:"), dst), (_("Coming:"), src))):
+        grid.attach(_text("<b>%s</b>" % _e(title), wrap=False), 0, row, 1, 1)
+        what = _("Folder") if about[4] else about[2]
+        grid.attach(_text(_e("  ".join(x for x in (what, about[3]) if x)), wrap=False), 1, row, 1, 1)
+    box.pack_start(grid, False, False, 0)
+    every = Gtk.CheckButton.new_with_mnemonic(_("_Apply to all"))
+    box.pack_start(every, False, False, 0)
+    d.add_button(_("_Cancel"), Gtk.ResponseType.CANCEL)
+    d.add_button(_("_Keep both"), _KEEP)
+    replace = d.add_button(_("_Replace"), _REPLACE)
+    replace.get_style_context().add_class("destructive-action")
+    skip = d.add_button(_("_Skip"), _SKIP)
+    d.set_default_response(_SKIP)
+    _respond(d, answer, lambda r: ({_SKIP: "skip", _KEEP: "keep_both", _REPLACE: "replace"}.get(r, "cancel"),
+                                   True if r not in (_SKIP, _KEEP, _REPLACE) else every.get_active()), None)
+    d.show_all()
+    skip.grab_focus()
+    return d
+
+
+def error_dialog(parent, uri, message, answer):
+    """answer('retry', 'skip', 'skip-all' or 'cancel'); Cancel is the default."""
+    f = Gio.File.new_for_uri(uri)
+    d = _dialog(parent, _("Something went wrong"))
+    box = d.get_content_area()
+    box.pack_start(_text("<b>%s</b>" % _e(_("There was a problem with “%s”") % label(f.get_basename() or uri))),
+                   False, False, 0)
+    box.pack_start(_text(_e(label(message or "")), dim=True), False, False, 0)
+    d.add_button(_("Skip _all"), _SKIP_ALL)
+    d.add_button(_("_Skip"), _SKIP)
+    d.add_button(_("_Retry"), _RETRY)
+    cancel = d.add_button(_("_Cancel"), Gtk.ResponseType.CANCEL)
+    d.set_default_response(Gtk.ResponseType.CANCEL)
+    _respond(d, answer, {_SKIP: "skip", _SKIP_ALL: "skip-all", _RETRY: "retry"}, "cancel")
+    d.show_all()
+    cancel.grab_focus()
+    return d
+
+
+def confirm_dialog(parent, uris, confirm, answer):
+    """Delete these for good? answer(bool); Cancel is the default. confirm: (text for one with %s, text for
+    several with %d, button), or None for deleting."""
+    one, many, button = confirm or (_("“%s” will be deleted for good: it cannot be brought back."),
+                                    _("%d items will be deleted for good: they cannot be brought back."),
+                                    _("_Delete"))
+    d = _dialog(parent, _("Delete for good?"))
+    box = d.get_content_area()
+    if len(uris) == 1:
+        f = Gio.File.new_for_uri(uris[0])
+        text = one % label(f.get_basename() or uris[0])
+    else:
+        text = many % len(uris)
+    box.pack_start(_text("<b>%s</b>" % _e(text)), False, False, 0)
+    yes = d.add_button(button, Gtk.ResponseType.OK)
+    yes.get_style_context().add_class("destructive-action")
+    cancel = d.add_button(_("_Cancel"), Gtk.ResponseType.CANCEL)
+    d.set_default_response(Gtk.ResponseType.CANCEL)
+    _respond(d, answer, {Gtk.ResponseType.OK: True}, False)
+    d.show_all()
+    cancel.grab_focus()
+    return d
+
+
+def name_dialog(parent, title, button, initial, check, done, select_stem=True):
+    """Ask for one name; done(name) when given. check(name) says what is wrong with it, or None."""
+    d = _dialog(parent, title)
+    d.set_modal(True)
+    box = d.get_content_area()
+    entry = Gtk.Entry(text=initial, activates_default=True, width_chars=40)
+    note = _text("", dim=True)
+    box.pack_start(entry, False, False, 0)
+    box.pack_start(note, False, False, 0)
+    d.add_button(_("_Cancel"), Gtk.ResponseType.CANCEL)
+    ok = d.add_button(button, Gtk.ResponseType.OK)
+    ok.get_style_context().add_class("suggested-action")
+    d.set_default_response(Gtk.ResponseType.OK)
+
+    def changed(*_a):
+        problem = check(entry.get_text())
+        note.set_text(problem or "")
+        d.set_response_sensitive(Gtk.ResponseType.OK, problem is None)
+    entry.connect("changed", changed)
+    changed()
+
+    def response(dialog, r):
+        text = entry.get_text()
+        if r == Gtk.ResponseType.OK:
+            if check(text) is not None:
+                return
+            done(text)
+        dialog.destroy()
+    d.connect("response", response)
+    d.show_all()
+    entry.grab_focus()
+    if select_stem:
+        entry.select_region(0, len(split_name(initial)[0]))
+    return d
+
+
+class BatchRename(Gtk.Dialog):
+    """Rename several files: find and replace in their names, or number them; a preview of every new name, and
+    nothing done while two would be alike or one would take a name already there. done(new names)."""
+
+    def __init__(self, parent, names, existing, done, folders=None):
+        super().__init__(transient_for=parent, modal=True)
+        self.set_title(N_("Rename %d file", "Rename %d files", len(names)) % len(names))
+        self.get_style_context().add_class("files-dialog")
+        self.names, self.done, self.folders = names, done, folders
+        self.existing = {f: set(n) for f, n in existing.items()} if folders is not None else set(existing)
+        self.set_default_size(520, 420)
+        box = self.get_content_area()
+        box.set_spacing(10)
+        box.set_border_width(14)
+        self.stack = Gtk.Stack()
+        switch = Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.CENTER)
+        switch.set_can_focus(False)
+        for child in switch.get_children():
+            child.set_can_focus(False)
+        grid = Gtk.Grid(column_spacing=10, row_spacing=6)
+        self.find = Gtk.Entry(hexpand=True, activates_default=True)
+        self.replace = Gtk.Entry(hexpand=True, activates_default=True)
+        grid.attach(Gtk.Label(label=_("Find:"), xalign=1), 0, 0, 1, 1)
+        grid.attach(self.find, 1, 0, 1, 1)
+        grid.attach(Gtk.Label(label=_("Replace with:"), xalign=1), 0, 1, 1, 1)
+        grid.attach(self.replace, 1, 1, 1, 1)
+        grid.set_focus_chain([self.find, self.replace])
+        self.stack.add_titled(grid, "replace", _("Find and replace"))
+        grid2 = Gtk.Grid(column_spacing=10, row_spacing=6)
+        self.template = Gtk.Entry(hexpand=True, activates_default=True, text="[name] [n]")
+        self.start = Gtk.SpinButton.new_with_range(0, 999999, 1)
+        self.start.set_value(1)
+        self.start.set_activates_default(True)
+        grid2.attach(Gtk.Label(label=_("Name:"), xalign=1), 0, 0, 1, 1)
+        grid2.attach(self.template, 1, 0, 1, 1)
+        grid2.attach(Gtk.Label(label=_("First number:"), xalign=1), 0, 1, 1, 1)
+        grid2.attach(self.start, 1, 1, 1, 1)
+        grid2.attach(_text(_e(_("[n] is the number and [name] the old name; the extension stays.")), dim=True),
+                     1, 2, 1, 1)
+        self.stack.add_titled(grid2, "number", _("Number"))
+        box.pack_start(switch, False, False, 0)
+        box.pack_start(self.stack, False, False, 0)
+        self.store = Gtk.ListStore(str, str, str)
+        view = Gtk.TreeView(model=self.store, headers_visible=True, can_focus=False)
+        for i, title in enumerate((_("Now"), _("Will be"), "")):
+            r = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.MIDDLE)
+            c = Gtk.TreeViewColumn(title, r, text=i)
+            c.set_expand(i < 2)
+            view.append_column(c)
+        scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroll.add(view)
+        box.pack_start(scroll, True, True, 0)
+        self.add_button(_("_Cancel"), Gtk.ResponseType.CANCEL)
+        ok = self.add_button(_("_Rename"), Gtk.ResponseType.OK)
+        ok.get_style_context().add_class("suggested-action")
+        self.set_default_response(Gtk.ResponseType.OK)
+        for w in (self.find, self.replace, self.template):
+            w.connect("changed", lambda *_a: self.update())
+        self.start.connect("value-changed", lambda *_a: self.update())
+        self.stack.connect("notify::visible-child", lambda *_a: self.update())
+        self.connect("response", self._response)
+        self.show_all()
+        self.find.grab_focus()
+        self.update()
+
+    def new_names(self):
+        if self.stack.get_visible_child_name() == "number":
+            return number_names(self.names, self.template.get_text(), self.start.get_value_as_int())
+        return replace_names(self.names, self.find.get_text(), self.replace.get_text())
+
+    def update(self):
+        new = self.new_names()
+        problems = name_problems(self.names, new, self.existing, self.folders)
+        self.store.clear()
+        for o, n, p in zip(self.names, new, problems):
+            self.store.append([label(o), label(n), p or ""])
+        good = all(p is None for p in problems) and new != self.names
+        self.set_response_sensitive(Gtk.ResponseType.OK, good)
+        return good
+
+    def _response(self, dialog, r):
+        if r == Gtk.ResponseType.OK:
+            if not self.update():
+                return
+            self.done(self.new_names())
+        self.destroy()
+
+
+class Progress(Gtk.Revealer):
+    """The operations running, at the foot of a window: what, how far, how fast, and a button to stop each."""
+
+    def __init__(self, jobs):
+        super().__init__(transition_type=Gtk.RevealerTransitionType.NONE)
+        self.jobs = jobs
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.box.get_style_context().add_class("progress")
+        self.add(self.box)
+        self.rows = {}
+        self._ids = [jobs.connect("changed", lambda *_a: self.update()),
+                     jobs.connect("progress", lambda *_a: self.update())]
+        self.connect("destroy", lambda *_a: [jobs.disconnect(i) for i in self._ids])
+
+    def update(self):
+        now = time.monotonic()
+        shown = [j for j in self.jobs.running if now - j.started >= _SHOW_AFTER or j.dialog is not None]
+        for job in list(self.rows):
+            if job not in shown:
+                self.rows.pop(job)[0].destroy()
+        for job in shown:
+            if job not in self.rows:
+                self.rows[job] = self._row(job)
+            row, title, bar, text = self.rows[job]
+            title.set_text(job.title)
+            text.set_text(job.describe())
+            if job.total and not job.waiting:
+                bar.set_fraction(min(job.done / job.total, 1.0))
+            else:
+                bar.pulse()
+        self.set_reveal_child(bool(shown))
+
+    def _row(self, job):
+        row = Gtk.Box(spacing=10)
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        title = Gtk.Label(xalign=0)
+        title.get_style_context().add_class("title")
+        bar = Gtk.ProgressBar()
+        text = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE)
+        text.get_style_context().add_class("dim-label")
+        col.pack_start(title, False, False, 0)
+        col.pack_start(bar, False, False, 0)
+        col.pack_start(text, False, False, 0)
+        stop = Gtk.Button.new_from_icon_name("process-stop-symbolic", Gtk.IconSize.BUTTON)
+        stop.set_tooltip_text(_("Cancel"))
+        stop.set_valign(Gtk.Align.CENTER)
+        stop.connect("clicked", lambda *_a: job.cancel())
+        row.pack_start(col, True, True, 0)
+        row.pack_start(stop, False, False, 0)
+        row.show_all()
+        self.box.pack_start(row, False, False, 0)
+        return row, title, bar, text
+
+
+def compress_dialog(parent, stem, existing, done):
+    """Ask for an archive's name and kind (.zip by default); done(name with its end). existing: the names in
+    the folder, which it may not take."""
+    d = _dialog(parent, _("Compress"))
+    d.set_modal(True)
+    box = d.get_content_area()
+    line = Gtk.Box(spacing=8)
+    entry = Gtk.Entry(text=stem, activates_default=True, width_chars=32)
+    kind = Gtk.ComboBoxText()
+    for end in FORMATS:
+        kind.append(end, end)
+    kind.set_active_id(FORMATS[0])
+    line.pack_start(entry, True, True, 0)
+    line.pack_start(kind, False, False, 0)
+    note = _text("", dim=True)
+    box.pack_start(line, False, False, 0)
+    box.pack_start(note, False, False, 0)
+    d.add_button(_("_Cancel"), Gtk.ResponseType.CANCEL)
+    ok = d.add_button(_("C_reate"), Gtk.ResponseType.OK)
+    ok.get_style_context().add_class("suggested-action")
+    d.set_default_response(Gtk.ResponseType.OK)
+
+    def name():
+        return archive_filename(entry.get_text(), kind.get_active_id() or FORMATS[0])
+
+    def check():
+        problem = None if entry.get_text() else _("not a valid name")
+        problem = problem or name_problems([""], [name()], existing)[0]
+        note.set_text(problem or "")
+        d.set_response_sensitive(Gtk.ResponseType.OK, problem is None)
+        return problem
+    entry.connect("changed", lambda *_a: check())
+    kind.connect("changed", lambda *_a: check())
+    check()
+
+    def response(dialog, r):
+        if r == Gtk.ResponseType.OK:
+            if check() is not None:
+                return
+            done(name())
+        dialog.destroy()
+    d.connect("response", response)
+    d.show_all()
+    entry.grab_focus()
+    return d
+
+
+_PROPS = ",".join(("standard::name", "standard::type", "standard::size", "standard::content-type",
+                   "standard::symlink-target", "standard::is-symlink", "time::modified", "time::access",
+                   "time::created", "unix::mode", "unix::uid", "unix::gid", "owner::user", "owner::group"))
+
+
+def _when(info, key):
+    if not info.has_attribute(key):
+        return None
+    t = info.get_attribute_uint64(key)
+    return GLib.DateTime.new_from_unix_local(t).format("%x %X") if t else None
+
+
+class Properties(Gtk.Dialog):
+    """What one or more files are: name, kind, size (counted in a thread for folders), where, when, and, for one
+    file of the user's, its permissions, which change as they are ticked."""
+
+    def __init__(self, parent, uris, on_icon=None):
+        super().__init__(title=_("Properties"), transient_for=parent, modal=False)
+        self.get_style_context().add_class("files-dialog")
+        self.set_resizable(False)
+        self.files = [Gio.File.new_for_uri(u) for u in uris]
+        self._stop = threading.Event()
+        self.connect("destroy", lambda *_a: self._stop.set())
+        box = self.get_content_area()
+        box.set_spacing(10)
+        box.set_border_width(14)
+        self.grid = Gtk.Grid(column_spacing=14, row_spacing=6)
+        self._row = 0
+        box.pack_start(self.grid, False, False, 0)
+        self.add_button(_("_Close"), Gtk.ResponseType.CLOSE)
+        self.connect("response", lambda d, r: d.destroy())
+        self.size_label = None
+        self.mode_label = self.error = None
+        self.checks = {}
+        self.on_icon = on_icon or (lambda: None)
+        if len(self.files) == 1:
+            self._one(self.files[0])
+        else:
+            self._many()
+        self.show_all()
+
+    def _add(self, title, text, selectable=True):
+        t = _text("<b>%s</b>" % _e(title), wrap=False)
+        t.set_valign(Gtk.Align.START)
+        v = Gtk.Label(label=text, xalign=0, selectable=selectable, wrap=True, max_width_chars=48)
+        v.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.grid.attach(t, 0, self._row, 1, 1)
+        self.grid.attach(v, 1, self._row, 1, 1)
+        self._row += 1
+        return v
+
+    def _one(self, f):
+        try:
+            info = f.query_info(_PROPS, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
+        except GLib.Error as e:
+            self._add(_("Name"), label(f.get_basename() or f.get_uri()))
+            self._add(_("Error"), e.message)
+            return
+        link = info.get_file_type() == Gio.FileType.SYMBOLIC_LINK
+        is_dir = info.get_file_type() == Gio.FileType.DIRECTORY
+        if is_dir and f.get_path() is not None:
+            self._icon_well(f, box=self.get_content_area())
+        self._add(_("Name"), label(f.get_basename() or f.get_uri()))
+        if link:
+            kind = _("Link")
+        else:
+            ct = info.get_content_type()
+            kind = (Gio.content_type_get_description(ct) if ct else _("Unknown")) + ("  (%s)" % ct if ct else "")
+        self._add(_("Type"), kind)
+        if link:
+            target = info.get_symlink_target() or ""
+            self._add(_("Links to"), label(target))
+        if is_dir:
+            self.size_label = self._add(_("Contents"), _("Counting…"))
+            self._count([f])
+        else:
+            size = info.get_size()
+            self._add(_("Size"), _("%(size)s (%(bytes)s bytes)") % {"size": GLib.format_size(size),
+                                                                   "bytes": "{:,}".format(size)})
+        parent = f.get_parent()
+        if parent is not None:
+            self._add(_("Location"), label(parent.get_parse_name()))
+        for title, key in ((_("Modified"), "time::modified"), (_("Accessed"), "time::access"),
+                           (_("Created"), "time::created")):
+            when = _when(info, key)
+            if when:
+                self._add(title, when)
+        if info.has_attribute("unix::mode"):
+            self._permissions(f, info, is_dir, link)
+
+    def _icon_well(self, f, box):
+        """The folder's icon: a picture dropped on it, or chosen by clicking it, takes its place."""
+        self.folder = f
+        self.picture = Gtk.Image()
+        well = Gtk.Button(halign=Gtk.Align.CENTER,
+                          tooltip_text=_("Drop a picture here, or click to choose one"))
+        well.add(self.picture)
+        well.drag_dest_set(Gtk.DestDefaults.ALL, [], Gdk.DragAction.COPY)
+        well.drag_dest_add_uri_targets()
+        well.connect("drag-data-received", lambda _w, _c, _x, _y, data, _i, _t: self.icon_dropped(data.get_uris()))
+        well.connect("clicked", lambda *_: self._choose_icon())
+        self.reset_icon = Gtk.Button(label=_("Remove the picture"), halign=Gtk.Align.CENTER, no_show_all=True)
+        self.reset_icon.connect("clicked", lambda *_: self._change_icon(lambda uri: icons.clear_icon(uri)))
+        self.icon_error = Gtk.Label(wrap=True, max_width_chars=48, no_show_all=True)
+        for i, w in enumerate((well, self.reset_icon, self.icon_error)):
+            box.pack_start(w, False, False, 0)
+            box.reorder_child(w, i)
+        self._show_icon()
+
+    def _show_icon(self):
+        path = icons.of(self.folder.get_uri())
+        pixbuf = None
+        if path:
+            try:
+                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_size(path, 96, 96)
+            except GLib.Error:
+                pass
+        if pixbuf is not None:
+            self.picture.set_from_pixbuf(pixbuf)
+        else:
+            self.picture.set_from_icon_name("folder", Gtk.IconSize.DIALOG)
+            self.picture.set_pixel_size(96)
+        self.reset_icon.set_visible(path is not None)
+
+    def icon_dropped(self, uris):
+        path = Gio.File.new_for_uri(uris[0]).get_path() if uris else None
+        if path is None:
+            self._icon_failed(_("Only a picture on this computer can be used."))
+        else:
+            self._change_icon(lambda uri: icons.set_icon(uri, path))
+
+    def _choose_icon(self):
+        chooser = Gtk.FileChooserNative(title=_("Choose a picture"), transient_for=self,
+                                        action=Gtk.FileChooserAction.OPEN)
+        pictures = Gtk.FileFilter()
+        pictures.set_name(_("Pictures"))
+        pictures.add_pixbuf_formats()
+        chooser.add_filter(pictures)
+        if chooser.run() == Gtk.ResponseType.ACCEPT:
+            self.icon_dropped([chooser.get_uri()])
+        chooser.destroy()
+
+    def _change_icon(self, how):
+        try:
+            how(self.folder.get_uri())
+        except GLib.Error as e:
+            self._icon_failed(_("The icon could not be changed: %s") % label(e.message))
+            return
+        self.icon_error.hide()
+        self._show_icon()
+        self.on_icon()
+
+    def _icon_failed(self, text):
+        self.icon_error.set_text(text)
+        self.icon_error.show()
+
+    def _permissions(self, f, info, is_dir, link):
+        uid, gid = info.get_attribute_uint32("unix::uid"), info.get_attribute_uint32("unix::gid")
+        user = info.get_attribute_string("owner::user") or str(uid)
+        group = info.get_attribute_string("owner::group") or str(gid)
+        self._add(_("Owner"), "%s, %s" % (user, group))
+        self.mode = info.get_attribute_uint32("unix::mode")
+        mine = uid == os.getuid() and not link and f.get_path() is not None
+        perms = Gtk.Grid(column_spacing=12, row_spacing=4)
+        x = _("Open") if is_dir else _("Run")
+        for col, text in enumerate((_("Read"), _("Write"), x)):
+            perms.attach(Gtk.Label(label=text), col + 1, 0, 1, 1)
+        for row, (who, text) in enumerate((("owner", _("Owner")), ("group", _("Group")), ("others", _("Others")))):
+            perms.attach(Gtk.Label(label=text, xalign=0), 0, row + 1, 1, 1)
+            for col, what in enumerate("rwx"):
+                c = Gtk.CheckButton(halign=Gtk.Align.CENTER, sensitive=mine)
+                c.set_active(bool(self.mode & (_WHAT[what] << _WHO[who])))
+                c.connect("toggled", self._toggled, f, who, what)
+                self.checks[(who, what)] = c
+                perms.attach(c, col + 1, row + 1, 1, 1)
+        t = _text("<b>%s</b>" % _e(_("Permissions")), wrap=False)
+        t.set_valign(Gtk.Align.START)
+        self.grid.attach(t, 0, self._row, 1, 1)
+        self.grid.attach(perms, 1, self._row, 1, 1)
+        self._row += 1
+        self.mode_label = self._add("", mode_text(self.mode))
+        self.error = self._add("", "")
+        if not mine:
+            self.error.set_text(_("Only its owner can change them.") if not link else
+                                _("A link's own permissions are not used."))
+
+    def _toggled(self, check, f, who, what):
+        new = with_mode(self.mode, who, what, check.get_active())
+        if new == self.mode:
+            return
+        try:
+            f.set_attribute_uint32("unix::mode", new & 0o7777, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
+        except GLib.Error as e:
+            self.error.set_text(e.message)
+            check.handler_block_by_func(self._toggled)
+            check.set_active(not check.get_active())
+            check.handler_unblock_by_func(self._toggled)
+            return
+        self.mode = new
+        self.error.set_text("")
+        self.mode_label.set_text(mode_text(new))
+
+    def _many(self):
+        self._add(_("Selected"), N_("%d item", "%d items", len(self.files)) % len(self.files))
+        parents = {p.get_uri() for p in (f.get_parent() for f in self.files) if p is not None}
+        if len(parents) == 1:
+            self._add(_("Location"), label(self.files[0].get_parent().get_parse_name()))
+        self.size_label = self._add(_("Contents"), _("Counting…"))
+        self._count(self.files)
+
+    def _count(self, files):
+        """Count, in a thread, the files below files and their bytes, links not followed."""
+        paths = [f.get_path() for f in files]
+        if None in paths:
+            self.size_label.set_text(_("Unknown"))
+            return
+        state = {"n": 0, "bytes": 0, "done": False, "unread": 0}
+
+        def walk():
+            stack = [os.fsencode(p) for p in paths]
+            top = set(stack)
+            while stack and not self._stop.is_set():
+                p = stack.pop()
+                try:
+                    st = os.lstat(p)
+                except OSError:
+                    state["unread"] += 1
+                    continue
+                if p not in top:
+                    state["n"] += 1
+                if stat.S_ISDIR(st.st_mode):
+                    try:
+                        with os.scandir(p) as it:
+                            stack.extend(e.path for e in it)
+                    except OSError:
+                        state["unread"] += 1
+                else:
+                    state["bytes"] += st.st_size
+            state["done"] = True
+
+        def show():
+            if self._stop.is_set():
+                return False
+            text = N_("%(n)d item, %(size)s", "%(n)d items, %(size)s", state["n"]) % {
+                "n": state["n"], "size": GLib.format_size(state["bytes"])}
+            if state["unread"]:
+                text += " — " + N_("%d could not be read", "%d could not be read", state["unread"]) % state["unread"]
+            self.size_label.set_text(text if state["done"] else text + "…")
+            return not state["done"]
+        threading.Thread(target=walk, name="lumen-files-count", daemon=True).start()
+        GLib.timeout_add(200, show)

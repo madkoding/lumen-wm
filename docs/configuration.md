@@ -262,6 +262,22 @@ are not kept. HTML from web apps is shown as text, with a
 thumbnail for a picture that is a local file or comes inside the
 message; nothing is downloaded, and video and sound are only named.
 
+### Files
+
+`lumen-files` is a file manager in the colours of your theme: an icon sidebar, the files on a ground that is translucent with picom (which needs
+its blur rule, as in the [example](../desktop/examples/picom.conf)), a grid or a list grouped by kind, date or size,
+tabs, a preview on the space bar, search as you type and undo, with Nautilus's keys. It needs `python3-gi` and
+`gir1.2-gtk-3.0`; `tumbler` for thumbnails, `mpv` for videos and `7z` for archives are optional.
+
+`lumen-files --set-default` makes it your file manager, for you alone: folders open in it
+(`inode/directory` in `~/.config/mimeapps.list`), and "show in folder" from browsers and other applications
+(`org.freedesktop.FileManager1`) opens it with the file selected, through a service file in
+`~/.local/share/dbus-1/services`. `lumen-files --unset-default` puts back what was there before, and leaves
+anything you changed since. Run both as yourself, not with `sudo`. If your desktop has its own list
+(`~/.config/<desktop>-mimeapps.list`) that picks another application for folders, `--set-default` names it, since it wins. Thunar stays installed and keeps working; if its daemon (`thunar --daemon`) is running it
+keeps answering "show in folder" until it quits: run `thunar -q`, and remove it from your autostart, or log out and
+in again.
+
 ### Wallpaper
 
 `lumen-wallpaper photo.jpg` shows a picture on every monitor, and with `--here` only on the one with the pointer. It

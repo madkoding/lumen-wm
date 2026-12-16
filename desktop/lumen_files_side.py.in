@@ -1,0 +1,492 @@
+"""The sidebar of lumen-files: places as icons only, with their names as tooltips. Home, Recent, the user's
+folders, the bookmarks GTK keeps in ~/.config/gtk-3.0/bookmarks, Trash and, after a line, the drives."""
+import gettext, os
+
+import gi
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk
+
+import lumen_files_icons as icons
+from lumen_files_view import FileView, Spring, drop_plan, label
+
+_translation = gettext.translation("@domain@", "@localedir@", fallback=True)
+_, C_ = _translation.gettext, _translation.pgettext
+
+# how big the places are, as (pixels of the icon, padding around it): the first that fits them all
+_SIZES = ((24, 9), (22, 7), (20, 5), (18, 3), (16, 2), (14, 1), (12, 0))
+
+
+def fitting(count, height):
+    """Which of _SIZES lets count places, their spacing and the line before the drives fit in height."""
+    for i, (pixels, pad) in enumerate(_SIZES):
+        if count * (pixels + 2 * pad + 2) + 17 <= height:
+            return i
+    return len(_SIZES) - 1      # then it scrolls
+
+
+_XDG = ((GLib.UserDirectory.DIRECTORY_DESKTOP, "user-desktop-symbolic"),
+        (GLib.UserDirectory.DIRECTORY_DOCUMENTS, "folder-documents-symbolic"),
+        (GLib.UserDirectory.DIRECTORY_DOWNLOAD, "folder-download-symbolic"),
+        (GLib.UserDirectory.DIRECTORY_MUSIC, "folder-music-symbolic"),
+        (GLib.UserDirectory.DIRECTORY_PICTURES, "folder-pictures-symbolic"),
+        (GLib.UserDirectory.DIRECTORY_VIDEOS, "folder-videos-symbolic"),
+        (GLib.UserDirectory.DIRECTORY_PUBLIC_SHARE, "folder-publicshare-symbolic"),
+        (GLib.UserDirectory.DIRECTORY_TEMPLATES, "folder-templates-symbolic"))
+
+
+# ---- the bookmarks file: one bookmark a line, its URI and maybe a name after a space
+
+# Names are kept as they are, even bytes that are not UTF-8 (as surrogates), so that other programs' bookmarks
+# are written back unchanged; label() is only for showing them.
+
+def parse_bookmarks(text):
+    marks = []
+    for line in text.split("\n"):
+        if not line.strip():
+            continue
+        uri, _space, name = line.partition(" ")
+        marks.append((uri, name or None))
+    return marks
+
+
+def unparse_bookmarks(marks):
+    return "".join(uri + (" " + name.replace("\n", " ") if name else "") + "\n" for uri, name in marks)
+
+
+def add_bookmark(marks, uri):
+    return marks if any(u == uri for u, _name in marks) else marks + [(uri, None)]
+
+
+def remove_bookmark(marks, uri):
+    return [(u, n) for u, n in marks if u != uri]
+
+
+def bookmarks_path():
+    return os.path.join(GLib.get_user_config_dir(), "gtk-3.0", "bookmarks")
+
+
+def read_bookmarks(path=None):
+    """The bookmarks; none if there is no file. Any other OSError is raised: writing after it would lose them."""
+    try:
+        with open(path or bookmarks_path(), "rb") as f:
+            return parse_bookmarks(f.read().decode("utf-8", "surrogateescape"))
+    except FileNotFoundError:
+        return []
+
+
+def write_bookmarks(marks, path=None):
+    path = os.path.realpath(path or bookmarks_path())      # through a link, not over it
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    GLib.file_set_contents(path, unparse_bookmarks(marks).encode("utf-8", "surrogateescape"))
+
+
+def bookmark_file(uri):
+    """The file of a bookmark's URI, or None if the URI has bytes that are not UTF-8: not shown, but kept."""
+    try:
+        uri.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return Gio.File.new_for_uri(uri)
+
+
+def _name(f):
+    """What a folder is called in a tooltip."""
+    path = f.get_path()
+    if path:
+        return label(GLib.filename_display_basename(path))
+    return label(f.get_basename() or f.get_uri())
+
+
+class Place:
+    def __init__(self, uri, tip, icon, kind="place", volume=None, mount=None):
+        self.uri, self.tip, self.icon, self.kind = uri, tip, icon, kind
+        self.volume, self.mount = volume, mount
+        self.button = None
+
+
+class Sidebar(Gtk.Box):
+    """on_open(uri, new_tab) opens a place; on_error(text) tells what went wrong."""
+
+    __gsignals__ = {"changed": (GObject.SignalFlags.RUN_LAST, None, ())}
+
+    def __init__(self, on_open, on_error=None, on_files=None):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        self.on_open, self.on_error = on_open, on_error or (lambda text: None)
+        self.on_files = on_files or (lambda uris, folder, plan: None)   # files dropped on a place
+        self._spring, self._over, self._got = Spring(), None, (None, None)
+        self.get_style_context().add_class("side")
+        self.places = []
+        self.current = None
+        self._pending = 0
+        self._size, self._resize = 0, 0
+        self.inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                    vscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
+        scroll.set_propagate_natural_width(True)
+        scroll.add(self.inner)
+        scroll.get_child().set_shadow_type(Gtk.ShadowType.NONE)
+        self.pack_start(scroll, True, True, 0)
+        scroll.connect("size-allocate", lambda _s, a: self._fit(a.height))
+        self._scroll = scroll
+        # a folder dropped here becomes a bookmark
+        self.drag_dest_set(Gtk.DestDefaults.ALL, [], Gdk.DragAction.COPY | Gdk.DragAction.LINK)
+        self.drag_dest_add_uri_targets()
+        self.connect("drag-data-received", self._dropped)
+        self.volumes = Gio.VolumeMonitor.get()
+        self._signals = [self.volumes.connect(s, lambda *_: self._schedule())
+                         for s in ("volume-added", "volume-removed", "volume-changed",
+                                   "mount-added", "mount-removed", "mount-changed",
+                                   "drive-connected", "drive-disconnected", "drive-changed")]
+        self.monitor = Gio.File.new_for_path(bookmarks_path()).monitor_file(Gio.FileMonitorFlags.NONE, None)
+        self.monitor.connect("changed", lambda *_: self._schedule())
+        self.connect("destroy", self._destroyed)
+        self.rebuild()
+
+    def _destroyed(self, *_):
+        for s in self._signals:
+            self.volumes.disconnect(s)
+        self._signals = []
+        self._spring.cancel()
+        self.monitor.cancel()
+        if self._pending:
+            GLib.source_remove(self._pending)
+            self._pending = 0
+        if self._resize:
+            GLib.source_remove(self._resize)
+            self._resize = 0
+
+    # ---- size
+
+    def _fit(self, height):
+        size = fitting(len(self.places), height)
+        if size != self._size and not self._resize:
+            self._resize = GLib.idle_add(self._resized, size)      # not while being laid out
+
+    def _resized(self, size):
+        self._resize = 0
+        self._size = size
+        for p in self.places:
+            self._sized(p.button)
+        return False
+
+    def _sized(self, button):
+        pixels, _pad = _SIZES[self._size]
+        button.get_child().set_pixel_size(pixels)
+        ctx = button.get_style_context()
+        for i in range(len(_SIZES)):
+            ctx.remove_class("size%d" % i)
+        ctx.add_class("size%d" % self._size)
+
+    # ---- public
+
+    def set_current(self, uri):
+        """Mark the place being looked at."""
+        self.current = uri
+        here = Gio.File.new_for_uri(uri) if uri else None
+        for p in self.places:
+            ctx = p.button.get_style_context()
+            if here is not None and p.uri and Gio.File.new_for_uri(p.uri).equal(here):
+                ctx.add_class("current")
+            else:
+                ctx.remove_class("current")
+        self.emit("changed")
+
+    def add_bookmark(self, uri):
+        self._change(lambda marks: add_bookmark(marks, uri))
+
+    def remove_bookmark(self, uri):
+        self._change(lambda marks: remove_bookmark(marks, uri))
+
+    def describe(self):
+        """Each place as (uri, tooltip, the text of any label in it, x, y, width, height in the window, current)."""
+        out = []
+        top = self.get_toplevel()
+        for p in self.places:
+            b = p.button
+            xy = b.translate_coordinates(top, 0, 0) if b.get_realized() else None
+            x, y = xy if xy else (-1, -1)
+            a = b.get_allocation()
+            text = "".join(w.get_text() for w in _labels(b))
+            out.append((p.uri or "", b.get_tooltip_text() or "", text, x, y, a.width, a.height,
+                        int(b.get_style_context().has_class("current"))))
+        return out
+
+    # ---- building
+
+    def _schedule(self):
+        if not self._pending:
+            self._pending = GLib.timeout_add(100, self._rebuild_later)
+
+    def _rebuild_later(self):
+        self._pending = 0
+        self.rebuild()
+        return False
+
+    def _change(self, how):
+        """Read, change and write the bookmarks; if they cannot be read, nothing is written."""
+        try:
+            marks = read_bookmarks()
+        except OSError as e:
+            self.on_error(_("The bookmarks could not be read: %s") % label(e.strerror or str(e)))
+            return
+        try:
+            write_bookmarks(how(marks))
+        except (OSError, GLib.Error) as e:
+            self.on_error(_("The bookmarks could not be saved: %s") %
+                          label(getattr(e, "message", None) or e.strerror or str(e)))
+        self.rebuild()
+
+    def _gather(self):
+        home = GLib.get_home_dir()
+        places = [Place(Gio.File.new_for_path(home).get_uri(), C_("folder", "Home"), "user-home-symbolic"),
+                  Place("recent:///", _("Recent"), "document-open-recent-symbolic")]
+        seen = [Gio.File.new_for_path(home)]
+        for which, icon in _XDG:
+            path = GLib.get_user_special_dir(which)
+            f = Gio.File.new_for_path(path) if path else None
+            if f is not None and not any(f.equal(s) for s in seen) and os.path.isdir(path):
+                seen.append(f)
+                places.append(Place(f.get_uri(), _name(f), icon))
+        try:
+            marks = read_bookmarks()
+        except OSError as e:
+            marks = []
+            GLib.idle_add(self.on_error, _("The bookmarks could not be read: %s") % label(e.strerror or str(e)))
+        for uri, name in marks:
+            f = bookmark_file(uri)
+            if f is None or any(f.equal(s) for s in seen):
+                continue        # Home or a user folder is there already; the line stays in the file
+            seen.append(f)
+            icon = "folder-symbolic" if f.is_native() else "folder-remote-symbolic"
+            places.append(Place(uri, label(name) if name else _name(f), icon, "bookmark"))
+        places.append(Place("trash:///", _("Trash"), "user-trash-symbolic"))
+        drives = [Place("file:///", _("Computer"), "drive-harddisk-symbolic", "drive")]
+        for v in self.volumes.get_volumes():
+            m = v.get_mount()
+            if m is not None and m.is_shadowed():
+                continue
+            drives.append(Place(m.get_root().get_uri() if m else None, label(v.get_name() or ""),
+                                v.get_symbolic_icon(), "drive", volume=v, mount=m))
+        for m in self.volumes.get_mounts():
+            if m.get_volume() is None and not m.is_shadowed():
+                drives.append(Place(m.get_root().get_uri(), label(m.get_name() or ""), m.get_symbolic_icon(),
+                                    "drive", mount=m))
+        return places, drives
+
+    def rebuild(self):
+        for child in self.inner.get_children():
+            child.destroy()
+        places, drives = self._gather()
+        for p in places:
+            self.inner.pack_start(self._button(p), False, False, 0)
+        self.inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
+        for p in drives:
+            self.inner.pack_start(self._button(p), False, False, 0)
+        self.places = places + drives
+        for p in self.places:
+            self._sized(p.button)
+        self.inner.show_all()
+        self._fit(self._scroll.get_allocated_height())
+        self.set_current(self.current)
+
+    def _button(self, place):
+        b = Gtk.Button(can_focus=False, relief=Gtk.ReliefStyle.NONE, tooltip_text=place.tip or "?")
+        custom = icons.of(place.uri) if place.kind in ("place", "bookmark") and place.uri.startswith("file:") else None
+        picture = None
+        if custom:
+            try:
+                picture = GdkPixbuf.Pixbuf.new_from_file_at_size(custom, _SIZES[0][0], _SIZES[0][0])
+            except GLib.Error:
+                pass
+        if picture is not None:
+            image = Gtk.Image.new_from_gicon(Gio.FileIcon.new(Gio.File.new_for_path(custom)),
+                                             Gtk.IconSize.LARGE_TOOLBAR)
+        elif isinstance(place.icon, str):
+            image = Gtk.Image.new_from_icon_name(place.icon, Gtk.IconSize.LARGE_TOOLBAR)
+        else:
+            image = Gtk.Image.new_from_gicon(place.icon or Gio.ThemedIcon.new("drive-removable-media-symbolic"),
+                                            Gtk.IconSize.LARGE_TOOLBAR)
+        b.add(image)
+        b.connect("clicked", lambda _b: self._activate(place, _ctrl()))
+        b.connect("button-press-event", self._pressed, place)
+        place.button = b
+        if place.uri:
+            b.drag_dest_set(0, [], Gdk.DragAction.COPY | Gdk.DragAction.MOVE | Gdk.DragAction.LINK)
+            b.drag_dest_add_uri_targets()
+            b.connect("drag-motion", self._over_place, place)
+            b.connect("drag-leave", self._left_place)
+            b.connect("drag-drop", self._drop_place)
+            b.connect("drag-data-received", self._received_place, place)
+        return b
+
+    # ---- files held over a place, or dropped on it
+
+    def _sources(self, context):
+        src = Gtk.drag_get_source_widget(context)
+        view = src.get_parent() if src is not None else None
+        if isinstance(view, FileView):
+            return list(view.dragging)
+        return self._got[1] if self._got[0] is context else None
+
+    def _plan(self, context, place, uris):
+        if not uris or place.uri.startswith("recent:"):
+            return None
+        state = Gdk.Keymap.get_for_display(self.get_display()).get_modifier_state()
+        ctrl, shift = state & Gdk.ModifierType.CONTROL_MASK, state & Gdk.ModifierType.SHIFT_MASK
+        how = "link" if ctrl and shift else "copy" if ctrl else "move" if shift else "default"
+        plan = drop_plan(uris, place.uri, how, bool(context.get_actions() & Gdk.DragAction.MOVE))
+        if plan in ("copy", "move"):        # where they already are, there is nothing to do
+            here = Gio.File.new_for_uri(place.uri)
+            if all((p := Gio.File.new_for_uri(u).get_parent()) is not None and p.equal(here) for u in uris):
+                return None
+        return plan
+
+    def _over_place(self, button, context, x, y, time_, place):
+        uris = self._sources(context)
+        if uris is None:
+            if self._got[0] is not context:     # ask what is dragged
+                self._got = (context, None)
+                button.drag_get_data(context, button.drag_dest_find_target(context, None), time_)
+            Gdk.drag_status(context, 0, time_)
+            return True
+        plan = self._plan(context, place, uris)
+        actions = {"copy": Gdk.DragAction.COPY, "link": Gdk.DragAction.LINK}
+        Gdk.drag_status(context, actions.get(plan, Gdk.DragAction.MOVE) if plan else 0, time_)
+        ctx = button.get_style_context()
+        if plan:
+            ctx.add_class("target")
+
+        def light(on):
+            (ctx.add_class if on and self._spring.key else ctx.remove_class)("target")
+        if not ctx.has_class("current"):
+            self._spring.hold(place.uri, light, lambda: self.on_open(place.uri, False))
+        return True
+
+    def _left_place(self, button, context, time_):
+        self._spring.cancel()
+        button.get_style_context().remove_class("target")
+
+    def _drop_place(self, button, context, x, y, time_):
+        target = button.drag_dest_find_target(context, None)
+        if target is None or target.name() == "NONE":
+            return False
+        self._over = context
+        button.drag_get_data(context, target, time_)
+        return True
+
+    def _received_place(self, button, context, x, y, data, info, time_, place):
+        uris = list(data.get_uris() or ())
+        if self._over is not context:       # only a look, while dragging over
+            self._got = (context, uris)
+            return
+        self._over = None
+        uris = self._sources(context) or uris
+        plan = self._plan(context, place, uris)
+        Gtk.drag_finish(context, bool(plan), False, time_)
+        self._got = (None, None)
+        if plan:
+            self.on_files(uris, place.uri, plan)
+
+    # ---- using
+
+    def _pressed(self, button, event, place):
+        if event.type != Gdk.EventType.BUTTON_PRESS:
+            return False
+        if event.button == 2:
+            self._activate(place, True)
+            return True
+        if event.button == 3:
+            self._menu(place, event)
+            return True
+        return False
+
+    def _menu(self, place, event):
+        menu = Gtk.Menu()
+        menu.get_style_context().add_class("files-menu")
+
+        def item(text, callback):
+            i = Gtk.MenuItem(label=text)
+            i.connect("activate", lambda *_: callback())
+            menu.append(i)
+
+        item(_("Open"), lambda: self._activate(place, False))
+        item(_("Open in new tab"), lambda: self._activate(place, True))
+        if place.kind == "bookmark":
+            menu.append(Gtk.SeparatorMenuItem())
+            item(_("Remove bookmark"), lambda: self.remove_bookmark(place.uri))
+        v, m = place.volume, place.mount
+        if v is not None and m is None and v.can_mount():
+            item(_("Mount"), lambda: self._mount(place, None))
+        if m is not None and m.can_unmount():
+            item(_("Unmount"), lambda: self._unmount(m))
+        if (m is not None and m.can_eject()) or (v is not None and v.can_eject()):
+            item(_("Eject"), lambda: self._eject(place))
+        menu.show_all()
+        menu.attach_to_widget(self.get_toplevel(), None)     # its style, not the sidebar's
+        menu.connect("deactivate", lambda *_: GLib.idle_add(menu.destroy))
+        menu.popup_at_pointer(event)
+
+    def _activate(self, place, new_tab):
+        if place.uri:
+            self.on_open(place.uri, new_tab)
+        elif place.volume is not None:
+            self._mount(place, new_tab)
+
+    def _operation(self):
+        top = self.get_toplevel()
+        return Gtk.MountOperation(parent=top if isinstance(top, Gtk.Window) else None)
+
+    def _failed(self, e, text):
+        if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.FAILED_HANDLED):
+            self.on_error(text % {"error": label(e.message)})
+
+    def _mount(self, place, new_tab):
+        """Mount a volume, and open it after unless new_tab is None."""
+        def done(volume, result):
+            try:
+                volume.mount_finish(result)
+            except GLib.Error as e:
+                self._failed(e, _("It could not be mounted: %(error)s"))
+                return
+            m = volume.get_mount()
+            if m is not None and new_tab is not None:
+                self.on_open(m.get_root().get_uri(), new_tab)
+        place.volume.mount(Gio.MountMountFlags.NONE, self._operation(), None, done)
+
+    def _unmount(self, mount):
+        def done(m, result):
+            try:
+                m.unmount_with_operation_finish(result)
+            except GLib.Error as e:
+                self._failed(e, _("It could not be unmounted: %(error)s"))
+        mount.unmount_with_operation(Gio.MountUnmountFlags.NONE, self._operation(), None, done)
+
+    def _eject(self, place):
+        what = place.mount if place.mount is not None and place.mount.can_eject() else place.volume
+
+        def done(w, result):
+            try:
+                w.eject_with_operation_finish(result)
+            except GLib.Error as e:
+                self._failed(e, _("It could not be ejected: %(error)s"))
+        what.eject_with_operation(Gio.MountUnmountFlags.NONE, self._operation(), None, done)
+
+    def _dropped(self, widget, context, x, y, data, info, time):
+        for uri in data.get_uris() or ():
+            f = Gio.File.new_for_uri(uri)
+            if f.query_file_type(Gio.FileQueryInfoFlags.NONE, None) == Gio.FileType.DIRECTORY:
+                self.add_bookmark(uri)
+
+
+def _labels(widget):
+    if isinstance(widget, Gtk.Label):
+        yield widget
+    if isinstance(widget, Gtk.Container):
+        for child in widget.get_children():
+            yield from _labels(child)
+
+
+def _ctrl():
+    state = Gtk.get_current_event_state()
+    return bool(state[0] and state[1] & Gdk.ModifierType.CONTROL_MASK)

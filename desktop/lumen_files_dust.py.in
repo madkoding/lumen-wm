@@ -1,0 +1,46 @@
+"""The dust a deleted file turns into, for lumen-files: its picture breaks into small squares that drift away,
+from left to right (the effect Telegram made known). No GTK."""
+import math, random
+
+SWEEP = 0.35            # seconds for the breaking to cross a picture
+LIFE = (0.6, 1.1)       # seconds a speck lasts once it has broken off
+LASTS = SWEEP + 0.08 + LIFE[1]
+BUDGET = 5000           # about as many specks as are drawn at once, at most
+
+
+def step_for(width, height, pictures):
+    """The side of the squares, so that pictures of this size do not make too many of them."""
+    return max(3, math.ceil(math.sqrt(width * height * pictures / (BUDGET * 2))))
+
+
+def specks(surface, left, top, step, rand=random.random):
+    """The squares of an ARGB32 image surface put at left, top: (x, y, r, g, b, a, born, life, dx, dy)."""
+    surface.flush()
+    data, stride = surface.get_data(), surface.get_stride()
+    width, height = surface.get_width(), surface.get_height()
+    out = []
+    for y in range(step // 2, height, step):
+        for x in range(step // 2, width, step):
+            i = y * stride + x * 4
+            b, g, r, a = data[i], data[i + 1], data[i + 2], data[i + 3]     # premultiplied, little-endian
+            if a <= 10:
+                continue        # nothing there to turn into dust
+            out.append((left + x - step // 2, top + y - step // 2, r / a, g / a, b / a, a / 255,
+                        SWEEP * x / width + 0.08 * rand(), LIFE[0] + (LIFE[1] - LIFE[0]) * rand(),
+                        -12 + 80 * rand(), -45 + 60 * rand()))
+    return out
+
+
+def paint(cr, specks_, step, age):
+    """Draw the squares as they are age seconds after the breaking began."""
+    for x, y, r, g, b, a, born, life, dx, dy in specks_:
+        f = (age - born) / life
+        if f >= 1:
+            continue
+        side = step
+        if f > 0:
+            x, y = x + dx * f, y + dy * f - 30 * f * f     # it rises as it goes
+            a, side = a * (1 - f), step * (1 - 0.6 * f)
+        cr.set_source_rgba(r, g, b, a)
+        cr.rectangle(x, y, side, side)
+        cr.fill()

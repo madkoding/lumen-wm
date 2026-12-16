@@ -1,0 +1,424 @@
+"""lumen-files for other programs: org.freedesktop.FileManager1 ("show in folder"), and making it the user's
+default file manager (--set-default) and undoing that (--unset-default).
+
+What callers send over D-Bus is not trusted: only local files that exist are shown, and not too many. Making it
+the default touches this user's files only, and keeps what was there to put it back."""
+import base64, gettext, json, os, sys, tempfile
+
+from gi.repository import Gio, GLib
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+
+PROGRAM = "@bindir@/lumen-files"       # where it is installed, which is what D-Bus has to start
+DESKTOP = "lumen-files.desktop"
+NAME = "org.freedesktop.FileManager1"
+PATH = "/org/freedesktop/FileManager1"
+MIME = "inode/directory"
+SECTION = "[Default Applications]"
+MAX_ITEMS = 1000        # items selected for one call
+MAX_FOLDERS = 10        # tabs opened for one call
+MAX_URI = 4096
+MAX_INPUT = 50000       # URIs looked at for one call; the rest are not
+
+XML = """<node>
+  <interface name="org.freedesktop.FileManager1">
+    <method name="ShowFolders"><arg type="as" name="URIs" direction="in"/>
+      <arg type="s" name="StartupId" direction="in"/></method>
+    <method name="ShowItems"><arg type="as" name="URIs" direction="in"/>
+      <arg type="s" name="StartupId" direction="in"/></method>
+    <method name="ShowItemProperties"><arg type="as" name="URIs" direction="in"/>
+      <arg type="s" name="StartupId" direction="in"/></method>
+  </interface>
+</node>"""
+
+
+# ---- what callers ask for
+
+def local_file(uri):
+    """The Gio.File of uri if it is a file: URI of this machine naming something that exists (a link counts as
+    itself), else None. Paths, other schemes, other hosts and the malformed are None."""
+    if not isinstance(uri, str) or not uri.startswith("file:") or len(uri) > MAX_URI or "\0" in uri:
+        return None
+    try:
+        path, host = GLib.filename_from_uri(uri)
+    except GLib.Error:
+        return None
+    if host not in (None, "", "localhost") or not os.path.isabs(path):
+        return None
+    path = os.path.normpath(path)
+    if not os.path.lexists(path):
+        return None
+    return Gio.File.new_for_path(path)
+
+
+def folders_to_show(uris):
+    """ShowFolders: the URIs to open, in order, once each, at most MAX_FOLDERS."""
+    out = []
+    for u in uris[:MAX_INPUT]:
+        f = local_file(u)
+        if f is not None and f.get_uri() not in out:
+            out.append(f.get_uri())
+            if len(out) == MAX_FOLDERS:
+                break
+    return out
+
+
+def items_to_show(uris):
+    """ShowItems: [(folder URI, [item URIs])] by folder, in the order first met, at most MAX_FOLDERS folders and
+    MAX_ITEMS items in all."""
+    groups, seen, n = {}, set(), 0
+    for u in uris[:MAX_INPUT]:
+        if n == MAX_ITEMS:
+            break
+        f = local_file(u)
+        if f is None or f.get_parent() is None or f.get_uri() in seen:
+            continue
+        folder = f.get_parent().get_uri()
+        if folder not in groups:
+            if len(groups) == MAX_FOLDERS:
+                continue
+            groups[folder] = []
+        groups[folder].append(f.get_uri())
+        seen.add(f.get_uri())
+        n += 1
+    return list(groups.items())
+
+
+def startup_id(text):
+    """A startup notification id fit to pass on, or None."""
+    if text and len(text) <= 200 and text.isascii() and text.isprintable():
+        return text
+    return None
+
+
+class FileManager1:
+    """The object at /org/freedesktop/FileManager1 on connection; show(method, uris, startup_id) does the work.
+    The name is taken by own(): when lumen-files is the default, or D-Bus started it for the name. If another
+    file manager has it, it waits in line and gets it when that one quits."""
+
+    def __init__(self, connection, show):
+        self.connection, self.show, self.owner = connection, show, None
+        info = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
+        self.id = connection.register_object(PATH, info, self._call, None, None)
+
+    def own(self):
+        if self.owner is None:
+            self.owner = Gio.bus_own_name_on_connection(self.connection, NAME, Gio.BusNameOwnerFlags.NONE,
+                                                        None, None)
+
+    def _call(self, connection, sender, path, interface, method, params, invocation):
+        uris, sid = params.unpack()
+        invocation.return_value(None)       # at once: a caller never waits for a window
+        try:
+            self.show(method, uris, startup_id(sid))
+        except Exception as e:      # a call must never take the program down
+            print("lumen-files: %s: %s" % (method, e), file=sys.stderr)
+
+
+# ---- the default file manager
+
+def _read(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def _write(path, data):
+    """Write data to path at once, or remove it for None; a link stays, and what it points to is written or
+    removed."""
+    path = os.path.realpath(path)
+    if data is None:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".lumen-files-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        try:
+            os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+        except FileNotFoundError:
+            os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def _b64(data):
+    return None if data is None else base64.b64encode(data).decode()
+
+
+def _unb64(text):
+    return None if text is None else base64.b64decode(text)
+
+
+def get_default(text):
+    """The value of inode/directory in [Default Applications] of mimeapps.list text, or None."""
+    section = None
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("["):
+            section = s
+        elif section == SECTION and "=" in s and s.split("=", 1)[0].strip() == MIME:
+            return s.split("=", 1)[1].strip()
+    return None
+
+
+def set_default(text, value):
+    """mimeapps.list text with inode/directory set to value (removed for None) in [Default Applications], every
+    other line as it was."""
+    lines = text.splitlines(keepends=True)
+    section, start, found = None, None, False
+    out = []
+    for line in lines:
+        s = line.strip()
+        if s.startswith("["):
+            section = s
+            if s == SECTION and start is None:
+                start = len(out) + 1
+        elif section == SECTION and "=" in s and s.split("=", 1)[0].strip() == MIME:
+            if not found and value is not None:
+                out.append("%s=%s\n" % (MIME, value))
+            found = True
+            continue
+        out.append(line)
+    if found or value is None:
+        return "".join(out)
+    if start is not None:
+        if start > 0 and not out[start - 1].endswith("\n"):
+            out[start - 1] += "\n"
+        out.insert(start, "%s=%s\n" % (MIME, value))
+        return "".join(out)
+    text = "".join(out)
+    if text and not text.endswith("\n"):
+        text += "\n"
+    return text + ("\n" if text.strip() else "") + "%s\n%s=%s\n" % (SECTION, MIME, value)
+
+
+def service_text():
+    return "[D-BUS Service]\nName=%s\nExec=%s --service\n" % (NAME, PROGRAM)
+
+
+def ours(service):
+    """Whether service (bytes or None) is a FileManager1 service file of lumen-files', installed anywhere."""
+    if service is None:
+        return False
+    lines = service.decode("utf-8", "replace").splitlines()
+    return "Name=" + NAME in lines and \
+        any(l.startswith("Exec=") and l.endswith("/lumen-files --service") for l in lines)
+
+
+def overriding(config, desktops):
+    """The desktop-specific lists in config (one per name in XDG_CURRENT_DESKTOP) that choose another
+    application for folders, and so win over mimeapps.list."""
+    out = []
+    for d in (desktops or "").split(":"):
+        if not d or "/" in d or d.startswith("."):
+            continue
+        path = os.path.join(config, d.lower() + "-mimeapps.list")
+        try:
+            text = _read(path)
+        except OSError:
+            continue
+        value = get_default(text.decode("utf-8", "surrogateescape")) if text is not None else None
+        if value is not None and value != DESKTOP:
+            out.append(path)
+    return out
+
+
+def refusal(env, euid):
+    """Why --set-default and --unset-default must not run here, or None: as root through sudo, or with a HOME,
+    XDG_CONFIG_HOME, XDG_DATA_HOME or XDG_STATE_HOME that is not this user's, they would change another user's
+    files. One of those that does not exist yet is judged by the folder it would be made in."""
+    if euid == 0 and env.get("SUDO_USER"):
+        return _("run it as yourself, without sudo")
+    home = env.get("HOME") or os.path.expanduser("~")
+    try:
+        if os.stat(home).st_uid != euid:
+            return _("%s belongs to another user") % home
+    except OSError as e:
+        return str(e)
+    for key in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"):
+        path = env.get(key) or ""
+        if not os.path.isabs(path):
+            continue        # not used: the one in HOME is
+        path = os.path.normpath(path)
+        while not os.path.lexists(path) and os.path.dirname(path) != path:
+            path = os.path.dirname(path)
+        try:
+            if os.stat(path).st_uid != euid:
+                return _("%s belongs to another user") % path
+        except OSError as e:
+            return str(e)
+    return None
+
+
+class Default:
+    """This user's default file manager. set() keeps what was there in state/lumen-files/default.json the first
+    time; unset() puts it back, but leaves what someone else changed since."""
+
+    def __init__(self, config, data, state, reload=None):
+        self.reload = reload or (lambda: None)
+        self.mimeapps = os.path.join(config, "mimeapps.list")
+        self.service = os.path.join(data, "dbus-1", "services", NAME + ".service")
+        self.saved = os.path.join(state, "lumen-files", "default.json")
+
+    @classmethod
+    def from_env(cls):
+        home = os.path.expanduser("~")
+        env = lambda k, d: os.environ.get(k) if os.path.isabs(os.environ.get(k) or "") else os.path.join(home, d)
+        return cls(env("XDG_CONFIG_HOME", ".config"), env("XDG_DATA_HOME", ".local/share"),
+                   env("XDG_STATE_HOME", ".local/state"), _reload)
+
+    def _saved(self):
+        """What was there before, as kept by set(), or None; ValueError if the record is damaged."""
+        data = _read(self.saved)
+        if data is None:
+            return None
+        before = json.loads(data)
+        if not isinstance(before, dict) or set(before) != {"mimeapps", "default", "service"} or \
+                not all(v is None or isinstance(v, str) for v in before.values()):
+            raise ValueError(_("%s is damaged") % self.saved)
+        try:
+            for k in ("mimeapps", "service"):
+                base64.b64decode(before[k] or "", validate=True)
+        except ValueError:
+            raise ValueError(_("%s is damaged") % self.saved) from None
+        return before
+
+    def is_set(self):
+        try:
+            text = _read(self.mimeapps)
+            return text is not None and get_default(text.decode("utf-8", "surrogateescape")) == DESKTOP and \
+                ours(_read(self.service))
+        except OSError:
+            return False
+
+    def set(self):
+        """Keep what is there that is not lumen-files' (the first time, or what was chosen since), then write the
+        service and the default; if either cannot be written, everything is left as it was."""
+        mimeapps, service = _read(self.mimeapps), _read(self.service)
+        text = (mimeapps or b"").decode("utf-8", "surrogateescape")
+        old = self._saved()
+        before = dict(old) if old is not None else {"mimeapps": None, "default": None, "service": None}
+        if old is None or get_default(text) != DESKTOP:
+            before.update(mimeapps=_b64(mimeapps), default=get_default(text))
+        if old is None or not ours(service):
+            before["service"] = _b64(service)
+        os.makedirs(os.path.dirname(self.saved), exist_ok=True)
+        if before != old:
+            _write(self.saved, json.dumps(before, indent=1).encode())
+        try:
+            _write(self.service, service_text().encode())
+            _write(self.mimeapps, set_default(text, DESKTOP).encode("utf-8", "surrogateescape"))
+        except BaseException:
+            for path, data in ((self.service, service), (self.mimeapps, mimeapps)):
+                try:
+                    if _read(path) != data:
+                        _write(path, data)
+                except OSError:
+                    pass
+            if before != old:
+                _write(self.saved, None if old is None else json.dumps(old, indent=1).encode())
+            raise
+        self.reload()
+
+    def unset(self):
+        before = self._saved()
+        if before is None:
+            return
+        mimeapps = _read(self.mimeapps)
+        if mimeapps is not None:
+            text = mimeapps.decode("utf-8", "surrogateescape")
+            if get_default(text) == DESKTOP:
+                old = _unb64(before["mimeapps"])
+                if mimeapps == set_default((old or b"").decode("utf-8", "surrogateescape"), DESKTOP).encode(
+                        "utf-8", "surrogateescape"):
+                    _write(self.mimeapps, old)         # untouched since: as it was, to the byte
+                else:
+                    _write(self.mimeapps, set_default(text, before["default"]).encode("utf-8", "surrogateescape"))
+        if ours(_read(self.service)):
+            _write(self.service, _unb64(before["service"]))
+        os.unlink(self.saved)
+        self.reload()
+
+
+def _session():
+    """The session bus, or None."""
+    try:
+        return Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    except GLib.Error:
+        return None
+
+
+def _reload():
+    """Tell the session bus its service files changed, if there is one; it reads them again by itself too."""
+    bus = _session()
+    if bus is None:
+        return
+    try:
+        bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReloadConfig",
+                      None, None, Gio.DBusCallFlags.NONE, 2000, None)
+    except GLib.Error:
+        pass
+
+
+def _bus_call(bus, method, arg, reply):
+    return bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method,
+                         GLib.Variant("(s)", (arg,)), GLib.VariantType(reply), Gio.DBusCallFlags.NONE, 2000,
+                         None).unpack()[0]
+
+
+def other_owner(bus):
+    """The program that holds FileManager1 on bus if it is not lumen-files, as its process name (or its bus name
+    if that cannot be told), else None. A program that holds it keeps it until it quits."""
+    try:
+        owner = _bus_call(bus, "GetNameOwner", NAME, "(s)")
+    except GLib.Error:
+        return None         # no one has it
+    try:
+        pid = _bus_call(bus, "GetConnectionUnixProcessID", owner, "(u)")
+        with open("/proc/%d/comm" % pid, "rb") as f:
+            comm = f.read().decode("utf-8", "replace").strip()
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            args = f.read().split(b"\0")[:2]
+    except (GLib.Error, OSError):
+        return owner
+    if comm == "lumen-files" or any(os.path.basename(a) == b"lumen-files" for a in args):
+        return None
+    return comm or owner
+
+
+def command(arg, euid=None):
+    """--set-default or --unset-default; the exit status."""
+    why = refusal(os.environ, os.geteuid() if euid is None else euid)
+    if why is not None:
+        print(_("lumen-files: could not change the default file manager: %s") % why, file=sys.stderr)
+        return 1
+    d = Default.from_env()
+    try:
+        d.set() if arg == "--set-default" else d.unset()
+    except (OSError, ValueError) as e:
+        print(_("lumen-files: could not change the default file manager: %s") % e, file=sys.stderr)
+        return 1
+    if arg == "--set-default":
+        print(_("lumen-files is now your file manager. To go back: lumen-files --unset-default"))
+        bus = _session()
+        holder = other_owner(bus) if bus is not None else None
+        if holder is not None:
+            print(_("Warning: %s already answers for the file manager (org.freedesktop.FileManager1), and keeps "
+                    "doing so until it quits: if it is Thunar, run thunar -q; otherwise, log in again.") % holder,
+                  file=sys.stderr)
+        config = os.path.dirname(d.mimeapps)
+        for path in overriding(config, os.environ.get("XDG_CURRENT_DESKTOP")):
+            print(_("Warning: %s chooses another application for folders, and wins over mimeapps.list in this "
+                    "desktop; change or remove that line there.") % path, file=sys.stderr)
+    else:
+        print(_("The file manager there was before is back."))
+    return 0

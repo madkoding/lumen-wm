@@ -17,6 +17,15 @@ openbox/shelf.c
 openbox/startupnotify.c
 openbox/translate.c
 openbox/prompt.c
+desktop/lumen-files.py.in
+desktop/lumen_files_dbus.py.in
+desktop/lumen_files_dialogs.py.in
+desktop/lumen_files_model.py.in
+desktop/lumen_files_ops.py.in
+desktop/lumen_files_preview.py.in
+desktop/lumen_files_side.py.in
+desktop/lumen_files_view.py.in
+desktop/lumen_files_window.py.in
 desktop/lumen-notify.py.in
 desktop/lumen-settings.py.in
 desktop/lumen_pages.py.in

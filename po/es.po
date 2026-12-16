@@ -2010,3 +2010,904 @@ msgstr "Cerrar el entorno de trabajo"
 
 msgid "Everything of the work environment is closed. Save what you have open there first."
 msgstr "Se cierra todo lo del entorno de trabajo. Guarda antes lo que tengas abierto ahí."
+
+#: desktop/lumen_files_model.py.in
+msgid "Folders"
+msgstr "Carpetas"
+
+#: desktop/lumen_files_model.py.in
+msgid "Images"
+msgstr "Imágenes"
+
+#: desktop/lumen_files_model.py.in
+msgid "Audio"
+msgstr "Audio"
+
+#: desktop/lumen_files_model.py.in
+msgid "Documents"
+msgstr "Documentos"
+
+#: desktop/lumen_files_model.py.in
+msgid "Archives"
+msgstr "Archivos comprimidos"
+
+#: desktop/lumen_files_model.py.in
+msgid "Today"
+msgstr "Hoy"
+
+#: desktop/lumen_files_model.py.in
+msgid "Yesterday"
+msgstr "Ayer"
+
+#: desktop/lumen_files_model.py.in
+msgid "This week"
+msgstr "Esta semana"
+
+#: desktop/lumen_files_model.py.in
+msgid "This month"
+msgstr "Este mes"
+
+#: desktop/lumen_files_model.py.in
+msgid "Earlier"
+msgstr "Antes"
+
+#: desktop/lumen_files_model.py.in
+msgid "Small"
+msgstr "Pequeños"
+
+#: desktop/lumen_files_model.py.in
+msgid "Medium"
+msgstr "Medianos"
+
+#: desktop/lumen_files_model.py.in
+msgid "Large"
+msgstr "Grandes"
+
+#: desktop/lumen_files_model.py.in
+msgid "Huge"
+msgstr "Enormes"
+
+#: desktop/lumen_files_model.py.in
+msgid "Other files"
+msgstr "Otros archivos"
+
+#: desktop/lumen-files.py.in
+#, python-format
+msgid "lumen-files: unknown option %s"
+msgstr "lumen-files: opción desconocida %s"
+
+#: desktop/lumen_files_view.py.in
+msgid "This folder is empty"
+msgstr "Esta carpeta está vacía"
+
+#: desktop/lumen_files_window.py.in
+msgid "Modified"
+msgstr "Modificación"
+
+#: desktop/lumen_files_window.py.in
+msgid "Created"
+msgstr "Creación"
+
+#: desktop/lumen_files_window.py.in
+msgid "Size"
+msgstr "Tamaño"
+
+#: desktop/lumen_files_window.py.in
+msgid "Type"
+msgstr "Tipo"
+
+#: desktop/lumen_files_window.py.in
+msgid "Don't group"
+msgstr "No agrupar"
+
+#: desktop/lumen_files_window.py.in desktop/lumen_files_side.py.in
+msgctxt "folder"
+msgid "Home"
+msgstr "Carpeta personal"
+
+#: desktop/lumen_files_window.py.in
+#, python-format
+msgid "This folder could not be read: %s"
+msgstr "No se pudo leer esta carpeta: %s"
+
+#: desktop/lumen_files_window.py.in
+#, python-format
+msgid "“%s” is no longer there; this is the nearest folder above it."
+msgstr "«%s» ya no existe; esta es la carpeta más cercana por encima."
+
+#: desktop/lumen_files_window.py.in
+#, python-format
+msgid "“%(name)s” could not be opened: %(error)s"
+msgstr "No se pudo abrir «%(name)s»: %(error)s"
+
+#: desktop/lumen_files_window.py.in
+msgid "Close tab"
+msgstr "Cerrar pestaña"
+
+#: desktop/lumen_files_window.py.in
+msgid "Back"
+msgstr "Atrás"
+
+#: desktop/lumen_files_window.py.in
+msgid "Forward"
+msgstr "Adelante"
+
+#: desktop/lumen_files_window.py.in
+msgid "Up"
+msgstr "Subir"
+
+#: desktop/lumen_files_window.py.in
+msgid "Folder or file"
+msgstr "Carpeta o archivo"
+
+#: desktop/lumen_files_window.py.in
+msgid "List"
+msgstr "Lista"
+
+#: desktop/lumen_files_window.py.in
+msgid "Zoom in"
+msgstr "Ampliar"
+
+#: desktop/lumen_files_window.py.in
+msgid "Zoom out"
+msgstr "Reducir"
+
+#: desktop/lumen_files_window.py.in
+msgid "Normal size"
+msgstr "Tamaño normal"
+
+#: desktop/lumen_files_window.py.in
+msgid "Show hidden files"
+msgstr "Mostrar archivos ocultos"
+
+#: desktop/lumen_files_window.py.in
+msgid "View"
+msgstr "Vista"
+
+#: desktop/lumen_files_window.py.in
+msgid "Descending"
+msgstr "Descendente"
+
+#: desktop/lumen_files_window.py.in
+msgid "Sort"
+msgstr "Ordenar"
+
+#: desktop/lumen_files_window.py.in
+msgid "Group"
+msgstr "Agrupar"
+
+#: desktop/lumen_files_window.py.in
+#, python-format
+msgid "There is no “%s”."
+msgstr "No existe «%s»."
+
+#: desktop/lumen_files_side.py.in
+msgid "Recent"
+msgstr "Recientes"
+
+#: desktop/lumen_files_side.py.in
+msgid "Trash"
+msgstr "Papelera"
+
+#: desktop/lumen_files_side.py.in
+msgid "Open in new tab"
+msgstr "Abrir en una pestaña nueva"
+
+#: desktop/lumen_files_side.py.in
+msgid "Remove bookmark"
+msgstr "Quitar marcador"
+
+#: desktop/lumen_files_side.py.in
+msgid "Mount"
+msgstr "Montar"
+
+#: desktop/lumen_files_side.py.in
+msgid "Unmount"
+msgstr "Desmontar"
+
+#: desktop/lumen_files_side.py.in
+msgid "Eject"
+msgstr "Expulsar"
+
+#: desktop/lumen_files_side.py.in
+#, python-format
+msgid "The bookmarks could not be saved: %s"
+msgstr "No se pudieron guardar los marcadores: %s"
+
+#: desktop/lumen_files_side.py.in
+#, python-format
+msgid "It could not be mounted: %(error)s"
+msgstr "No se pudo montar: %(error)s"
+
+#: desktop/lumen_files_side.py.in
+#, python-format
+msgid "It could not be unmounted: %(error)s"
+msgstr "No se pudo desmontar: %(error)s"
+
+#: desktop/lumen_files_side.py.in
+#, python-format
+msgid "It could not be ejected: %(error)s"
+msgstr "No se pudo expulsar: %(error)s"
+
+#: desktop/lumen_files_side.py.in
+#, python-format
+msgid "The bookmarks could not be read: %s"
+msgstr "No se pudieron leer los marcadores: %s"
+
+#: desktop/lumen_files_preview.py.in
+msgid "Folder"
+msgstr "Carpeta"
+
+#: desktop/lumen_files_preview.py.in
+#, python-format
+msgid "Modified %s"
+msgstr "Modificado el %s"
+
+#: desktop/lumen_files_preview.py.in
+#, python-format
+msgid "It cannot be shown: %s"
+msgstr "No se puede mostrar: %s"
+
+#: desktop/lumen_files_preview.py.in
+msgid "the first 64 KB"
+msgstr "los primeros 64 KB"
+
+#: desktop/lumen_files_preview.py.in
+msgid "Open it"
+msgstr "Abrirlo"
+
+#: desktop/lumen_files_preview.py.in
+msgid "This video cannot be played here."
+msgstr "Este vídeo no se puede reproducir aquí."
+
+#: desktop/lumen_files_preview.py.in
+#, python-format
+msgid "it is larger than %d pixels on a side"
+msgstr "tiene más de %d píxeles de lado"
+
+#: desktop/lumen_files_ops.py.in
+#, python-format
+msgid "“%s” already exists"
+msgstr "«%s» ya existe"
+
+#: desktop/lumen_files_ops.py.in
+#, python-format
+msgid "“%s” cannot be linked to"
+msgstr "no se puede enlazar a «%s»"
+
+#: desktop/lumen_files_ops.py.in
+#, python-format
+msgid "“%s” cannot go into itself"
+msgstr "«%s» no puede ir dentro de sí"
+
+#: desktop/lumen_files_ops.py.in
+#, python-format
+msgid "“%s” cannot go onto itself"
+msgstr "«%s» no puede ir sobre sí mismo"
+
+#: desktop/lumen_files_ops.py.in
+#, python-format
+msgid "“%s” cannot replace a folder it is in"
+msgstr "«%s» no puede reemplazar la carpeta en la que está"
+
+#: desktop/lumen_files_ops.py.in
+#, python-format
+msgid "“%s” is another drive mounted there"
+msgstr "en «%s» hay montada otra unidad"
+
+#: desktop/lumen_files_ops.py.in
+#, python-format
+msgid "“%s” is gone"
+msgstr "«%s» ya no existe"
+
+#: desktop/lumen_files_ops.py.in
+#, python-format
+msgid "“%s” is not a valid name"
+msgstr "«%s» no es un nombre válido"
+
+#: desktop/lumen_files_ops.py.in
+#, python-format
+msgid "“%s” is not in the Trash"
+msgstr "«%s» no está en la papelera"
+
+#: desktop/lumen_files_ops.py.in
+msgid "Two files cannot take the same name"
+msgstr "Dos archivos no pueden llevar el mismo nombre"
+
+#: desktop/lumen_files_ops.py.in
+#, python-format
+msgid "“%s” is a link to what it would replace"
+msgstr "«%s» es un enlace a lo que reemplazaría"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "not a valid name"
+msgstr "no es un nombre válido"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "two files would take this name"
+msgstr "dos archivos llevarían este nombre"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "a file with this name exists already"
+msgstr "ya hay un archivo con este nombre"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Waiting for another operation to end…"
+msgstr "Esperando a que termine otra operación…"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Waiting for an answer…"
+msgstr "Esperando una respuesta…"
+
+#: desktop/lumen_files_dialogs.py.in
+#, python-format
+msgid "%(done)s of %(total)s"
+msgstr "%(done)s de %(total)s"
+
+#: desktop/lumen_files_dialogs.py.in
+#, python-format
+msgid "%s/s"
+msgstr "%s/s"
+
+#: desktop/lumen_files_dialogs.py.in
+#, python-format
+msgid "%(done)d of %(total)d"
+msgstr "%(done)d de %(total)d"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "File conflict"
+msgstr "Conflicto de archivos"
+
+#: desktop/lumen_files_dialogs.py.in
+#, python-format
+msgid "A folder named “%s” is already there"
+msgstr "Ya hay una carpeta llamada «%s»"
+
+#: desktop/lumen_files_dialogs.py.in
+#, python-format
+msgid "A file named “%s” is already there"
+msgstr "Ya hay un archivo llamado «%s»"
+
+#: desktop/lumen_files_dialogs.py.in
+#, python-format
+msgid "In “%s”. Replacing it sends the one there to the Trash."
+msgstr "En «%s». Reemplazarlo manda a la papelera el que ya está."
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "There now:"
+msgstr "Ahora hay:"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Coming:"
+msgstr "Llega:"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "_Apply to all"
+msgstr "Aplicar a _todos"
+
+#: desktop/lumen_files_dialogs.py.in desktop/lumen_files_window.py.in
+msgid "_Cancel"
+msgstr "_Cancelar"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "_Keep both"
+msgstr "Conservar _ambos"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "_Replace"
+msgstr "_Reemplazar"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "_Skip"
+msgstr "_Omitir"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Something went wrong"
+msgstr "Algo salió mal"
+
+#: desktop/lumen_files_dialogs.py.in
+#, python-format
+msgid "There was a problem with “%s”"
+msgstr "Hubo un problema con «%s»"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Skip _all"
+msgstr "Omitir _todos"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "_Retry"
+msgstr "_Reintentar"
+
+#: desktop/lumen_files_dialogs.py.in
+#, python-format
+msgid "“%s” will be deleted for good: it cannot be brought back."
+msgstr "«%s» se eliminará definitivamente: no se podrá recuperar."
+
+#: desktop/lumen_files_dialogs.py.in
+#, python-format
+msgid "%d items will be deleted for good: they cannot be brought back."
+msgstr "%d elementos se eliminarán definitivamente: no se podrán recuperar."
+
+#: desktop/lumen_files_dialogs.py.in desktop/lumen_files_window.py.in
+msgid "_Delete"
+msgstr "_Eliminar"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Delete for good?"
+msgstr "¿Eliminar definitivamente?"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Find:"
+msgstr "Buscar:"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Replace with:"
+msgstr "Reemplazar por:"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Find and replace"
+msgstr "Buscar y reemplazar"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Name:"
+msgstr "Nombre:"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "First number:"
+msgstr "Primer número:"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "[n] is the number and [name] the old name; the extension stays."
+msgstr "[n] es el número y [name] el nombre anterior; la extensión se mantiene."
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Number"
+msgstr "Numerar"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Will be"
+msgstr "Será"
+
+#: desktop/lumen_files_dialogs.py.in desktop/lumen_files_window.py.in
+msgid "_Rename"
+msgstr "Cambiar _nombre"
+
+#: desktop/lumen_files_window.py.in
+msgid "Empty Trash"
+msgstr "Vaciar la papelera"
+
+#: desktop/lumen_files_window.py.in
+msgid "There are no files on the clipboard."
+msgstr "No hay archivos en el portapapeles."
+
+#: desktop/lumen_files_window.py.in
+msgid "Copying"
+msgstr "Copiando"
+
+#: desktop/lumen_files_window.py.in
+msgid "Moving"
+msgstr "Moviendo"
+
+#: desktop/lumen_files_window.py.in
+msgid "Making links"
+msgstr "Creando enlaces"
+
+#: desktop/lumen_files_window.py.in
+msgid "Renaming"
+msgstr "Cambiando nombres"
+
+#: desktop/lumen_files_window.py.in
+msgid "Rename"
+msgstr "Cambiar nombre"
+
+#: desktop/lumen_files_window.py.in
+msgid "New folder"
+msgstr "Carpeta nueva"
+
+#: desktop/lumen_files_window.py.in
+msgid "Making a folder"
+msgstr "Creando una carpeta"
+
+#: desktop/lumen_files_window.py.in
+msgid "C_reate"
+msgstr "C_rear"
+
+#: desktop/lumen_files_window.py.in
+#, python-format
+msgid "“%s” cannot go to the Trash there: it will be deleted for good."
+msgstr "«%s» no puede ir a la papelera allí: se eliminará definitivamente."
+
+#: desktop/lumen_files_window.py.in
+#, python-format
+msgid "%d items cannot go to the Trash there: they will be deleted for good."
+msgstr "%d elementos no pueden ir a la papelera allí: se eliminarán definitivamente."
+
+#: desktop/lumen_files_window.py.in
+msgid "Moving to the Trash"
+msgstr "Moviendo a la papelera"
+
+#: desktop/lumen_files_window.py.in
+msgid "Deleting"
+msgstr "Eliminando"
+
+#: desktop/lumen_files_window.py.in
+msgid "Restoring"
+msgstr "Restaurando"
+
+#: desktop/lumen_files_window.py.in
+#, python-format
+msgid "“%s”, in the Trash, will be deleted for good."
+msgstr "«%s», en la papelera, se eliminará definitivamente."
+
+#: desktop/lumen_files_window.py.in
+#, python-format
+msgid "The %d items in the Trash will be deleted for good."
+msgstr "Los %d elementos de la papelera se eliminarán definitivamente."
+
+#: desktop/lumen_files_window.py.in
+msgid "_Empty Trash"
+msgstr "_Vaciar la papelera"
+
+#: desktop/lumen_files_window.py.in
+msgid "Emptying the Trash"
+msgstr "Vaciando la papelera"
+
+#: desktop/lumen_files_window.py.in
+msgid "Redoing"
+msgstr "Rehaciendo"
+
+#: desktop/lumen_files_window.py.in
+msgid "Undoing"
+msgstr "Deshaciendo"
+
+#: desktop/lumen_files_window.py.in
+msgid "Cut"
+msgstr "Cortar"
+
+#: desktop/lumen_files_window.py.in
+msgid "Copy"
+msgstr "Copiar"
+
+#: desktop/lumen_files_window.py.in
+msgid "Paste"
+msgstr "Pegar"
+
+#: desktop/lumen_files_window.py.in
+msgid "Rename…"
+msgstr "Cambiar nombre…"
+
+#: desktop/lumen_files_window.py.in
+msgid "New folder…"
+msgstr "Carpeta nueva…"
+
+#: desktop/lumen_files_window.py.in
+msgid "Move to the Trash"
+msgstr "Mover a la papelera"
+
+#: desktop/lumen_files_window.py.in
+msgid "Delete for good…"
+msgstr "Eliminar definitivamente…"
+
+#: desktop/lumen_files_window.py.in
+msgid "Undo"
+msgstr "Deshacer"
+
+#: desktop/lumen_files_window.py.in
+msgid "Redo"
+msgstr "Rehacer"
+
+#: desktop/lumen_files_dialogs.py.in
+#, python-format
+msgid "Rename %d file"
+msgid_plural "Rename %d files"
+msgstr[0] "Cambiar nombre de %d archivo"
+msgstr[1] "Cambiar nombre de %d archivos"
+
+#: desktop/lumen_files_window.py.in
+#, python-format
+msgid "%d item was left as it is: it changed since."
+msgid_plural "%d items were left as they are: they changed since."
+msgstr[0] "%d elemento se dejó como está: cambió desde entonces."
+msgstr[1] "%d elementos se dejaron como están: cambiaron desde entonces."
+
+#: desktop/lumen_files_dialogs.py.in
+#, python-format
+msgid "%(size)s (%(bytes)s bytes)"
+msgstr "%(size)s (%(bytes)s bytes)"
+
+#: desktop/lumen_files_ops.py.in
+msgid "7-Zip (7z) is not installed"
+msgstr "7-Zip (7z) no está instalado"
+
+#: desktop/lumen_files_ops.py.in
+msgid "7z failed"
+msgstr "7z falló"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "A link's own permissions are not used."
+msgstr "Los permisos propios de un enlace no se usan."
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Accessed"
+msgstr "Accedido"
+
+#: desktop/lumen_files_window.py.in
+msgid "Archive"
+msgstr "Archivo comprimido"
+
+#: desktop/lumen_files_ops.py.in
+msgid "Cancelled"
+msgstr "Cancelado"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Compress"
+msgstr "Comprimir"
+
+#: desktop/lumen_files_window.py.in
+msgid "Compressing"
+msgstr "Comprimiendo"
+
+#: desktop/lumen_files_window.py.in
+msgid "Compress…"
+msgstr "Comprimir…"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Contents"
+msgstr "Contenido"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Counting…"
+msgstr "Contando…"
+
+#: desktop/lumen_files_window.py.in
+msgid "Create Link"
+msgstr "Crear enlace"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Error"
+msgstr "Error"
+
+#: desktop/lumen_files_window.py.in
+msgid "Extract Here"
+msgstr "Extraer aquí"
+
+#: desktop/lumen_files_ops.py.in
+msgid "Extracted"
+msgstr "Extraído"
+
+#: desktop/lumen_files_window.py.in
+msgid "Extracting"
+msgstr "Extrayendo"
+
+#: desktop/lumen_files_window.py.in
+#, python-format
+msgid "It could not be made the default: %s"
+msgstr "No se pudo hacer la predeterminada: %s"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Link"
+msgstr "Enlace"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Links to"
+msgstr "Enlaza a"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Location"
+msgstr "Ubicación"
+
+#: desktop/lumen_files_window.py.in
+msgid "Making a file"
+msgstr "Creando un archivo"
+
+#: desktop/lumen_files_window.py.in
+msgid "New file"
+msgstr "Archivo nuevo"
+
+#: desktop/lumen_files_window.py.in
+msgid "New file…"
+msgstr "Archivo nuevo…"
+
+#: desktop/lumen_files_ops.py.in
+msgid "Only archives on this computer can be extracted"
+msgstr "Solo se pueden extraer archivos comprimidos de este equipo"
+
+#: desktop/lumen_files_ops.py.in
+msgid "Only files on this computer can be compressed"
+msgstr "Solo se pueden comprimir archivos de este equipo"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Only its owner can change them."
+msgstr "Solo su dueño puede cambiarlos."
+
+#: desktop/lumen_files_window.py.in
+msgid "Open Terminal Here"
+msgstr "Abrir terminal aquí"
+
+#: desktop/lumen_files_window.py.in
+msgid "Open With"
+msgstr "Abrir con"
+
+#: desktop/lumen_files_window.py.in
+msgid "Other Application…"
+msgstr "Otra aplicación…"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Others"
+msgstr "Otros"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Owner"
+msgstr "Dueño"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Permissions"
+msgstr "Permisos"
+
+#: desktop/lumen_files_window.py.in
+msgid "Properties"
+msgstr "Propiedades"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Read"
+msgstr "Leer"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Run"
+msgstr "Ejecutar"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Selected"
+msgstr "Seleccionados"
+
+#: desktop/lumen_files_window.py.in
+msgid "Set as Wallpaper"
+msgstr "Usar como fondo"
+
+#: desktop/lumen_files_ops.py.in
+msgid "The whole file system cannot be compressed"
+msgstr "No se puede comprimir todo el sistema de archivos"
+
+#: desktop/lumen_files_window.py.in
+#, python-format
+msgid "There is no application “%s”."
+msgstr "No hay ninguna aplicación «%s»."
+
+#: desktop/lumen_files_window.py.in
+msgid "There is no terminal to open."
+msgstr "No hay ninguna terminal que abrir."
+
+#: desktop/lumen_files_ops.py.in
+msgid "There is nothing to compress"
+msgstr "No hay nada que comprimir"
+
+#: desktop/lumen_files_ops.py.in
+msgid "This archive is refused: a link in it points outside its folder"
+msgstr "Se rechaza este archivo comprimido: un enlace en él apunta fuera de su carpeta"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Unknown"
+msgstr "Desconocido"
+
+#: desktop/lumen_files_dialogs.py.in
+msgid "Write"
+msgstr "Escribir"
+
+#: desktop/lumen_files_window.py.in
+msgid "_Always use it for this kind of file"
+msgstr "_Usarla siempre para este tipo de archivo"
+
+#: desktop/lumen_files_window.py.in
+msgid "lumen-wallpaper is not installed."
+msgstr "lumen-wallpaper no está instalado."
+
+#: desktop/lumen_files_window.py.in
+#, python-format
+msgid "“%(name)s” could not be run: %(error)s"
+msgstr "«%(name)s» no se pudo ejecutar: %(error)s"
+
+#: desktop/lumen_files_ops.py.in
+#, python-format
+msgid "“%s” is not a kind of archive that can be made"
+msgstr "«%s» no es un tipo de archivo comprimido que se pueda crear"
+
+#: desktop/lumen_files_ops.py.in
+#, python-format
+msgid "“%s” is refused: a link in it points outside its folder"
+msgstr "Se rechaza «%s»: un enlace en él apunta fuera de su carpeta"
+
+#: desktop/lumen_files_ops.py.in
+#, python-format
+msgid "“%s” is refused: something in it would be written outside its folder"
+msgstr "Se rechaza «%s»: algo en él se escribiría fuera de su carpeta"
+
+#: desktop/lumen_files_dialogs.py.in
+#, python-format
+msgid "%(n)d item, %(size)s"
+msgid_plural "%(n)d items, %(size)s"
+msgstr[0] "%(n)d elemento, %(size)s"
+msgstr[1] "%(n)d elementos, %(size)s"
+
+#: desktop/lumen_files_dialogs.py.in
+#, python-format
+msgid "%d could not be read"
+msgid_plural "%d could not be read"
+msgstr[0] "%d no se pudo leer"
+msgstr[1] "%d no se pudieron leer"
+
+#: desktop/lumen_files_dialogs.py.in
+#, python-format
+msgid "%d item"
+msgid_plural "%d items"
+msgstr[0] "%d elemento"
+msgstr[1] "%d elementos"
+
+#: desktop/lumen_files_window.py.in
+msgid "Nothing found"
+msgstr "No se encontró nada"
+
+#: desktop/lumen_files_window.py.in
+msgid "No files used lately"
+msgstr "No hay archivos usados recientemente"
+
+#: desktop/lumen_files_window.py.in
+msgid "Remove from Recent"
+msgstr "Quitar de Recientes"
+
+#: desktop/lumen_files_window.py.in
+#, python-format
+msgid "Showing the first %d found; refine the search to see the rest."
+msgstr "Se muestran los primeros %d encontrados; afina la búsqueda para ver el resto."
+
+#: desktop/lumen_files_dbus.py.in
+#, python-format
+msgid "lumen-files: could not change the default file manager: %s"
+msgstr "lumen-files: no se pudo cambiar el administrador de archivos predeterminado: %s"
+
+#: desktop/lumen_files_dbus.py.in
+msgid "lumen-files is now your file manager. To go back: lumen-files --unset-default"
+msgstr "lumen-files es ahora tu administrador de archivos. Para volver atrás: lumen-files --unset-default"
+
+#: desktop/lumen_files_dbus.py.in
+msgid "The file manager there was before is back."
+msgstr "Vuelve el administrador de archivos que había antes."
+
+#: desktop/lumen_files_dbus.py.in
+msgid "run it as yourself, without sudo"
+msgstr "ejecútalo como tu usuario, sin sudo"
+
+#: desktop/lumen_files_dbus.py.in
+#, python-format
+msgid "%s belongs to another user"
+msgstr "%s pertenece a otro usuario"
+
+#: desktop/lumen_files_dbus.py.in
+#, python-format
+msgid "%s is damaged"
+msgstr "%s está dañado"
+
+#: desktop/lumen_files_dbus.py.in
+#, python-format
+msgid ""
+"Warning: %s chooses another application for folders, and wins over "
+"mimeapps.list in this desktop; change or remove that line there."
+msgstr ""
+"Atención: %s elige otra aplicación para las carpetas y prevalece sobre "
+"mimeapps.list en este escritorio; cambia o quita esa línea allí."
+
+#: desktop/lumen_files_dbus.py.in
+#, python-format
+msgid "Warning: %s already answers for the file manager (org.freedesktop.FileManager1), and keeps doing so until it quits: if it is Thunar, run thunar -q; otherwise, log in again."
+msgstr "Atención: %s ya responde como administrador de archivos (org.freedesktop.FileManager1), y lo seguirá haciendo hasta que termine: si es Thunar, ejecuta thunar -q; si no, vuelve a iniciar sesión."
+
+msgid "Drop a picture here, or click to choose one"
+msgstr "Suelta aquí una imagen, o haz clic para elegirla"
+
+msgid "Remove the picture"
+msgstr "Quitar la imagen"
+
+msgid "Only a picture on this computer can be used."
+msgstr "Solo se puede usar una imagen de este equipo."
+
+msgid "The icon could not be changed: %s"
+msgstr "No se pudo cambiar el icono: %s"

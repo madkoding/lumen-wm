@@ -1,0 +1,125 @@
+"""Where lumen-files puts each group head and each entry, in the grid and in the list (no GTK)."""
+from bisect import bisect_right
+from dataclasses import dataclass, field
+
+# per zoom level: the icon's size in the grid and in the list
+ZOOMS = ((48, 16), (64, 24), (96, 32), (128, 48))
+MARGIN = 12         # around the whole
+HEAD = 38           # a group head's height
+LINE = 17           # a line of text
+GAP = 4             # between rows of the grid, and after a group
+
+
+def clamp_zoom(zoom):
+    """A zoom level that exists, whatever was saved."""
+    return min(max(int(zoom), 0), len(ZOOMS) - 1)
+
+
+def icon_size(mode, zoom):
+    return ZOOMS[clamp_zoom(zoom)][mode == "list"]
+
+
+@dataclass(frozen=True)
+class Box:
+    kind: str           # 'head' or 'item'
+    x: int
+    y: int
+    w: int
+    h: int
+    group_id: str
+    index: int          # of the entry, counting every group's in order; -1 for a head
+
+
+@dataclass
+class Layout:
+    height: int
+    boxes: list
+    rows: list = field(default_factory=list, repr=False)        # the item boxes, row by row
+    _bottoms: list = field(default_factory=list, repr=False)
+    _where: dict = field(default_factory=dict, repr=False)      # index -> (row, column)
+
+
+def cell(mode, zoom, width):
+    """The width and height of an entry's box."""
+    icon = icon_size(mode, zoom)
+    if mode == "list":
+        return max(width - 2 * MARGIN, 1), max(icon + 8, LINE + 12)
+    return icon * 3 // 2 + 24, icon + 2 * LINE + 18
+
+
+def layout(groups, collapsed, width, mode, zoom):
+    """The boxes of groups (each with id, title and entries) laid out width pixels wide, top to bottom."""
+    w, h = cell(mode, zoom, width)
+    inner = max(width - 2 * MARGIN, w)
+    cols = 1 if mode == "list" else max(inner // w, 1)
+    step = inner // cols if mode == "grid" else w
+    pad = (step - w) // 2
+    gap = GAP if mode == "grid" else 0
+    boxes, rows, where = [], [], {}
+    y = MARGIN
+    index = 0
+    for g in groups:
+        count = len(g.entries)
+        if g.title:
+            boxes.append(Box("head", MARGIN, y, inner, HEAD, g.id, -1))
+            y += HEAD
+        if g.id in collapsed and g.title:
+            index += count
+            continue
+        for start in range(0, count, cols):
+            row = []
+            for col in range(min(cols, count - start)):
+                b = Box("item", MARGIN + col * step + pad, y, w, h, g.id, index)
+                where[index] = (len(rows), col)
+                index += 1
+                row.append(b)
+            boxes.extend(row)
+            rows.append(row)
+            y += h + gap
+        if count and g.title:
+            y += GAP
+    lay = Layout(y + MARGIN, boxes, rows)
+    lay._bottoms = [b.y + b.h for b in boxes]
+    lay._where = where
+    return lay
+
+
+def visible(lay, top, bottom):
+    """The boxes that cross the band from top to bottom, in order."""
+    out = []
+    for i in range(bisect_right(lay._bottoms, top), len(lay.boxes)):
+        b = lay.boxes[i]
+        if b.y >= bottom:
+            break
+        out.append(b)
+    return out
+
+
+def hit(lay, x, y):
+    """The box under (x, y), or None."""
+    for b in visible(lay, y, y + 1):
+        if b.x <= x < b.x + b.w and b.y <= y < b.y + b.h:
+            return b
+    return None
+
+
+def neighbor(lay, index, direction):
+    """The index of the entry next to index in direction; index itself at an edge. Up and down keep the column,
+    or take the last of a shorter row; a folded group is jumped over."""
+    if index not in lay._where:
+        return lay.rows[0][0].index if lay.rows else index
+    r, c = lay._where[index]
+    if direction in ("left", "right"):
+        # along the order, to the row before or after at its ends
+        to = c - 1 if direction == "left" else c + 1
+        if 0 <= to < len(lay.rows[r]):
+            return lay.rows[r][to].index
+        to = r - 1 if direction == "left" else r + 1
+        if 0 <= to < len(lay.rows):
+            return lay.rows[to][-1 if direction == "left" else 0].index
+        return index
+    to = r - 1 if direction == "up" else r + 1
+    if not 0 <= to < len(lay.rows):
+        return index
+    row = lay.rows[to]
+    return row[min(c, len(row) - 1)].index

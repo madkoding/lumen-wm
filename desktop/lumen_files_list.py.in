@@ -1,0 +1,207 @@
+"""Listing a folder for lumen-files without blocking, and following what happens to it (no GTK)."""
+from gi.repository import Gio, GLib
+
+from lumen_files_icons import ATTRIBUTE, icon_path
+from lumen_files_model import Entry
+
+_ATTRIBUTES = ",".join(("standard::name", "standard::type", "standard::size", "standard::content-type",
+                        "standard::is-hidden", "standard::is-symlink", "time::modified", "time::created",
+                        ATTRIBUTE))
+
+_BATCH = 200
+_DELAY = 100    # ms that changes are gathered before they are told
+
+
+def nearest_parent(uri):
+    """The closest folder above uri that exists; the home folder if there is none, as when a drive is gone."""
+    f = Gio.File.new_for_uri(uri)
+    if f.get_parent() is None and f.query_exists(None):    # a root is its own
+        return f.get_uri()
+    while (f := f.get_parent()) is not None:
+        if f.query_file_type(Gio.FileQueryInfoFlags.NONE, None) == Gio.FileType.DIRECTORY:
+            return f.get_uri()
+    return Gio.File.new_for_path(GLib.get_home_dir()).get_uri()
+
+
+def _entry(f, info):
+    """The Entry of f. A link says what it points to, and that it is a link."""
+    is_dir = info.get_file_type() == Gio.FileType.DIRECTORY
+    return Entry(uri=f.get_uri(), name=info.get_name(), is_dir=is_dir,
+                 size=info.get_attribute_uint64("standard::size"),
+                 mtime=info.get_attribute_uint64("time::modified"),
+                 created=info.get_attribute_uint64("time::created") if info.has_attribute("time::created") else None,
+                 content_type=info.get_attribute_string("standard::content-type") or "application/octet-stream",
+                 hidden=info.get_attribute_boolean("standard::is-hidden"),
+                 is_link=info.get_attribute_boolean("standard::is-symlink"),
+                 icon=icon_path(info.get_attribute_string(ATTRIBUTE)) if is_dir else None)
+
+
+class Folder:
+    """The entries of one folder: listed in batches, then kept up to date until cancel().
+
+    on_batch(entries) for each part of the listing, on_done(error) once after the last, error being None if it
+    went well, and the folder is still watched; on_change(added, removed_uris, changed) afterwards and also during the listing, never adding what
+    a batch already brought; on_gone(parent_uri), and nothing more, if the folder disappears, also when that is why the listing failed.
+    """
+
+    def __init__(self, uri, on_batch, on_done, on_change, on_gone):
+        self.uri = uri
+        self._file = Gio.File.new_for_uri(uri)
+        self._on_batch, self._on_done, self._on_change, self._on_gone = on_batch, on_done, on_change, on_gone
+        self._cancel = Gio.Cancellable()
+        self._monitors = []
+        self._known = set()     # URIs told and still there
+        self._removed = set()   # deleted while listing: the listing may still bring them
+        self._listing = True
+        self._dirty = {}        # URI -> Gio.File to look at again
+        self._timer = 0
+        self._asking = 0
+
+    def load(self):
+        # watch first, so that nothing falls between the listing and the watching; every folder above too: one of
+        # them can be renamed, and a folder that some process still holds is removed without a word to its monitor
+        self._watch(self._file, self._event)
+        f = self._file
+        while (f := f.get_parent()) is not None:
+            self._watch(f, self._ancestor_event)
+        self._file.enumerate_children_async(_ATTRIBUTES, Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_DEFAULT,
+                                            self._cancel, self._enumerating)
+
+    def cancel(self):
+        """Nothing is called after this."""
+        self._cancel.cancel()
+        for monitor in self._monitors:
+            monitor.cancel()
+        self._monitors = []
+        if self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = 0
+
+    def _watch(self, f, handler):
+        try:
+            monitor = f.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, self._cancel)
+        except GLib.Error:
+            return      # some places cannot be watched; they are still listed
+        monitor.connect("changed", handler)
+        self._monitors.append(monitor)
+
+    def _finish(self, error):
+        self._listing = False
+        self._removed.clear()
+        if error is not None and self._missing():
+            self._gone()
+        else:
+            self._on_done(error)
+
+    def _missing(self):
+        """Whether the folder is not there; not being allowed to look is something else."""
+        try:
+            self._file.query_info("standard::type", Gio.FileQueryInfoFlags.NONE, None)
+        except GLib.Error as e:
+            return any(e.matches(Gio.io_error_quark(), code) for code in
+                       (Gio.IOErrorEnum.NOT_FOUND, Gio.IOErrorEnum.NOT_DIRECTORY, Gio.IOErrorEnum.NOT_MOUNTED))
+        return False
+
+    def _enumerating(self, f, result):
+        if self._cancel.is_cancelled():
+            return
+        try:
+            enumerator = f.enumerate_children_finish(result)
+        except GLib.Error as e:
+            self._finish(e.message)
+            return
+        self._next(enumerator)
+
+    def _next(self, enumerator):
+        enumerator.next_files_async(_BATCH, GLib.PRIORITY_DEFAULT, self._cancel, self._listed)
+
+    def _listed(self, enumerator, result):
+        if self._cancel.is_cancelled():
+            return
+        try:
+            infos = enumerator.next_files_finish(result)
+        except GLib.Error as e:
+            self._finish(e.message)
+            return
+        if not infos:
+            enumerator.close_async(GLib.PRIORITY_DEFAULT, None, None)
+            self._finish(None)
+            return
+        entries = [_entry(self._file.get_child(i.get_name()), i) for i in infos]
+        entries = [e for e in entries if e.uri not in self._known and e.uri not in self._removed]
+        self._known.update(e.uri for e in entries)
+        if entries:
+            self._on_batch(entries)
+        if not self._cancel.is_cancelled():
+            self._next(enumerator)
+
+    def _event(self, monitor, f, other, event):
+        if self._cancel.is_cancelled():
+            return
+        if f.equal(self._file):
+            if event in (Gio.FileMonitorEvent.DELETED, Gio.FileMonitorEvent.MOVED_OUT,
+                         Gio.FileMonitorEvent.RENAMED, Gio.FileMonitorEvent.UNMOUNTED):
+                self._gone()
+            return
+        # whatever happened, what matters is how these files are now
+        for changed in (f, other):
+            if changed is not None and changed.has_parent(self._file):
+                self._dirty[changed.get_uri()] = changed
+        self._schedule()
+
+    def _ancestor_event(self, monitor, f, other, event):
+        if self._cancel.is_cancelled():
+            return
+        # only what happens to the folders that lead here matters
+        if any(x is not None and (self._file.equal(x) or self._file.has_prefix(x)) for x in (f, other)):
+            if self._missing():
+                self._gone()
+
+    def _gone(self):
+        self.cancel()
+        self._on_gone(nearest_parent(self.uri))
+
+    def _schedule(self):
+        if self._dirty and not self._timer and not self._asking:
+            self._timer = GLib.timeout_add(_DELAY, self._look)
+
+    def _look(self):
+        """Ask how up to a batch of the dirty files are; they are told together."""
+        self._timer = 0
+        uris = list(self._dirty)[:_BATCH]
+        found = []
+        self._asking = len(uris)
+        for uri in uris:
+            self._dirty.pop(uri).query_info_async(_ATTRIBUTES, Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_DEFAULT,
+                                                  self._cancel, self._looked, found)
+        return False
+
+    def _looked(self, f, result, found):
+        if self._cancel.is_cancelled():
+            return
+        try:
+            found.append((f.get_uri(), _entry(f, f.query_info_finish(result))))
+        except GLib.Error as e:
+            if e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND):
+                found.append((f.get_uri(), None))
+        self._asking -= 1
+        if not self._asking:
+            self._tell(found)
+
+    def _tell(self, found):
+        added, removed, changed = [], [], []
+        for uri, entry in found:
+            if entry is None:
+                if self._listing:
+                    self._removed.add(uri)
+                if uri in self._known:
+                    self._known.remove(uri)
+                    removed.append(uri)
+            else:
+                self._removed.discard(uri)
+                (changed if uri in self._known else added).append(entry)
+                self._known.add(uri)
+        if added or removed or changed:
+            self._on_change(added, removed, changed)
+        if not self._cancel.is_cancelled():
+            self._schedule()

@@ -385,9 +385,9 @@
     <action name="Execute">
       <startupnotify>
         <enabled>true</enabled>
-        <name>Konqueror</name>
+        <name>Lumen Files</name>
       </startupnotify>
-      <command>kfmclient openProfile filemanagement</command>
+      <command>lumen-files --new-window</command>
     </action>
   </keybind>
 </keyboard>

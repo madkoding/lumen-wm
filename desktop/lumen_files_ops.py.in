@@ -1,0 +1,1526 @@
+"""File operations for lumen-files, and their undo (no GTK).
+
+Nothing is overwritten or deleted without asking:
+- what is copied or moved is first brought next to its place under a temporary name, then given its own; a failure
+  or a cancel removes the temporary copy, and a move deletes a source only once it is wholly copied;
+- a file replaced goes to the Trash, so that undo brings it back; where there is no Trash, confirm_unrecoverable is
+  asked first;
+- links are never followed: a link is copied, moved, trashed and deleted as a link;
+- undo skips what was changed since, and what it takes away goes to the Trash.
+
+Archives are untrusted: one is extracted into a new folder of its own, and nothing in it may be written outside
+that folder, whether by its names (../x, /x) or by links in it; such an archive is refused and leaves nothing.
+
+Names need not be UTF-8: they are file names as Gio gives them, with surrogates for bytes that are not.
+All runs in the caller's thread, which may be a worker: the callbacks are called from it."""
+import functools, gettext, os, re, shutil, subprocess, tarfile, threading, urllib.parse, uuid
+
+from gi.repository import Gio, GLib
+
+from lumen_files_search import mount_points
+
+_translation = gettext.translation("@domain@", "@localedir@", fallback=True)
+_ = _translation.gettext
+
+_NOFOLLOW = Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS
+_COPY = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS | Gio.FileCopyFlags.ALL_METADATA
+_RENAME = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS | Gio.FileCopyFlags.NO_FALLBACK_FOR_MOVE
+_INFO = ",".join(("standard::name", "standard::type", "standard::size", "standard::symlink-target", "id::file",
+                  "unix::device", "time::modified", "time::modified-usec"))
+_TEMP = ".lumen-files-"
+_DIR, _LINK = Gio.FileType.DIRECTORY, Gio.FileType.SYMBOLIC_LINK
+_KEEP = 100     # operations the journal remembers
+
+
+def _is(error, *codes):
+    return any(error.matches(Gio.io_error_quark(), c) for c in codes)
+
+
+def _error(code, message):
+    return GLib.Error.new_literal(Gio.io_error_quark(), message, code)
+
+
+def _fail(code, message):
+    raise _error(code, message)
+
+
+def _display(f):
+    """f's name, to show."""
+    return os.fsencode(f.get_basename() or f.get_uri()).decode("utf-8", "replace")
+
+
+def _info(f, cancellable=None):
+    """f's own info, not of what it links to; None if there is nothing there."""
+    try:
+        return f.query_info(_INFO, _NOFOLLOW, cancellable)
+    except GLib.Error as e:
+        if _is(e, Gio.IOErrorEnum.NOT_FOUND):
+            return None
+        raise
+
+
+def _children(f, attributes, cancellable):
+    """The infos of what is in folder f, links not followed."""
+    return list(f.enumerate_children(attributes, _NOFOLLOW, cancellable))
+
+
+def _device(f, cancellable=None):
+    """The device f itself is on; None if that cannot be told."""
+    try:
+        info = f.query_info("unix::device", _NOFOLLOW, cancellable)
+    except GLib.Error as e:
+        if _is(e, Gio.IOErrorEnum.CANCELLED):
+            raise
+        return None
+    return info.get_attribute_uint32("unix::device") if info.has_attribute("unix::device") else None
+
+
+def _valid_name(name):
+    if not isinstance(name, str) or name in ("", ".", "..") or "/" in name or "\0" in name:
+        raise ValueError(_("“%s” is not a valid name") % os.fsencode(str(name)).decode("utf-8", "replace"))
+
+
+def _signature(f, cancellable=None):
+    """What f is now, folders with all in them: to tell whether it changed. None if it is gone."""
+    info = _info(f, cancellable)
+    if info is None:
+        return None
+    t = info.get_file_type()
+    if t == _LINK:
+        return ("l", info.get_symlink_target())
+    if t != _DIR:
+        return (int(t), info.get_size(), info.get_attribute_uint64("time::modified"),
+                info.get_attribute_uint32("time::modified-usec"), info.get_attribute_string("id::file"))
+    try:
+        listed = _children(f, "standard::name", cancellable)
+    except GLib.Error as e:
+        if _is(e, Gio.IOErrorEnum.CANCELLED):
+            raise
+        return ("d", None)      # cannot be read: tells only that it is a folder
+    children = []
+    for child in listed:
+        name = child.get_name()
+        children.append((name, _signature(f.get_child(name), cancellable)))
+    return ("d", tuple(sorted(children)))
+
+
+def _size(f, info, cancellable):
+    """Bytes in f and below it, as far as can be read: only for progress."""
+    if info.get_file_type() != _DIR:
+        return info.get_size()
+    try:
+        listed = _children(f, _INFO, cancellable)
+    except GLib.Error as e:
+        if _is(e, Gio.IOErrorEnum.CANCELLED):
+            raise
+        return 0
+    return sum(_size(f.get_child(child.get_name()), child, cancellable) for child in listed)
+
+
+def _links_to(src, sinfo, dinfo, cancellable):
+    """src is a link to dst itself (dinfo): replacing dst with it would leave a link to nothing."""
+    if sinfo.get_file_type() != _LINK:
+        return False
+    try:
+        target = src.query_info("id::file", Gio.FileQueryInfoFlags.NONE, cancellable)
+    except GLib.Error as e:
+        if _is(e, Gio.IOErrorEnum.CANCELLED):
+            raise
+        return False
+    return target.get_attribute_string("id::file") == dinfo.get_attribute_string("id::file")
+
+
+def _real(f):
+    """f with the links in its path resolved, when it is local."""
+    path = f.get_path()
+    return Gio.File.new_for_path(os.path.realpath(path)) if path else f
+
+
+def _ids_up(f, cancellable):
+    """The ids of f (where it really is) and of every folder above it."""
+    ids = set()
+    g = _real(f)
+    while g is not None:
+        try:
+            ids.add(g.query_info("id::file", Gio.FileQueryInfoFlags.NONE, cancellable).get_attribute_string("id::file"))
+        except GLib.Error:
+            pass
+        g = g.get_parent()
+    ids.discard(None)
+    return ids
+
+
+def _real_self(f):
+    """f with the links above it resolved, not f itself if it is a link."""
+    parent = f.get_parent()
+    return _real(parent).get_child(f.get_basename()) if parent is not None and f.get_path() else f
+
+
+def _inside(f, top):
+    """f (itself, not what it links to) is top or below it, by where both really are."""
+    f, top = _real_self(f), _real(top)
+    return f.equal(top) or f.has_prefix(top)
+
+
+# -- the Trash --
+
+def _trash_file(f, cancellable):
+    """Gio's Trash, here to be replaced in the tests."""
+    f.trash(cancellable)
+
+
+def _trash_dirs(path):
+    """The trash folders Gio may put path in: the home one and those at the top of path's file system."""
+    dirs = [os.path.join(GLib.get_user_data_dir(), "Trash")]
+    try:
+        dev = os.lstat(path).st_dev
+        top = os.path.dirname(path)
+        while top != "/" and os.lstat(os.path.dirname(top)).st_dev == dev:
+            top = os.path.dirname(top)
+        uid = os.getuid()
+        dirs += [os.path.join(top, ".Trash", str(uid)), os.path.join(top, ".Trash-%d" % uid)]
+    except OSError:
+        pass
+    return dirs
+
+
+def _trash(f, cancellable):
+    """Send f to the Trash; where it went, (file in the Trash, its .trashinfo), or None if that cannot be told.
+
+    Gio moves it within its file system, so it keeps its inode: that is how it is found."""
+    path = f.get_path()
+    st = dirs = None
+    if path:
+        try:
+            st = os.lstat(path)
+            dirs = _trash_dirs(path)
+        except OSError:
+            pass
+    _trash_file(f, cancellable)
+    if st is None:
+        return None
+    base = os.path.basename(path)
+    for d in dirs:
+        files = os.path.join(d, "files")
+        try:
+            names = os.listdir(files)
+        except OSError:
+            continue
+        for name in sorted(names, key=lambda n: not n.startswith(base)):
+            p = os.path.join(files, name)
+            try:
+                s = os.lstat(p)
+            except OSError:
+                continue
+            if (s.st_dev, s.st_ino) == (st.st_dev, st.st_ino):
+                return p, os.path.join(d, "info", name + ".trashinfo")
+    return None
+
+
+def _in_trash(path):
+    """(file in the Trash, its .trashinfo, where it came from) for a file right inside a trash's files folder."""
+    files = os.path.dirname(path)
+    if os.path.basename(files) != "files":
+        return None
+    trash = os.path.dirname(files)
+    info = os.path.join(trash, "info", os.path.basename(path) + ".trashinfo")
+    try:
+        with open(info, "rb") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        if line.startswith(b"Path="):
+            orig = urllib.parse.unquote_to_bytes(line[5:].strip())
+            if not orig.startswith(b"/"):     # relative to the top of its file system
+                top = os.path.dirname(trash)
+                if os.path.basename(top) == ".Trash":
+                    top = os.path.dirname(top)
+                orig = os.path.join(os.fsencode(top), orig)
+            return path, info, os.fsdecode(orig)
+    return None
+
+
+# -- archives --
+
+# what each archive written is, by the end of its name: 7z's type, or tarfile's mode
+_WRITE = ((".zip", ("7z", "zip")), (".7z", ("7z", "7z")), (".tar.gz", ("tar", "w:gz")), (".tgz", ("tar", "w:gz")),
+          (".tar.bz2", ("tar", "w:bz2")), (".tbz2", ("tar", "w:bz2")), (".tar.xz", ("tar", "w:xz")),
+          (".txz", ("tar", "w:xz")), (".tar", ("tar", "w")))
+FORMATS = (".zip", ".7z", ".tar.gz", ".tar.xz", ".tar.bz2", ".tar")     # those offered to make
+_ARCHIVE_END = re.compile(r"(\.tar\.[^.]+|\.[^.]+)$")
+_EXTRACTS = ("application/zip", "application/x-7z-compressed", "application/x-tar", "application/x-compressed-tar",
+             "application/x-bzip-compressed-tar", "application/x-xz-compressed-tar", "application/x-zstd-compressed-tar",
+             "application/x-rar", "application/vnd.rar", "application/x-rar-compressed", "application/gzip",
+             "application/x-gzip", "application/x-bzip2", "application/x-xz", "application/x-lzma",
+             "application/x-lzma-compressed-tar", "application/x-cpio", "application/x-iso9660-image",
+             "application/vnd.ms-cab-compressed", "application/x-java-archive", "application/x-arj",
+             "application/x-lha", "application/x-cd-image")
+
+
+@functools.lru_cache(maxsize=256)
+def can_extract(content_type):
+    """Whether a file of this content type is an archive this module extracts."""
+    return bool(content_type) and any(Gio.content_type_is_a(content_type, t) for t in _EXTRACTS)
+
+
+def archive_kind(name):
+    """How an archive named so is written: ('7z', type) or ('tar', mode); None if no format has this end."""
+    lower = name.lower()
+    for end, kind in _WRITE:
+        if lower.endswith(end) and len(name) > len(end):
+            return kind
+    return None
+
+
+def archive_stem(name):
+    """An archive's name without its end, for the folder it is extracted to: x.tar.gz → x."""
+    m = _ARCHIVE_END.search(name)
+    return name[:m.start()] if m and m.start() > 0 else name
+
+
+def _seven():
+    """7-Zip's program, or None."""
+    for name in ("7z", "7zz", "7za"):
+        path = shutil.which(name)
+        if path:
+            return path
+    return None
+
+
+def _run_7z(args, cancellable):
+    """Run 7z with args (bytes or str); its output. Never asks: no terminal, an empty password. A failure raises."""
+    exe = _seven()
+    if exe is None:
+        _fail(Gio.IOErrorEnum.NOT_SUPPORTED, _("7-Zip (7z) is not installed"))
+    env = dict(os.environ, LC_ALL="C.UTF-8")
+    p = subprocess.Popen([exe] + [os.fsencode(a) for a in args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, env=env, cwd="/")
+    out = b""
+    while True:
+        try:
+            out = p.communicate(timeout=0.2)[0]
+            break
+        except subprocess.TimeoutExpired:
+            if cancellable is not None and cancellable.is_cancelled():
+                p.kill()
+                p.communicate()
+                _fail(Gio.IOErrorEnum.CANCELLED, _("Cancelled"))
+    text = out.decode("utf-8", "replace")
+    if "Dangerous link" in text or "Dangerous symbolic link" in text:
+        raise ValueError(_("This archive is refused: a link in it points outside its folder"))
+    if p.returncode != 0:
+        errors = [l.strip() for l in text.splitlines() if l.startswith("ERROR") or "Error" in l]
+        _fail(Gio.IOErrorEnum.FAILED, (errors or text.strip().splitlines() or [_("7z failed")])[0])
+    return out
+
+
+_OUTSIDE = _("“%s” is refused: something in it would be written outside its folder")
+_LINK_OUT = _("“%s” is refused: a link in it points outside its folder")
+
+
+def _parts(name):
+    """An archive member's name as its parts, as 7z may read it: / and a backslash both separate; . is nothing."""
+    return tuple(p for p in re.split(rb"[/\\]", name) if p not in (b"", b"."))
+
+
+def _absolute(name):
+    return name.startswith((b"/", b"\\")) or re.match(rb"^[A-Za-z]:", name) is not None
+
+
+def _resolves_inside(parent, target):
+    """A link in folder parent (parts) to target stays inside the top it is extracted to."""
+    if _absolute(target):
+        return False
+    depth = len(parent)
+    for p in _parts(target):
+        depth += -1 if p == b".." else 1
+        if depth < 0:
+            return False
+    return True
+
+
+def _check_7z_listing(out, name):
+    """ValueError if 7z's technical listing of an archive names something outside, below a link in it, or a link
+    that leads outside; also if the listing cannot be read for sure (a name that broke its lines)."""
+    entries = []
+    for line in out.split(b"\n"):
+        if not line:
+            continue
+        key, sep, value = line.partition(b" = ")
+        if not sep:
+            raise ValueError(_OUTSIDE % name)
+        if key == b"Path":
+            entries.append({})
+        elif not entries:
+            continue
+        if key in entries[-1]:
+            raise ValueError(_OUTSIDE % name)       # a line that a name made: the listing is not to be trusted
+        entries[-1][key] = value
+    links = set()
+    for e in entries:
+        if len(e) < 3:      # only a path: the rest of its lines went to a name made to look like another entry
+            raise ValueError(_OUTSIDE % name)
+        path, parts = e[b"Path"], _parts(e[b"Path"])
+        if _absolute(path) or b".." in parts:
+            raise ValueError(_OUTSIDE % name)
+        target = e.get(b"Symbolic Link", b"")
+        if target or re.search(rb"(^|\s)l[rwx-]{9}", e.get(b"Attributes", b"")):
+            links.add(parts)
+            if target and not _resolves_inside(parts[:-1], target):
+                raise ValueError(_LINK_OUT % name)
+        hard = e.get(b"Hard Link", b"")
+        if hard and (_absolute(hard) or b".." in _parts(hard)):
+            raise ValueError(_LINK_OUT % name)
+    for e in entries:
+        parts = _parts(e[b"Path"])
+        if any(parts[:k] in links for k in range(1, len(parts))):
+            raise ValueError(_OUTSIDE % name)
+
+
+def _check_links(top, name):
+    """ValueError if a link below top (extracted there) leads outside it, or is absolute."""
+    real_top = os.path.realpath(top)
+    for root, dirs, files in os.walk(top):
+        for n in dirs + files:
+            p = os.path.join(root, n)
+            if not os.path.islink(p):
+                continue
+            real = os.path.realpath(p)
+            if os.path.isabs(os.readlink(p)) or os.path.commonpath([real, real_top]) != real_top:
+                raise ValueError(_LINK_OUT % name)
+
+
+class _Checked:
+    """A file read in pieces that stops as soon as the operation is cancelled."""
+
+    def __init__(self, f, run):
+        self.f, self.run = f, run
+
+    def read(self, size=-1):
+        self.run.check()
+        return self.f.read(size)
+
+
+def _add_tar(tf, path, arcname, run):
+    """Add path to tf as arcname, folders with all in them; links as links; a cancel stops within a file."""
+    run.check()
+    info = tf.gettarinfo(path, arcname)
+    if info is None:        # a socket: nothing a tar keeps
+        return
+    if info.isreg():
+        with open(path, "rb") as f:
+            tf.addfile(info, _Checked(f, run))
+    else:
+        tf.addfile(info)
+    if info.isdir():
+        for n in sorted(os.listdir(path)):
+            _add_tar(tf, os.path.join(path, n), arcname + "/" + n, run)
+
+
+# what 7z unwraps to a tar, which goes on through tarfile
+_COMPRESSED_TAR = re.compile(r"\.(tar\.[^.]+|tzst|tzs|tlz|tlz4|tz|taz|tbz|tbz2|tgz|txz)$", re.I)
+
+
+def _single_tar(top, archive_name):
+    """The one tar 7z left in top, unwrapping a compressed tar that tarfile cannot read; else None."""
+    if not _COMPRESSED_TAR.search(archive_name or ""):
+        return None
+    names = os.listdir(top)
+    if len(names) != 1:
+        return None
+    p = os.path.join(top, names[0])
+    if os.path.islink(p) or not os.path.isfile(p) or not _is_tar(p):
+        return None
+    return p
+
+
+def _extract_tar(path, tmp, run, name):
+    def members(tf):
+        for m in tf:
+            run.check()
+            yield m
+    try:
+        with tarfile.open(path, "r:*") as tf:
+            tf.extractall(tmp, members=members(tf), filter="data")
+    except tarfile.FilterError:
+        raise ValueError(_OUTSIDE % name)
+    except (tarfile.TarError, EOFError, OSError) as e:
+        _fail(Gio.IOErrorEnum.FAILED, str(e))
+
+
+def _umask():
+    """The process's umask, read without changing it (threads may be making files meanwhile)."""
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("Umask:"):
+                    return int(line.split()[1], 8)
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0o022
+
+
+def _is_tar(path):
+    try:
+        return tarfile.is_tarfile(path)
+    except (OSError, EOFError):
+        return False
+
+
+class Callbacks:
+    """What operations ask and tell. Each may be given as a function or overridden; the defaults refuse.
+
+    ask_conflict(src, dst) -> (answer, all): answer 'replace', 'skip', 'keep_both' or 'cancel'; with all, the
+    answer holds for the rest of the operation. ask_error(uri, message) -> 'retry', 'skip' or 'cancel'.
+    confirm_unrecoverable(uris) -> bool: delete these for good (no Trash for them). progress(done, total, name):
+    bytes for copy and move, items for the rest."""
+
+    def __init__(self, ask_conflict=None, ask_error=None, confirm_unrecoverable=None, progress=None):
+        for name, f in (("ask_conflict", ask_conflict), ("ask_error", ask_error),
+                        ("confirm_unrecoverable", confirm_unrecoverable), ("progress", progress)):
+            if f is not None:
+                setattr(self, name, f)
+
+    def ask_conflict(self, src, dst):
+        return "cancel", True
+
+    def ask_error(self, uri, message):
+        return "cancel"
+
+    def confirm_unrecoverable(self, uris):
+        return False
+
+    def progress(self, done, total, name):
+        pass
+
+
+class _Stop(Exception):
+    """The operation ends here: cancelled."""
+
+
+class _Skip(Exception):
+    """This item is left as it is."""
+
+
+class _Action:
+    """One operation in the journal: how to do it again, and the steps that undo it."""
+
+    def __init__(self, kind, args):
+        self.kind, self.args, self.steps = kind, args, []
+
+
+class _Run:
+    """The state of one operation while it runs."""
+
+    def __init__(self, ops, cancellable, action):
+        self.ops, self.cb = ops, ops.callbacks
+        self.cancellable = cancellable or Gio.Cancellable()
+        self.action = action
+        self.conflict_all = None
+        self.unrecoverable_ok = False
+        self.done = self.total = 0
+
+    def check(self):
+        if self.cancellable.is_cancelled():
+            raise _Stop()
+
+    def progress(self, name, extra=0):
+        self.cb.progress(self.done + extra, self.total, name)
+
+    def step(self, *step):
+        if self.action is not None:
+            self.action.steps.append(step)
+
+    def attempt(self, uri, fn):
+        """fn(), asking what to do when it fails; fn leaves nothing half done when it raises."""
+        while True:
+            self.check()
+            try:
+                return fn()
+            except GLib.Error as e:
+                if _is(e, Gio.IOErrorEnum.CANCELLED) or self.cancellable.is_cancelled():
+                    raise _Stop()
+                answer = self.cb.ask_error(uri, e.message)
+            if answer == "retry":
+                continue
+            if answer == "skip":
+                raise _Skip()
+            raise _Stop()
+
+    def conflict(self, src, dst):
+        if self.conflict_all:
+            return self.conflict_all
+        answer, every = self.cb.ask_conflict(src.get_uri(), dst.get_uri())
+        if answer not in ("replace", "skip", "keep_both"):
+            raise _Stop()
+        if every:
+            self.conflict_all = answer
+        return answer
+
+
+class Journal:
+    """Operations done, to undo and redo. Safe to use from several threads."""
+
+    def __init__(self):
+        self._undo, self._redo = [], []
+        self._lock = threading.Lock()
+
+    @property
+    def can_undo(self):
+        return bool(self._undo)
+
+    @property
+    def can_redo(self):
+        return bool(self._redo)
+
+    def _record(self, action, redoing):
+        with self._lock:
+            self._undo.append(action)
+            del self._undo[:-_KEEP]
+            if not redoing:
+                self._redo.clear()
+
+    def undo(self, callbacks, cancellable=None):
+        """Undo the last operation; the URIs left alone because they changed since."""
+        with self._lock:
+            if not self._undo:
+                return []
+            action = self._undo.pop()
+        ops = Ops(callbacks, None)
+        skipped, finished = [], False
+        try:
+            skipped, finished = ops._undo(action, cancellable)
+        finally:
+            with self._lock:
+                if finished:
+                    self._redo.append(action)
+                elif action.steps:
+                    self._undo.append(action)
+        return skipped
+
+    def redo(self, callbacks, cancellable=None):
+        """Do again the last operation undone."""
+        with self._lock:
+            if not self._redo:
+                return None
+            action = self._redo.pop()
+        ops = Ops(callbacks, self)
+        ops._redoing = True
+        try:
+            return getattr(ops, action.kind)(*action.args, cancellable=cancellable)
+        except ValueError:
+            return None
+
+
+class Ops:
+    """File operations, recorded in journal (which may be None) to be undone.
+
+    Each returns the URIs of what it made (None in place of what it did not), and raises ValueError, before doing
+    anything, when asked for what can never be done: a folder into itself, a file onto itself, a bad name."""
+
+    def __init__(self, callbacks, journal):
+        self.callbacks = callbacks
+        self.journal = journal
+        self._redoing = False
+
+    def _run(self, kind, args, cancellable, body, record=True):
+        action = _Action(kind, args) if record and self.journal is not None else None
+        run = _Run(self, cancellable, action)
+        result = []
+        try:
+            body(run, result)
+        except _Stop:
+            pass
+        except GLib.Error as e:
+            if not (_is(e, Gio.IOErrorEnum.CANCELLED) or run.cancellable.is_cancelled()):
+                first = args[0] if isinstance(args[0], str) else (args[0] or [""])[0]
+                self.callbacks.ask_error(first, e.message)
+        finally:
+            if action is not None and action.steps:
+                self.journal._record(action, self._redoing)
+        return result
+
+    # -- copy and move --
+
+    def copy(self, uris, dir, cancellable=None):
+        return self._transfer("copy", uris, dir, False, cancellable)
+
+    def move(self, uris, dir, cancellable=None):
+        return self._transfer("move", uris, dir, True, cancellable)
+
+    def _transfer(self, kind, uris, dir, move, cancellable):
+        uris = list(uris)
+        d = Gio.File.new_for_uri(dir)
+        pairs = [(Gio.File.new_for_uri(u), d.get_child(Gio.File.new_for_uri(u).get_basename())) for u in uris]
+        self._refuse(pairs, d, None)
+
+        def body(run, result):
+            for src, _dst in pairs:
+                try:
+                    info = _info(src, run.cancellable)
+                    run.total += _size(src, info, run.cancellable) if info else 0
+                except GLib.Error:
+                    pass
+            for src, dst in pairs:
+                result.append(self._item(run, src, dst, move))
+        return self._run(kind, (uris, dir), cancellable, body)
+
+    def duplicate(self, uris, cancellable=None):
+        """A copy of each beside it, under the first free name like its own (“a (2).txt”), as pasting into the
+        folder it came from does; their URIs (None where not made)."""
+        uris = list(uris)
+
+        def body(run, result):
+            items = [Gio.File.new_for_uri(u) for u in uris]
+            for src in items:
+                try:
+                    info = _info(src, run.cancellable)
+                    run.total += _size(src, info, run.cancellable) if info else 0
+                except GLib.Error:
+                    pass
+            for src in items:
+                try:
+                    result.append(run.attempt(src.get_uri(), lambda: self._duplicate_one(run, src)))
+                except _Skip:
+                    result.append(None)
+        return self._run("duplicate", (uris,), cancellable, body)
+
+    def _duplicate_one(self, run, src):
+        sinfo = _info(src, run.cancellable)
+        if sinfo is None or src.get_parent() is None:
+            raise _error(Gio.IOErrorEnum.NOT_FOUND, _("“%s” is gone") % _display(src))
+        size = _size(src, sinfo, run.cancellable)
+        base = run.done
+        final, _replaced = self._put(run, src, lambda tmp: self._copy_tree(run, src, sinfo, tmp),
+                                     self._remove_ours, "keep_both", src)
+        run.done = base + size
+        run.progress(_display(src))
+        run.step("placed", final.get_uri(), _signature(final, None), None)
+        return final.get_uri()
+
+    def _refuse(self, pairs, d, cancellable):
+        """ValueError if any src would go into itself, onto itself, or over a folder holding it."""
+        up = _ids_up(d, cancellable)
+        for src, dst in pairs:
+            try:
+                self._refuse_one(src, dst, d, up, cancellable)
+            except GLib.Error:
+                pass        # cannot be read now: the item will say so when its turn comes
+
+    def _refuse_one(self, src, dst, d, up, cancellable):
+        """ValueError if src cannot go to dst (in folder d, whose ids and those above it are up)."""
+        info = _info(src, cancellable)
+        if info is None:
+            return
+        name = _display(src)
+        if info.get_file_type() == _DIR and (info.get_attribute_string("id::file") in up or _inside(d, src)):
+            raise ValueError(_("“%s” cannot go into itself") % name)
+        dinfo = _info(dst, cancellable)
+        if dinfo is None:
+            return
+        if dinfo.get_attribute_string("id::file") == info.get_attribute_string("id::file") or src.equal(dst):
+            raise ValueError(_("“%s” cannot go onto itself") % name)
+        if dinfo.get_file_type() == _DIR and _inside(src, dst):
+            raise ValueError(_("“%s” cannot replace a folder it is in") % name)
+        if _links_to(src, info, dinfo, cancellable):
+            raise ValueError(_("“%s” is a link to what it would replace") % name)
+
+    def _item(self, run, src, dst, move, record=True):
+        """Bring src to dst (copy, or move); its URI there, or None if it was skipped."""
+        try:
+            return run.attempt(src.get_uri(), lambda: self._item_once(run, src, dst, move, record))
+        except _Skip:
+            return None
+
+    def _item_once(self, run, src, dst, move, record):
+        sinfo = _info(src, run.cancellable)
+        if sinfo is None:
+            raise _error(Gio.IOErrorEnum.NOT_FOUND, _("“%s” is gone") % _display(src))
+        dinfo = _info(dst, run.cancellable)
+        mode = None
+        if dinfo is not None:
+            if dinfo.get_attribute_string("id::file") == sinfo.get_attribute_string("id::file"):
+                raise _error(Gio.IOErrorEnum.INVALID_ARGUMENT, _("“%s” cannot go onto itself") % _display(src))
+            if _links_to(src, sinfo, dinfo, run.cancellable):
+                raise _error(Gio.IOErrorEnum.INVALID_ARGUMENT,
+                             _("“%s” is a link to what it would replace") % _display(src))
+            if sinfo.get_file_type() == _DIR and dinfo.get_file_type() == _DIR:
+                return self._merge(run, src, dst, move, record)
+            mode = run.conflict(src, dst)
+            if mode == "skip":
+                run.done += _size(src, sinfo, run.cancellable)
+                run.progress(_display(src))
+                return None
+        size = _size(src, sinfo, run.cancellable)
+        state = {"renamed": False, "copied": None}
+
+        def make(tmp):
+            if move:
+                try:
+                    src.move(tmp, _RENAME, run.cancellable, None, None)
+                    state["renamed"] = True
+                    return
+                except GLib.Error as e:
+                    if not _is(e, Gio.IOErrorEnum.NOT_SUPPORTED, Gio.IOErrorEnum.WOULD_RECURSE,
+                               Gio.IOErrorEnum.WOULD_MERGE):
+                        raise
+            state["copied"] = self._copy_tree(run, src, sinfo, tmp)
+
+        def unmake(tmp):
+            if state["renamed"]:
+                tmp.move(src, _RENAME, None, None, None)
+            else:
+                self._remove_ours(tmp)
+        base = run.done
+        final, replaced = self._put(run, dst, make, unmake, mode, src)
+        run.done = base + size
+        run.progress(_display(src))
+        if record:      # before the sources go, so that a cancel there still leaves it to undo
+            if move:
+                run.step("moved", src.get_uri(), final.get_uri(), replaced)
+            else:
+                run.step("placed", final.get_uri(), _signature(final, None), replaced)
+        if move and not state["renamed"]:
+            self._delete_copied(run, src, state["copied"])
+        return final.get_uri()
+
+    def _merge(self, run, src, dst, move, record):
+        """Bring what is in folder src into folder dst; then, moving, src goes if it is left empty."""
+        children = [c.get_name() for c in _children(src, "standard::name", run.cancellable)]
+        for name in children:
+            self._item(run, src.get_child(name), dst.get_child(name), move, record)
+        if move:
+            try:
+                src.delete(run.cancellable)
+                if record:
+                    run.step("rmdir", src.get_uri())
+            except GLib.Error as e:
+                if _is(e, Gio.IOErrorEnum.CANCELLED):
+                    raise
+        return dst.get_uri()
+
+    def _put(self, run, dst, make, unmake, mode, src):
+        """make(tmp) next to dst, then give it dst's name: replacing what is there, or taking a free name
+        (mode 'keep_both'). (the file made, how the replaced one was set aside or None)."""
+        tmp = dst.get_parent().get_child(_TEMP + uuid.uuid4().hex[:12])
+        make(tmp)
+        replaced = None
+        try:
+            if mode == "replace":
+                replaced = self._set_aside(run, dst)
+            final = self._name(tmp, dst, mode == "keep_both", run.cancellable)
+        except BaseException:
+            try:
+                unmake(tmp)
+            finally:
+                if replaced and replaced[0] == "trash":
+                    self._untrash(replaced[1], replaced[2], dst)
+            raise
+        return final, replaced
+
+    def _name(self, tmp, dst, free, cancellable):
+        """Rename tmp to dst, never over another; with free, to the first of dst's free names."""
+        for candidate in (self._free_names(dst) if free else (dst,)):
+            try:
+                tmp.move(candidate, _RENAME, cancellable, None, None)
+                return candidate
+            except GLib.Error as e:
+                if not free or not _is(e, Gio.IOErrorEnum.EXISTS):
+                    raise
+
+    @staticmethod
+    def _free_names(f):
+        """name (2).ext, name (3).ext… next to f."""
+        name = f.get_basename()
+        stem, ext = name, ""
+        m = re.search(r"(\.tar\.[^.]+|\.[^.]+)$", name)
+        if m and m.start() > 0:                 # a leading dot hides, it is no extension
+            stem, ext = name[:m.start()], m.group(1)
+        n = 2
+        m = re.match(r"(.*) \((\d+)\)$", stem)
+        if m:
+            stem, n = m.group(1), int(m.group(2)) + 1
+        parent = f.get_parent()
+        while True:
+            yield parent.get_child("%s (%d)%s" % (stem, n, ext))
+            n += 1
+
+    def _set_aside(self, run, f):
+        """Make room at f, replacing it: to the Trash, or, if there is none and the user agrees, deleted.
+        ('trash', file, info) or ('trash', None, None) when where is unknown, or ('deleted',)."""
+        try:
+            where = _trash(f, run.cancellable)
+            return ("trash",) + (where or (None, None))
+        except GLib.Error as e:
+            if not _is(e, Gio.IOErrorEnum.NOT_SUPPORTED):
+                raise
+        if not run.unrecoverable_ok:
+            if not run.cb.confirm_unrecoverable([f.get_uri()]):
+                raise _Skip()
+            run.unrecoverable_ok = run.conflict_all == "replace"
+        self._delete_tree(f, run.cancellable)
+        return ("deleted",)
+
+    def _untrash(self, files_path, info_path, dst):
+        """Put back what _set_aside trashed, if there is still room; best effort."""
+        if not files_path:
+            return
+        try:
+            Gio.File.new_for_path(files_path).move(dst, _RENAME, None, None, None)
+            os.unlink(info_path)
+        except (GLib.Error, OSError):
+            pass
+
+    def _copy_file(self, src, dst, run):
+        """Copy one file, or link as a link, to dst, which does not exist."""
+        name = _display(src)
+        src.copy(dst, _COPY, run.cancellable, lambda cur, total, *a: run.progress(name, cur), None)
+
+    def _copy_tree(self, run, src, info, dst):
+        """Copy src to dst, a new name; what was copied, [(file, signature)] parents first. On failure dst is
+        removed; a file the user skips is left out."""
+        copied = []
+        try:
+            self._copy_into(run, src, info, dst, copied)
+        except BaseException:
+            self._remove_ours(dst)
+            raise
+        return copied
+
+    def _copy_into(self, run, src, info, dst, copied):
+        run.check()
+        sig = _signature(src, run.cancellable) if info.get_file_type() != _DIR else None
+        if info.get_file_type() == _DIR:
+            dst.make_directory(run.cancellable)
+            copied.append((src, None))
+            for child in _children(src, _INFO, run.cancellable):
+                name = child.get_name()
+                try:
+                    run.attempt(src.get_child(name).get_uri(), lambda: self._copy_child(
+                        run, src.get_child(name), child, dst.get_child(name), copied))
+                except _Skip:
+                    pass
+            try:
+                src.copy_attributes(dst, _COPY, run.cancellable)
+            except GLib.Error as e:
+                if _is(e, Gio.IOErrorEnum.CANCELLED):
+                    raise
+        else:
+            base = run.done
+            self._copy_file(src, dst, run)
+            run.done = base + info.get_size()
+            copied.append((src, sig))
+
+    def _copy_child(self, run, src, info, dst, copied):
+        """Copy one thing inside a folder being copied; on failure what it made is removed."""
+        n, done = len(copied), run.done
+        try:
+            self._copy_into(run, src, info, dst, copied)
+        except BaseException:
+            del copied[n:]
+            run.done = done
+            try:
+                if _info(dst) is not None:
+                    self._remove_ours(dst)
+            except GLib.Error:
+                pass        # ours, in the temporary copy, which goes as a whole if this one cannot
+            raise
+
+    def _delete_copied(self, run, src, copied):
+        """After a move by copying: delete the sources copied, those unchanged since, deepest first; folders
+        only if left empty."""
+        def once():
+            for f, sig in reversed(copied):
+                run.check()
+                if sig is not None and _signature(f, run.cancellable) != sig:
+                    continue
+                try:
+                    f.delete(run.cancellable)
+                except GLib.Error as e:
+                    if sig is not None or not _is(e, Gio.IOErrorEnum.NOT_EMPTY):
+                        raise
+        try:
+            run.attempt(src.get_uri(), once)
+        except _Skip:
+            pass
+
+    def _remove_ours(self, f):
+        """Delete f and all below it: only for what this module made (temporary copies)."""
+        info = _info(f)
+        if info is None:
+            return
+        if info.get_file_type() == _DIR:
+            try:
+                f.set_attribute_uint32("unix::mode", 0o700, _NOFOLLOW, None)
+            except GLib.Error:
+                pass
+            for child in _children(f, "standard::name", None):
+                self._remove_ours(f.get_child(child.get_name()))
+        f.delete(None)
+
+    def _delete_tree(self, f, cancellable, top=True, mounts=None, real=None):
+        """Delete f for good, and what is in it; never through a link nor into another drive mounted there,
+        f itself included, nor into a folder mounted there again (a bind mount), which is on the same drive."""
+        if top:
+            mounts = mount_points() or set()
+            path = f.get_path()
+            if path is not None:
+                path = os.fsencode(path)
+                real = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+        info = f.query_info(_INFO, _NOFOLLOW, cancellable)
+        if info.get_file_type() == _DIR:
+            dev = _device(f, cancellable)
+            parent = f.get_parent()
+            if top and (real in mounts or parent is not None and None not in (dev, _device(parent, cancellable))
+                        and dev != _device(parent, cancellable)):
+                raise _error(Gio.IOErrorEnum.NOT_SUPPORTED, _("“%s” is another drive mounted there") % _display(f))
+            for child in _children(f, _INFO, cancellable):
+                c = f.get_child(child.get_name())
+                below = os.path.join(real, os.fsencode(child.get_name())) if real is not None else None
+                if child.get_file_type() == _DIR and (below in mounts or None not in (dev, _device(c, cancellable))
+                                                      and _device(c, cancellable) != dev):
+                    raise _error(Gio.IOErrorEnum.NOT_SUPPORTED,
+                                 _("“%s” is another drive mounted there") % _display(c))
+                self._delete_tree(c, cancellable, False, mounts, below)
+        f.delete(cancellable)
+
+    # -- Trash, delete --
+
+    def trash(self, uris, cancellable=None):
+        uris = list(uris)
+
+        def body(run, result):
+            run.total = len(uris)
+            unsupported = []
+            for u in uris:
+                f = Gio.File.new_for_uri(u)
+                try:
+                    where = run.attempt(u, lambda: self._trash_one(run, f, unsupported))
+                    if where is not False:
+                        run.step("trashed", u, *(where or (None, None)))
+                        result.append(u)
+                except _Skip:
+                    pass
+                run.done += 1
+                run.progress(_display(f))
+            if unsupported and run.cb.confirm_unrecoverable([f.get_uri() for f in unsupported]):
+                for f in unsupported:
+                    try:
+                        run.attempt(f.get_uri(), lambda: self._delete_tree(f, run.cancellable))
+                    except _Skip:
+                        pass
+        return self._run("trash", (uris,), cancellable, body)
+
+    def _trash_one(self, run, f, unsupported):
+        try:
+            return _trash(f, run.cancellable)
+        except GLib.Error as e:
+            if not _is(e, Gio.IOErrorEnum.NOT_SUPPORTED):
+                raise
+            unsupported.append(f)
+            return False
+
+    def delete(self, uris, cancellable=None):
+        """Delete for good, once confirm_unrecoverable agrees. Cannot be undone."""
+        uris = list(uris)
+        if not uris or not self.callbacks.confirm_unrecoverable(uris):
+            return []
+
+        def body(run, result):
+            run.total = len(uris)
+            for u in uris:
+                f = Gio.File.new_for_uri(u)
+                try:
+                    run.attempt(u, lambda: self._delete_tree(f, run.cancellable))
+                    result.append(u)
+                except _Skip:
+                    pass
+                run.done += 1
+                run.progress(_display(f))
+        return self._run("delete", (uris,), cancellable, body, record=False)
+
+    def restore(self, uris, cancellable=None):
+        """Put back where they were files in the Trash: trash:/// URIs, or those of files in a trash folder."""
+        uris = list(uris)
+
+        def body(run, result):
+            run.total = len(uris)
+            for u in uris:
+                result.append(self._restore_one(run, Gio.File.new_for_uri(u)))
+                run.done += 1
+        return self._run("restore", (uris,), cancellable, body)
+
+    def _restore_one(self, run, f, orig=None, info_path=None):
+        """Bring f, in the Trash, back to orig (from its .trashinfo if not given); its URI there or None."""
+        if orig is None:
+            if f.get_uri_scheme() == "trash":
+                try:
+                    i = run.attempt(f.get_uri(), lambda: f.query_info("trash::orig-path", Gio.FileQueryInfoFlags.NONE,
+                                                                      run.cancellable))
+                except _Skip:
+                    return None
+                try:
+                    orig = i.get_attribute_byte_string("trash::orig-path")
+                except UnicodeDecodeError:      # PyGObject cannot give these bytes
+                    orig = None
+                orig = os.fsdecode(orig) if orig else None
+            else:
+                found = _in_trash(f.get_path()) if f.get_path() else None
+                if found:
+                    _p, info_path, orig = found
+            if not orig:
+                try:
+                    run.attempt(f.get_uri(), lambda: _fail(Gio.IOErrorEnum.NOT_FOUND,
+                                                           _("“%s” is not in the Trash") % _display(f)))
+                except _Skip:
+                    pass
+                return None
+        dst = Gio.File.new_for_path(orig)
+        try:
+            run.attempt(dst.get_parent().get_uri(), lambda: self._make_parents(dst.get_parent(), run.cancellable))
+        except _Skip:
+            return None
+        got = self._item(run, f, dst, True, record=False)
+        if got is not None and info_path and not os.path.lexists(f.get_path() or ""):
+            try:
+                os.unlink(info_path)
+            except OSError:
+                pass
+        if got is not None:
+            run.step("restored", got)
+        return got
+
+    @staticmethod
+    def _make_parents(d, cancellable):
+        try:
+            d.make_directory_with_parents(cancellable)
+        except GLib.Error as e:
+            if not _is(e, Gio.IOErrorEnum.EXISTS):
+                raise
+
+    # -- names --
+
+    def rename(self, uri, name, cancellable=None):
+        """Rename one file; its new URI, or None."""
+        got = self.rename_many([uri], [name], cancellable)
+        return got[0] if got else None
+
+    def rename_many(self, uris, names, cancellable=None):
+        """Rename files at once, in any order: a↔b swaps them. Their new URIs (None where not renamed)."""
+        uris, names = list(uris), list(names)
+        if len(uris) != len(names):
+            raise ValueError("as many names as files")
+        for n in names:
+            _valid_name(n)
+        items = []
+        for u, n in zip(uris, names):
+            f = Gio.File.new_for_uri(u)
+            items.append([f, f.get_parent().get_child(n), f])
+        targets = [it[1].get_uri() for it in items if not it[0].equal(it[1])]
+        if len(set(targets)) != len(targets):
+            raise ValueError(_("Two files cannot take the same name"))
+        kind = "rename_many" if len(uris) > 1 else "rename"
+        args = (uris, names) if kind == "rename_many" else (uris[0], names[0])
+
+        def body(run, result):
+            result.extend(self._rename_items(run, items))
+        return self._run(kind, args, cancellable, body)
+
+    def _rename_items(self, run, items, renamed=None, aside=None):
+        """Rename each [file, new name, original] of items; their new URIs, None for those left.
+
+        renamed(item) after each rename and aside(item, file) when one that stepped aside cannot have its
+        name back; whatever happens, cancel included, nothing is left under a temporary name."""
+        run.total = len(items)
+        result = {id(it): None for it in items}
+        pending = []
+        for it in items:
+            if it[0].equal(it[1]):
+                result[id(it)] = it[1].get_uri()
+            else:
+                pending.append(it)
+
+        def leave(it):
+            pending.remove(it)
+            self._unrename(run, it, aside)
+        try:
+            while pending:
+                run.check()
+                moved = False
+                for it in list(pending):
+                    src, dst, orig = it[:3]
+                    try:
+                        dinfo, sinfo = run.attempt(orig.get_uri(), lambda: (
+                            _info(dst, run.cancellable), _info(src, run.cancellable)))
+                    except _Skip:
+                        leave(it)
+                        continue
+                    if dinfo is not None:
+                        # only a name that differs in case where case is ignored waits for a turn aside;
+                        # once aside, the same file there is a hard link: asked like any other
+                        same = (src.equal(orig) and sinfo is not None and
+                                dinfo.get_attribute_string("id::file") == sinfo.get_attribute_string("id::file"))
+                        if same or any(o is not it and o[0].equal(dst) for o in pending):
+                            continue       # waits for that one to go, or for a turn through a temporary name
+                        try:
+                            run.attempt(orig.get_uri(), lambda: _fail(Gio.IOErrorEnum.EXISTS,
+                                                                      _("“%s” already exists") % _display(dst)))
+                        except _Skip:
+                            leave(it)
+                        continue
+                    try:
+                        run.attempt(orig.get_uri(), lambda: src.move(dst, _RENAME, run.cancellable, None, None))
+                    except _Skip:
+                        leave(it)
+                        continue
+                    pending.remove(it)
+                    result[id(it)] = dst.get_uri()
+                    run.step("renamed", orig.get_uri(), dst.get_uri())
+                    if renamed:
+                        renamed(it)
+                    run.done += 1
+                    run.progress(_display(dst))
+                    moved = True
+                if pending and not moved:
+                    # every one waits for another (in a cycle, or for itself where case is ignored): the one
+                    # the first waits for steps aside under a temporary name
+                    it = next((o for o in pending if o[0].equal(pending[0][1])), pending[0])
+                    tmp = it[0].get_parent().get_child(_TEMP + uuid.uuid4().hex[:12])
+                    try:
+                        run.attempt(it[2].get_uri(), lambda: it[0].move(tmp, _RENAME, run.cancellable, None, None))
+                        it[0] = tmp
+                    except _Skip:
+                        leave(it)
+        except BaseException:
+            for it in list(pending):
+                try:
+                    leave(it)
+                except Exception:
+                    pass        # it stays aside: nothing is lost, only its name
+            raise
+        return [result[id(it)] for it in items]
+
+    def _unrename(self, run, it, aside=None):
+        """One that stepped aside goes back to its name, or the first free one like it."""
+        src, _dst, orig = it[:3]
+        if src.equal(orig):
+            return
+        try:
+            got = self._name(src, orig, False, None)
+        except GLib.Error:
+            got = self._name(src, orig, True, None)
+        it[0] = got
+        if not got.equal(orig):
+            run.step("renamed", orig.get_uri(), got.get_uri())
+            if aside:
+                aside(it, got)
+
+    def mkdir(self, dir, name, cancellable=None):
+        """A new folder; its URI, or None."""
+        return self._make("mkdir", dir, name, cancellable, lambda f, c: f.make_directory(c))
+
+    def mkfile(self, dir, name, cancellable=None):
+        """A new empty file; its URI, or None."""
+        return self._make("mkfile", dir, name, cancellable, lambda f, c: f.create(Gio.FileCreateFlags.NONE, c).close(c))
+
+    def _make(self, kind, dir, name, cancellable, make):
+        _valid_name(name)
+        f = Gio.File.new_for_uri(dir).get_child(name)
+
+        def body(run, result):
+            try:
+                run.attempt(f.get_uri(), lambda: make(f, run.cancellable))
+            except _Skip:
+                return
+            run.step("made", f.get_uri(), _signature(f, None))
+            result.append(f.get_uri())
+        got = self._run(kind, (dir, name), cancellable, body)
+        return got[0] if got else None
+
+    def link(self, uris, dir, cancellable=None):
+        """Links in dir to each of uris (local files), named after them."""
+        uris = list(uris)
+        d = Gio.File.new_for_uri(dir)
+
+        def body(run, result):
+            run.total = len(uris)
+            for u in uris:
+                src = Gio.File.new_for_uri(u)
+                try:
+                    result.append(run.attempt(u, lambda: self._link_one(run, src, d)))
+                except _Skip:
+                    result.append(None)
+                run.done += 1
+                run.progress(_display(src))
+        return self._run("link", (uris, dir), cancellable, body)
+
+    def _link_one(self, run, src, d):
+        if not src.get_path():
+            raise _error(Gio.IOErrorEnum.NOT_SUPPORTED, _("“%s” cannot be linked to") % _display(src))
+        dst = d.get_child(src.get_basename())
+        dinfo = _info(dst, run.cancellable)
+        mode = None
+        if dinfo is not None:
+            sinfo = _info(src, run.cancellable)
+            if sinfo and dinfo.get_attribute_string("id::file") == sinfo.get_attribute_string("id::file"):
+                mode = "keep_both"
+            else:
+                mode = run.conflict(src, dst)
+                if mode == "skip":
+                    return None
+        final, replaced = self._put(run, dst, lambda tmp: tmp.make_symbolic_link(src.get_path(), run.cancellable),
+                                    lambda tmp: tmp.delete(None), mode, src)
+        run.step("placed", final.get_uri(), _signature(final, None), replaced)
+        return final.get_uri()
+
+    # -- archives --
+
+    def compress(self, uris, dest_uri, cancellable=None):
+        """Put uris (local files, links as links) in a new archive at dest_uri, its format told by its end (.zip,
+        .7z, .tar.gz, .tar.xz, .tar.bz2, .tar); taken, it gets the first free name like it. Its URI, or None."""
+        uris = list(uris)
+        dest = Gio.File.new_for_uri(dest_uri)
+        name = dest.get_basename() or ""
+        kind = archive_kind(name)
+        if kind is None:
+            raise ValueError(_("“%s” is not a kind of archive that can be made") % _display(dest))
+        if not uris:
+            raise ValueError(_("There is nothing to compress"))
+        paths = [Gio.File.new_for_uri(u).get_path() for u in uris]
+        if None in paths or dest.get_path() is None or dest.get_parent() is None:
+            raise ValueError(_("Only files on this computer can be compressed"))
+        _valid_name(name)
+        if any(Gio.File.new_for_path(p).get_basename() in (None, "/") for p in paths):
+            raise ValueError(_("The whole file system cannot be compressed"))
+
+        def body(run, result):
+            run.total = len(paths)
+            try:
+                got = run.attempt(uris[0], lambda: self._compress_once(run, paths, dest, kind))
+            except _Skip:
+                got = None
+            result.append(got)
+        got = self._run("compress", (uris, dest_uri), cancellable, body)
+        return got[0] if got else None
+
+    def _compress_once(self, run, paths, dest, kind):
+        tmp = dest.get_parent().get_child(_TEMP + uuid.uuid4().hex[:12] + (".7z" if kind == ("7z", "7z") else
+                                                                            ".zip" if kind[0] == "7z" else ".tar"))
+        tpath = tmp.get_path()
+        try:
+            if kind[0] == "7z":
+                # absolute paths: none starts with - or @; -spd: * and ? are no wildcards; -snl: links as links
+                _run_7z(["a", "-t" + kind[1], "-spd", "-snl", "-bd", "-y", "--", tpath] + paths, run.cancellable)
+            else:
+                with tarfile.open(tpath, kind[1]) as tf:
+                    for p in paths:
+                        _add_tar(tf, p, os.path.basename(p), run)
+                        run.done += 1
+                        run.progress(os.path.basename(p))
+            final = self._own_name(tmp, dest, run.cancellable)
+        except BaseException as e:
+            try:
+                os.unlink(tpath)
+            except OSError:
+                pass
+            if isinstance(e, (OSError, tarfile.TarError)):
+                _fail(Gio.IOErrorEnum.FAILED, str(e))
+            raise
+        run.done = run.total
+        run.progress(_display(final))
+        run.step("placed", final.get_uri(), _signature(final, None), None)
+        return final.get_uri()
+
+    def _own_name(self, tmp, dst, cancellable):
+        """Rename tmp to dst, or to the first free name like it: never over another."""
+        try:
+            return self._name(tmp, dst, False, cancellable)
+        except GLib.Error as e:
+            if not _is(e, Gio.IOErrorEnum.EXISTS):
+                raise
+        return self._name(tmp, dst, True, cancellable)
+
+    def extract(self, uri, dir, cancellable=None):
+        """Extract the archive at uri into a new folder in dir named after it (the first free name like it).
+        Its URI, or None. ValueError, leaving nothing, for an archive that would write outside that folder."""
+        f, d = Gio.File.new_for_uri(uri), Gio.File.new_for_uri(dir)
+        if f.get_path() is None or d.get_path() is None:
+            raise ValueError(_("Only archives on this computer can be extracted"))
+
+        def body(run, result):
+            run.total = 1
+            try:
+                got = run.attempt(uri, lambda: self._extract_once(run, f, d))
+            except _Skip:
+                got = None
+            result.append(got)
+        got = self._run("extract", (uri, dir), cancellable, body)
+        return got[0] if got else None
+
+    def _extract_once(self, run, f, d):
+        path, name = f.get_path(), _display(f)
+        if _info(f, run.cancellable) is None:
+            raise _error(Gio.IOErrorEnum.NOT_FOUND, _("“%s” is gone") % name)
+        tar = _is_tar(path)
+        if not tar:     # 7z: what it holds is looked at before anything is written
+            # -spd: * and ? in its name are no wildcards (a*.zip is not also ab.zip)
+            _check_7z_listing(_run_7z(["l", "-slt", "-ba", "-spd", "-p", "--", path], run.cancellable), name)
+        made = []
+
+        def new_tmp():
+            t = d.get_child(_TEMP + uuid.uuid4().hex[:12])
+            t.make_directory(run.cancellable)
+            made.append(t)
+            os.chmod(t.get_path(), 0o700)       # nobody else sees it half made
+            return t
+        try:
+            tmp = new_tmp()
+            if tar:
+                _extract_tar(path, tmp.get_path(), run, name)
+            else:
+                # -aou: a name twice in it is renamed, nothing is overwritten
+                _run_7z(["x", "-o" + tmp.get_path(), "-aou", "-spd", "-bd", "-p", "--", path], run.cancellable)
+                inner = _single_tar(tmp.get_path(), f.get_basename())
+                if inner is not None:       # x.tar.zst: the tar 7z unwrapped goes through tarfile's filter
+                    outer, tmp = tmp, new_tmp()
+                    _extract_tar(inner, tmp.get_path(), run, name)
+                    self._remove_ours(outer)
+                    made.remove(outer)
+            _check_links(tmp.get_path(), name)
+            os.chmod(tmp.get_path(), 0o777 & ~_umask())
+            stem = archive_stem(f.get_basename())
+            if stem in ("", ".", ".."):
+                stem = _("Extracted")
+            final = self._own_name(tmp, d.get_child(stem), run.cancellable)
+        except BaseException:
+            for t in made:
+                self._remove_ours(t)
+            raise
+        run.done = 1
+        run.progress(name)
+        run.step("placed", final.get_uri(), _signature(final, None), None)
+        return final.get_uri()
+
+    # -- undo --
+
+    def _undo(self, action, cancellable):
+        """Undo action's steps, last first, dropping each as it is undone; (URIs skipped as changed since,
+        whether all were undone)."""
+        run = _Run(self, cancellable, None)
+        run.total = len(action.steps)
+        skipped = []
+        retrash = []
+        try:
+            while action.steps:
+                run.check()
+                if action.steps[-1][0] == "renamed":
+                    self._undo_renames(run, action)
+                    continue
+                step = action.steps[-1]
+                try:
+                    run.attempt(step[1], lambda: self._undo_step(run, step, skipped, retrash))
+                except _Skip:
+                    pass
+                action.steps.pop()
+                run.done += 1
+        except _Stop:
+            return skipped, False
+        except GLib.Error as e:
+            if not (_is(e, Gio.IOErrorEnum.CANCELLED) or run.cancellable.is_cancelled()):
+                raise
+            return skipped, False
+        finally:
+            if action.kind == "restore" and retrash:
+                action.args = ([u for u in retrash],)
+        return skipped, True
+
+    def _undo_renames(self, run, action):
+        """The renames at the end of action, undone together so that a swap is swapped back; each step goes
+        as soon as its file has its name back."""
+        n = len(action.steps)
+        while n and action.steps[n - 1][0] == "renamed":
+            n -= 1
+        items = []
+        for step in list(action.steps[n:]):
+            _k, orig, u = step
+            f = Gio.File.new_for_uri(u)
+            try:
+                there = run.attempt(u, lambda: _info(f, run.cancellable)) is not None
+            except _Skip:
+                there = False
+            if there:
+                items.append([f, Gio.File.new_for_uri(orig), f, step])
+            else:
+                action.steps.remove(step)
+
+        def renamed(it):
+            action.steps.remove(it[3])
+            run.done += 1
+
+        def aside(it, got):         # back under a name of its own, but not the one the step had
+            i = action.steps.index(it[3])
+            it[3] = action.steps[i] = ("renamed", it[3][1], got.get_uri())
+        self._rename_items(run, items, renamed, aside)
+        del action.steps[n:]        # those left: skipped by the user
+
+    def _undo_step(self, run, step, skipped, retrash):
+        kind = step[0]
+        if kind == "placed":
+            _k, u, sig, replaced = step
+            f = Gio.File.new_for_uri(u)
+            now = _signature(f, run.cancellable)
+            if now is None:
+                return
+            if now != sig:
+                skipped.append(u)
+                return
+            if not self._discard(run, f):
+                return
+            self._bring_back(run, replaced, f)
+        elif kind == "moved":
+            _k, orig, u, replaced = step
+            f, o = Gio.File.new_for_uri(u), Gio.File.new_for_uri(orig)
+            if _info(f, run.cancellable) is None:
+                return
+            run.attempt(o.get_parent().get_uri(), lambda: self._make_parents(o.get_parent(), run.cancellable))
+            if self._item(run, f, o, True, record=False) is not None:
+                self._bring_back(run, replaced, f)
+        elif kind == "rmdir":
+            d = Gio.File.new_for_uri(step[1])
+            run.attempt(step[1], lambda: self._make_parents(d, run.cancellable))
+        elif kind == "trashed":
+            _k, orig, files_path, info_path = step
+            if files_path and os.path.lexists(files_path):
+                self._restore_one(run, Gio.File.new_for_path(files_path), orig=Gio.File.new_for_uri(orig).get_path(),
+                                  info_path=info_path)
+        elif kind == "restored":
+            f = Gio.File.new_for_uri(step[1])
+            if _info(f, run.cancellable) is None:
+                return
+            where = run.attempt(step[1], lambda: _trash(f, run.cancellable))
+            if where:
+                retrash.insert(0, Gio.File.new_for_path(where[0]).get_uri())
+        elif kind == "made":
+            _k, u, sig = step
+            f = Gio.File.new_for_uri(u)
+            now = _signature(f, run.cancellable)
+            if now is None:
+                return
+            if now != sig:
+                skipped.append(u)
+                return
+            run.attempt(u, lambda: f.delete(run.cancellable))      # empty: nothing is lost
+
+    def _discard(self, run, f):
+        """Undoing a copy: f to the Trash, or deleted if there is none and the user agrees. Whether it went."""
+        try:
+            run.attempt(f.get_uri(), lambda: self._set_aside(run, f))
+            return True
+        except _Skip:
+            return False
+
+    def _bring_back(self, run, replaced, at):
+        """What a replace sent to the Trash, back to its place."""
+        if replaced and replaced[0] == "trash" and replaced[1] and os.path.lexists(replaced[1]):
+            self._restore_one(run, Gio.File.new_for_path(replaced[1]), orig=at.get_path(), info_path=replaced[2])
