@@ -24,8 +24,9 @@ installed with Lumen as `lumen-compositor`. It reads picom's configuration
   vertex; once let go it glides back flat in a second. "sheet" is a net of
   springs held where the window was grabbed.
 
-Building it as a subproject: `add_global_*` became `add_project_*`, libconfig
-comes from the system, and three options were added: `exe_name`,
+Building it as a subproject: `add_global_*` became `add_project_*`, its
+`libconfig.wrap` (cloned and built with cmake when the system's libconfig is
+older than 1.7) moved to Lumen's `subprojects/`, and three options were added: `exe_name`,
 `install_extras` (picom-trans, picom-inspect, the .desktop files, the XDG
 autostart entry and the pkg-config file, which would clash with a picom
 package) and `ndebug`.
