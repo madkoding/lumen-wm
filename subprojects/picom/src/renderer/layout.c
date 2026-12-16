@@ -143,6 +143,31 @@ static bool layer_from_window(struct layer *out_layer, struct win *w, ivec2 size
 		double fade = 1 - most / 8.0;
 		out_layer->blur_opacity *= (float)(fade < 0 ? 0 : fade);
 	}
+	double dust = win_animatable_get(w, WIN_SCRIPT_DUST);
+	// From its very first frame, while the dust has not moved yet: drawn the usual
+	// way, from the copy, that first frame comes out empty and the window seems to
+	// blink before turning to dust
+	out_layer->dusting = dust > 0 || (w->running_animation_instance &&
+	                                  w->running_animation.output_indices[WIN_SCRIPT_DUST] >= 0);
+	if (out_layer->dusting) {
+		out_layer->dust = (struct backend_dust){
+		    .origin = out_layer->window.origin,
+		    .size = window_scaled.size,
+		    .progress = (float)(dust > 1 ? 1 : dust),
+		    .seed = win_id(w) * 2654435761U,
+		};
+		out_layer->wobbling = false;
+		// What is under it shows through as it goes; the blur behind it can't
+		// go with the specks, and its shadow goes faster than they do.
+		out_layer->is_opaque = false;
+		out_layer->blur_opacity = 0;
+		double left = 1 - dust * 2.5;
+		out_layer->shadow_opacity *= (float)(left > 0 ? left * left : 0);
+		// A new window opened over it: its dust fades out quickly
+		double seen = win_dust_left(w);
+		out_layer->opacity *= (float)seen;
+		out_layer->shadow_opacity *= (float)seen;
+	}
 	out_layer->next_rank = -1;
 	out_layer->prev_rank = -1;
 	out_layer->key = wm_ref_treeid(w->tree_ref);
@@ -150,6 +175,9 @@ static bool layer_from_window(struct layer *out_layer, struct win *w, ivec2 size
 	to_paint = true;
 
 out:
+	if (pixman_region32_not_empty(&w->damaged)) {
+		w->dust_snapshot_dirty = true;
+	}
 	pixman_region32_clear(&w->damaged);
 	return to_paint;
 }

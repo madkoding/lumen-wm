@@ -130,6 +130,16 @@ struct backend_wobble {
 	float shade[BACKEND_WOBBLE_MAX_COLS * BACKEND_WOBBLE_MAX_ROWS];
 };
 
+/// A window turning to dust and blowing away (Lumen, after the "Thanos snap"): cut
+/// into specks, which a sweep across it lets go one after another; each drifts off,
+/// shrinks and fades. `progress` goes from 0 (whole) to 1 (gone).
+struct backend_dust {
+	ivec2 origin;
+	ivec2 size;
+	float progress;
+	uint32_t seed;
+};
+
 struct backend_blit_args {
 	/// Source image, can be NULL.
 	image_handle source_image;
@@ -170,6 +180,9 @@ struct backend_blit_args {
 	const struct backend_wobble *wobble;
 	/// Light and shade what is drawn by `wobble`'s shade.
 	bool wobble_shading;
+	/// Turn what is drawn to dust, in target coordinates. NULL for none; takes
+	/// the place of `wobble`. Backends that can't ignore it.
+	const struct backend_dust *dust;
 };
 
 enum backend_image_format {

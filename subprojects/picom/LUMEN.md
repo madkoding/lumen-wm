@@ -19,6 +19,17 @@ installed with Lumen as `lumen-compositor`. It reads picom's configuration
   tells minimizing from closing; and a window already playing its "hide" or
   "close" animation plays no second "close" when it is destroyed
   (`src/wm/win.c`).
+- **`dust`**, an animation output (0 to 1): the window breaks into some 25000
+  specks that blow up and to the right, swept from its left edge
+  (`src/backend/gl/gl_common.c`, `src/renderer/layout.c`). The client takes the
+  window's contents with it before the frame goes, so the window is drawn from a
+  copy: two are kept, at least 40 ms apart, so the one used was not made after
+  the contents had gone. The window manager may say a frame is about to close
+  (`_LUMEN_CLOSING`, which Lumen sets 50 ms before asking the client): from then
+  on the copy is drawn, as a client empties its window as it goes and a frame
+  still on its way to the screen would show it empty; if the window is still
+  there 400 ms later it is drawn live again (`src/wm/win.c`, `src/event.c`). A
+  window opening where dust still blows fades that dust out in 120 ms.
 - **Frame pacing.** When a frame isn't finished by the next vblank it polls for it
   (every 0.5 ms, a few times) instead of skipping a whole refresh.
 - **`smooth-move`**, **`smooth-move-time`** (ms, default 15): a window is drawn

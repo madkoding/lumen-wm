@@ -50,8 +50,8 @@ commands_for_window_body(struct layer *layer, struct backend_command *cmd_base,
 	if (layer->options.corner_radius > 0) {
 		win_region_remove_corners(w, layer->window.origin, &cmd->opaque_region);
 	}
-	if (layer->wobbling) {
-		// Deformed, the window no longer covers its rectangle.
+	if (layer->wobbling || layer->dusting) {
+		// Deformed or turning to dust, the window no longer covers its rectangle.
 		pixman_region32_clear(&cmd->opaque_region);
 	}
 	struct shader_info *shader = NULL;
@@ -81,6 +81,7 @@ commands_for_window_body(struct layer *layer, struct backend_command *cmd_base,
 	    .max_brightness = max_brightness,
 	    .wobble = layer->wobbling ? &layer->wobble : NULL,
 	    .wobble_shading = layer->wobbling,
+	    .dust = layer->dusting ? &layer->dust : NULL,
 	};
 	region_scale(&cmd->target_mask, layer->window.origin, layer->scale);
 	region_scale(&cmd->opaque_region, layer->window.origin, layer->scale);

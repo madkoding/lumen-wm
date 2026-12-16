@@ -412,8 +412,14 @@ static bool renderer_prepare_commands(struct renderer *r, struct backend_base *b
 				}
 				cmd->blit.source_image = w->shadow_image;
 			} else if (cmd->source == BACKEND_COMMAND_SOURCE_WINDOW) {
-				assert(w->win_image);
-				cmd->blit.source_image = w->win_image;
+				if (win_drawn_from_dust_copy(w)) {
+					// Its client took the contents away: what was
+					// last drawn of it (Lumen)
+					cmd->blit.source_image = w->dust_frozen;
+				} else {
+					assert(w->win_image);
+					cmd->blit.source_image = w->win_image;
+				}
 			} else if (cmd->source == BACKEND_COMMAND_SOURCE_WINDOW_SAVED) {
 				assert(w->saved_win_image);
 				cmd->blit.source_image = w->saved_win_image;

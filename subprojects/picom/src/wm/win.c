@@ -246,6 +246,173 @@ void win_release_saved_win_image(backend_t *base, struct win *w) {
 	}
 }
 
+/// How far apart the two copies of a window turning to dust are taken, and how old
+/// the one drawn after its client has gone is at least: more than the time between
+/// the client going and picom hearing of it, while it may still copy (Lumen).
+#define DUST_SNAPSHOT_GAP_MS 40
+
+static int64_t dust_now_ms(void) {
+	struct timespec t = get_time_timespec();
+	return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+void win_release_dust_snapshot(backend_t *base, struct win *w) {
+	for (int i = 0; i < 2; i++) {
+		if (w->dust_snapshot[i]) {
+			xcb_pixmap_t pixmap = base->ops.release_image(base, w->dust_snapshot[i]);
+			w->dust_snapshot[i] = NULL;
+			if (pixmap != XCB_NONE) {
+				xcb_free_pixmap(base->c->c, pixmap);
+			}
+		}
+	}
+	w->dust_frozen = NULL;
+}
+
+/// Whether the window turns to dust when it is closed.
+static bool win_turns_to_dust(const struct win *w) {
+	auto close = &win_options(w).animations[ANIMATION_TRIGGER_CLOSE];
+	return close->script != NULL && close->output_indices[WIN_SCRIPT_DUST] >= 0;
+}
+
+/// How long the live copy goes on being copied into, when it changes all the time,
+/// before it is left alone DUST_SNAPSHOT_GAP_MS to become the safe one.
+#define DUST_LIVE_MS 200
+
+static bool win_copy_dust_snapshot(struct session *ps, struct win *w, int slot, ivec2 size) {
+	if (w->dust_snapshot[slot] == NULL || !ivec2_eq(size, w->dust_snapshot_size[slot])) {
+		if (w->dust_snapshot[slot]) {
+			xcb_pixmap_t pixmap =
+			    ps->backend_data->ops.release_image(ps->backend_data, w->dust_snapshot[slot]);
+			if (pixmap != XCB_NONE) {
+				xcb_free_pixmap(ps->c.c, pixmap);
+			}
+		}
+		w->dust_snapshot[slot] = ps->backend_data->ops.new_image(
+		    ps->backend_data, BACKEND_IMAGE_FORMAT_PIXMAP, size);
+		w->dust_snapshot_size[slot] = size;
+		if (w->dust_snapshot[slot] == NULL) {
+			return false;
+		}
+	}
+	region_t all;
+	pixman_region32_init_rect(&all, 0, 0, (uint)size.width, (uint)size.height);
+	ps->backend_data->ops.copy_area(ps->backend_data, (ivec2){}, w->dust_snapshot[slot],
+	                                w->win_image, &all);
+	pixman_region32_fini(&all);
+	return true;
+}
+
+/// How long a window asked to close may take to go before it is drawn live again,
+/// as one that asked whether to save first.
+#define CLOSING_WAIT_MS 400
+
+void win_closing(struct win *w) {
+	if (w->state != WSTATE_MAPPED || w->client_withdrew || !win_turns_to_dust(w)) {
+		return;
+	}
+	win_freeze_dust_snapshot(w);
+	if (w->dust_frozen) {
+		w->closing_ms = dust_now_ms();
+	}
+	log_debug("Window %#010x (%s) is being closed, drawn from copy %p", win_id(w),
+	          w->name, w->dust_frozen);
+}
+
+bool win_drawn_from_dust_copy(const struct win *w) {
+	return (w->client_withdrew || w->closing_ms) && w->dust_frozen;
+}
+
+void win_update_dust_snapshot(struct session *ps, struct win *w) {
+	if (w->closing_ms && !w->client_withdrew &&
+	    dust_now_ms() - w->closing_ms > CLOSING_WAIT_MS) {
+		// It did not close after all
+		w->closing_ms = 0;
+		w->dust_frozen = NULL;
+		w->dust_snapshot_dirty = true;
+	}
+	if (w->closing_ms) {
+		return;
+	}
+	if (w->state != WSTATE_MAPPED || w->client_withdrew || w->win_image == NULL ||
+	    !ps->backend_data->ops.copy_area || !ps->backend_data->ops.new_image) {
+		return;
+	}
+	if (!win_turns_to_dust(w)) {
+		win_release_dust_snapshot(ps->backend_data, w);
+		return;
+	}
+	ivec2 size = {.width = w->widthb, .height = w->heightb};
+	if (size.width <= 0 || size.height <= 0) {
+		return;
+	}
+	int live = w->dust_live;
+	bool fresh = w->dust_snapshot[live] == NULL || !ivec2_eq(size, w->dust_snapshot_size[live]);
+	if (!fresh && !w->dust_snapshot_dirty) {
+		return;
+	}
+	int64_t now = dust_now_ms();
+	if (!fresh && now - w->dust_snapshot_ms[live] >= DUST_SNAPSHOT_GAP_MS) {
+		// Unchanged long enough to be safe: keep it, copy into the other
+		live = w->dust_live = 1 - live;
+		w->dust_live_since_ms = now;
+	} else if (!fresh && now - w->dust_live_since_ms >= DUST_LIVE_MS) {
+		// Changing all the time: leave it alone a moment so it becomes safe
+		return;
+	}
+	if (fresh && w->dust_snapshot[live] == NULL) {
+		w->dust_live_since_ms = now;
+	}
+	if (win_copy_dust_snapshot(ps, w, live, size)) {
+		w->dust_snapshot_ms[live] = now;
+		w->dust_snapshot_dirty = false;
+	}
+}
+
+void win_freeze_dust_snapshot(struct win *w) {
+	int live = w->dust_live, safe = 1 - w->dust_live;
+	if (w->dust_snapshot[live] &&
+	    (dust_now_ms() - w->dust_snapshot_ms[live] >= DUST_SNAPSHOT_GAP_MS ||
+	     w->dust_snapshot[safe] == NULL)) {
+		w->dust_frozen = w->dust_snapshot[live];
+	} else {
+		w->dust_frozen = w->dust_snapshot[safe];
+	}
+}
+
+/// How long the dust of a closed window takes to fade out once a new window opens
+/// over it.
+#define DUST_CUT_MS 120
+
+/// A new window opens: the dust of windows closed where it opens, still blowing
+/// away, fades out quickly instead of going on around and behind it (Lumen).
+void win_cut_dust_under(struct session *ps, struct win *w) {
+	// Where the dust goes: the closed window's box, and up and to the right of it
+	int64_t now = dust_now_ms();
+	wm_stack_foreach(ps->wm, cursor) {
+		auto d = wm_ref_deref(cursor);
+		if (d == NULL || d == w || d->running_animation_instance == NULL ||
+		    d->running_animation_trigger != ANIMATION_TRIGGER_CLOSE ||
+		    d->running_animation.output_indices[WIN_SCRIPT_DUST] < 0 || d->dust_cut_ms) {
+			continue;
+		}
+		bool overlap = w->g.x < d->g.x + d->widthb + 500 && d->g.x < w->g.x + w->widthb &&
+		               w->g.y < d->g.y + d->heightb && d->g.y - 350 < w->g.y + w->heightb;
+		if (overlap) {
+			d->dust_cut_ms = now;
+		}
+	}
+}
+
+double win_dust_left(const struct win *w) {
+	if (!w->dust_cut_ms) {
+		return 1;
+	}
+	double left = 1 - (double)(dust_now_ms() - w->dust_cut_ms) / DUST_CUT_MS;
+	return left < 0 ? 0 : left;
+}
+
+
 void win_release_images(struct backend_base *backend, struct win *w) {
 	// We don't want to decide what we should do if the image we want to
 	// release is stale (do we clear the stale flags or not?) But if we are
@@ -256,6 +423,7 @@ void win_release_images(struct backend_base *backend, struct win *w) {
 	win_release_shadow(backend, w);
 	win_release_mask(backend, w);
 	win_release_saved_win_image(backend, w);
+	win_release_dust_snapshot(backend, w);
 }
 
 /// Returns true if the `prop` property is stale, as well as clears the stale
@@ -798,6 +966,7 @@ void unmap_win_finish(session_t *ps, struct win *w) {
 		// Only the pixmap needs to be freed and reacquired when mapping.
 		// Shadow image can be preserved.
 		win_release_pixmap(ps->backend_data, w);
+		win_release_dust_snapshot(ps->backend_data, w);
 	} else {
 		assert(!w->win_image);
 		assert(!w->shadow_image);
@@ -1780,6 +1949,7 @@ double win_animatable_get(const struct win *w, enum win_script_output output) {
 	case WIN_SCRIPT_CROP_WIDTH:
 	case WIN_SCRIPT_CROP_HEIGHT: return INFINITY;
 	case WIN_SCRIPT_SAVED_IMAGE_BLEND: return 0;
+	case WIN_SCRIPT_DUST: return 0;
 	default: unreachable();
 	}
 	unreachable();
@@ -1904,7 +2074,10 @@ bool win_process_animation_and_state_change(struct session *ps, struct win *w, d
 			}
 			break;
 		case WSTATE_PAIR(WSTATE_MAPPED, WSTATE_UNMAPPED):
-			trigger = ANIMATION_TRIGGER_HIDE;
+			// Lumen: a window manager takes the frame away once its client
+			// has gone; that is closing the window, not hiding it
+			trigger = w->client_withdrew ? ANIMATION_TRIGGER_CLOSE
+			                             : ANIMATION_TRIGGER_HIDE;
 			break;
 		default:
 			log_error("Impossible state transition from %d to %d", old_state,
@@ -1951,6 +2124,10 @@ bool win_process_animation_and_state_change(struct session *ps, struct win *w, d
 
 	log_debug("Starting animation %s for window %#010x (%s)",
 	          animation_trigger_names[trigger], win_id(w), w->name);
+
+	if (trigger == ANIMATION_TRIGGER_OPEN) {
+		win_cut_dust_under(ps, w);
+	}
 
 	if (win_check_flags_any(w, WIN_FLAGS_PIXMAP_STALE)) {
 		// Grab the old pixmap, animations might need it
@@ -2154,6 +2331,11 @@ void win_map_start(struct session *ps, struct win *w) {
 	if (w->a._class == XCB_WINDOW_CLASS_INPUT_ONLY) {
 		return;
 	}
+
+	w->client_withdrew = false;
+	w->dust_snapshot_dirty = true;
+	w->dust_cut_ms = 0;
+	w->closing_ms = 0;
 
 	log_debug("Mapping (%#010x \"%s\"), old state %d", win_id(w), w->name, w->state);
 

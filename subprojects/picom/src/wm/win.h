@@ -319,6 +319,31 @@ struct win {
 	struct win_script running_animation;
 	/// What started the running animation (Lumen)
 	enum animation_trigger running_animation_trigger;
+	/// Its client went away (unmapped or destroyed itself) while this window was
+	/// mapped: when this one is unmapped next, the window is being closed, not
+	/// minimized or left on another desktop (Lumen)
+	bool client_withdrew;
+	/// Copies of what was drawn of it, for windows that turn to dust when closed:
+	/// their client may take the contents away before the frame goes, and the
+	/// last copy may have been made after it had. One, "live", is copied into
+	/// whenever it changes; once it has gone DUST_SNAPSHOT_GAP_MS unchanged it is
+	/// "safe" and the other becomes the live one (Lumen)
+	image_handle dust_snapshot[2];
+	ivec2 dust_snapshot_size[2];
+	/// When each was last copied into, and when the live one became live
+	int64_t dust_snapshot_ms[2];
+	int64_t dust_live_since_ms;
+	int dust_live;
+	bool dust_snapshot_dirty;
+	/// The copy drawn once its client has gone, NULL before
+	image_handle dust_frozen;
+	/// When a new window opened over its dust, which then fades out quickly; 0
+	/// for never (Lumen)
+	int64_t dust_cut_ms;
+	/// When the window manager said it is about to ask its client to close: from
+	/// then on it is drawn from the copy, as the client may empty it before it
+	/// goes; 0 if not, or if it did not close after all (Lumen)
+	int64_t closing_ms;
 
 	/// Number of times each animation trigger is blocked
 	unsigned int animation_block[ANIMATION_TRIGGER_COUNT];
@@ -369,6 +394,7 @@ static const struct script_output_info win_script_outputs[] = {
     [WIN_SCRIPT_CROP_WIDTH] = {"crop-width"},
     [WIN_SCRIPT_CROP_HEIGHT] = {"crop-height"},
     [WIN_SCRIPT_SAVED_IMAGE_BLEND] = {"saved-image-blend"},
+    [WIN_SCRIPT_DUST] = {"dust"},
     [NUM_OF_WIN_SCRIPT_OUTPUTS] = {NULL},
 };
 
@@ -478,6 +504,19 @@ void win_release_saved_win_image(backend_t *base, struct win *w);
 /// Release images bound with a window, set the *_NONE flags on the window. Only to be
 /// used when de-initializing the backend outside of win.c
 void win_release_images(struct backend_base *backend, struct win *w);
+void win_release_dust_snapshot(struct backend_base *backend, struct win *w);
+/// Copy what was drawn of a window turning to dust when closed (Lumen); after a frame.
+void win_update_dust_snapshot(struct session *ps, struct win *w);
+/// Its client has gone: pick the copy to draw from now on (Lumen).
+void win_freeze_dust_snapshot(struct win *w);
+/// The window manager is about to ask its client to close (Lumen).
+void win_closing(struct win *w);
+/// Whether it is drawn from the dust copy instead of its own contents (Lumen).
+bool win_drawn_from_dust_copy(const struct win *w);
+/// A new window opens: quickly fade out the dust of windows closed where it is.
+void win_cut_dust_under(struct session *ps, struct win *w);
+/// How much of its dust is still to be seen: 1, or less once a window opened over it.
+double win_dust_left(const struct win *w);
 winmode_t attr_pure win_calc_mode_raw(const struct win *w);
 // TODO(yshui) `win_calc_mode` is only used by legacy backends
 winmode_t attr_pure win_calc_mode(const struct win *w);

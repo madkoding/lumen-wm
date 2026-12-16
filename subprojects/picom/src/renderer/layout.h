@@ -60,6 +60,9 @@ struct layer {
 	/// Whether the window is wobbling, and how it is deformed if so.
 	bool wobbling;
 	struct backend_wobble wobble;
+	/// Whether the window is turning to dust, and how far (Lumen).
+	bool dusting;
+	struct backend_dust dust;
 
 	// TODO(yshui) make opaqueness/blur finer grained maybe? to support
 	// things like blur-background-frame

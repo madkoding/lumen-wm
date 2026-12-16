@@ -197,8 +197,13 @@ const char blit_shader_glsl[] = GLSL(330,
 	void main() {
 		vec4 c = window_shader() * mask_factor();
 		// Light and shade of a deformed (cloth) window; premultiplied, so a
-		// highlight can't outshine the alpha.
-		c.rgb = min(c.rgb * shade, vec3(c.a));
+		// highlight can't outshine the alpha. Below zero: a speck of a window
+		// turning to dust, fading (all of it, premultiplied) by -shade.
+		if (shade < 0.0) {
+			c *= -shade;
+		} else {
+			c.rgb = min(c.rgb * shade, vec3(c.a));
+		}
 		gl_FragColor = c;
 	}
 );
