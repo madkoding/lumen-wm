@@ -47,6 +47,13 @@ def picom_is_new_enough():
     return bool(found) and int(found.group(1)) >= 12
 
 
+def compositor_program():
+    """Lumen's own compositor, else a picom new enough, else None."""
+    if shutil.which("lumen-compositor"):
+        return "lumen-compositor"
+    return "picom" if picom_is_new_enough() else None
+
+
 def has_icon_theme(name):
     home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
     dirs = [home] + (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
@@ -86,15 +93,20 @@ def write(name, text):
 
 
 def autostart(compositor, start_menu):
-    """The example's commands whose program is here, each with its comment."""
+    """The example's commands whose program is here, each with its comment;
+    `compositor` is the compositor's program, or None."""
     kept = ["# What Lumen starts with the session. Written by lumen-setup.\n"]
     for block in read(SHARE + "/autostart").split("\n\n")[1:]:
         lines = [l for l in block.strip().split("\n") if l and not l.startswith("#")]
         if not lines:
             continue
         program = lines[0].split()[0]
-        if not shutil.which(program) or (program == "picom" and not compositor) \
-                or (program in ("lumen-start", "xcape") and not start_menu):
+        if program == "lumen-compositor":
+            if not compositor:
+                continue
+            # a picom of the system's, when Lumen's own isn't installed
+            block = block.replace("lumen-compositor -b", compositor + " -b")
+        elif not shutil.which(program) or (program in ("lumen-start", "xcape") and not start_menu):
             continue
         kept.append(block.strip() + "\n")
     return "\n".join(kept)
@@ -160,7 +172,8 @@ def main():
         sys.exit("lumen-setup: you already have a configuration, nothing was changed:\n  %s\n"
                  "lumen-setup --force replaces it and keeps a copy of each file." % "\n  ".join(there))
 
-    compositor = picom_is_new_enough()
+    program = compositor_program()
+    compositor = program is not None
     start_menu = bool(shutil.which("lumen-start")) and importlib.util.find_spec("gi") is not None
 
     print("Lumen was set up:")
@@ -170,7 +183,7 @@ def main():
     # the settings' own safety copy, of a file that was never the user's
     if os.path.exists(path + ".antes-ajustes"):
         os.remove(path + ".antes-ajustes")
-    write("lumen/autostart", autostart(compositor, start_menu))
+    write("lumen/autostart", autostart(program, start_menu))
     write("lumen/menu.xml", menu())
     if compositor:
         if os.path.exists(CONF + "/picom/picom.conf") and not args:
@@ -178,8 +191,10 @@ def main():
         else:
             write("picom/picom.conf", read(SHARE + "/picom.conf"))
 
-    missing = [package for program, package in PACKAGES if not shutil.which(program)]
-    if shutil.which("picom") and not compositor:
+    missing = [package for command, package in PACKAGES if not shutil.which(command)]
+    if program == "lumen-compositor":
+        missing = [p for p in missing if p != "picom"]
+    elif shutil.which("picom") and not compositor:
         print("\nThis picom is older than 12: no blur, shadows or round corners.")
         missing = [p for p in missing if p != "picom"]
     if not has_icon_theme(ICONS[0]):

@@ -4,9 +4,15 @@
 # The wallpaper lumen-wallpaper set
 nitrogen --restore &
 
-# Shadows, rounded windows and blur (see picom.conf beside this file). The
+# NVIDIA, with monitors of different refresh rates: the driver flips them all
+# at the pace of the first one; without flipping, the compositor keeps pace with
+# the fastest
+#nvidia-settings -a AllowFlipping=0 >/dev/null 2>&1
+
+# Shadows, rounded windows and blur (see picom.conf beside this file):
+# lumen-compositor is picom with Lumen's changes, picom 12 or later does too. The
 # shelf looks for a compositor when it is made, so Lumen is told once there is one
-picom -b && lumen-wm --reconfigure
+lumen-compositor -b && lumen-wm --reconfigure
 
 # Themes, fonts, keyboard, mouse and displays
 xfsettingsd &

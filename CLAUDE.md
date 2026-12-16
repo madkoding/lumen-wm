@@ -11,6 +11,8 @@
   credit in the README when touching branding.
 - X11 and Wayland: the core is moving behind `openbox/backend.h` (plan and steps in `docs/design/backends.md`).
   Don't add new Xlib calls to core files; put them in the X11 backend.
+- `subprojects/picom` is picom 12.5 with Lumen's changes, built as `lumen-compositor` (`subprojects/picom/LUMEN.md` says
+  what changed; keep it up to date). `tools/lumen-smoothmouse` is the pointer's stabilizer, a system service.
 - Commits and pull request titles are semantic (`feat(shelf): …`, `fix(menu): …`, `docs: …`).
 
 ## Checks
@@ -29,6 +31,7 @@
   (`SHOTS=dir` keeps a picture of each page).
 - The start menu, the wallpaper and the player's script, in `desktop/`: `tests/desktop/run.sh $PREFIX`.
 - The first setup (`desktop/lumen-setup.py.in`): `tests/setup/run.sh $PREFIX`.
+- The pointer's stabilizer: `tests/smoothmouse/run.sh $PREFIX` (as root: it makes test mice through uinput).
 - The pictures of the README: `tools/readme-shots.sh $PREFIX` (a made-up desktop on Xvfb; `ONLY="hero snap"` shoots some).
 - Snap layouts and the gap around maximised windows (`openbox/snap.c`): `tests/snap/run.sh $PREFIX` (the zones alone:
   `meson test -C build`).

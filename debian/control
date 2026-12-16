@@ -2,12 +2,12 @@ Source: lumen-wm
 Section: x11
 Priority: optional
 Maintainer: Dana Jansens <danakj@orodu.net>
-Build-Depends: debhelper (>= 12), coreutils, sed, gcc, meson, ninja-build, gettext, pkg-config, libcairo2-dev, libxrandr-dev, libsm-dev, libxau-dev, libpango1.0-dev, libglib2.0-dev, libxml2-dev, libxcursor-dev, libstartup-notification0-dev, xlibs-dev, libxinerama-dev, libxft2-dev
+Build-Depends: debhelper (>= 12), coreutils, sed, gcc, meson, ninja-build, gettext, pkg-config, libcairo2-dev, libxrandr-dev, libsm-dev, libxau-dev, libpango1.0-dev, libglib2.0-dev, libxml2-dev, libxcursor-dev, libstartup-notification0-dev, xlibs-dev, libxinerama-dev, libxft2-dev, libev-dev, libconfig-dev, libepoxy-dev, libpcre2-dev, uthash-dev, libdbus-1-dev, libx11-xcb-dev, libxcb-composite0-dev, libxcb-damage0-dev, libxcb-glx0-dev, libxcb-image0-dev, libxcb-present-dev, libxcb-randr0-dev, libxcb-render0-dev, libxcb-render-util0-dev, libxcb-shape0-dev, libxcb-sync-dev, libxcb-util-dev, libxcb-xfixes0-dev, libpixman-1-dev
 Standards-Version: 3.7.2
 
 Package: lumen-wm
 Architecture: i386
-Depends: libc6, libglib2.0-0, libxcursor1, libx11-6, libpango1.0-0, libice6, libsm6, libxext6, libxinerama1, libxml2, libstartup-notification0, libxft2
+Depends: libc6, libglib2.0-0, libxcursor1, libx11-6, libpango1.0-0, libice6, libsm6, libxext6, libxinerama1, libxml2, libstartup-notification0, libxft2, ${shlibs:Depends}
 Recommends: obconf, ttf-bitstream-vera
 Suggests: menu, x-display-manager, ksmserver | gnome-session, kdm | gdm
 Conflicts: menu (<< 2.1.12), openbox

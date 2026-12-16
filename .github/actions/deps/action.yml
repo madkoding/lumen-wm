@@ -41,7 +41,12 @@ runs:
             libxcursor-dev libxrandr-dev libxinerama-dev libxkbcommon-dev \
             libimlib2-dev libsm-dev libice-dev libxtst-dev \
             libwlroots-dev libwayland-dev wayland-protocols libpixman-1-dev \
-            libdrm-dev libxcb1-dev libxcb-icccm4-dev libxcb-ewmh-dev"
+            libdrm-dev libxcb1-dev libxcb-icccm4-dev libxcb-ewmh-dev \
+            libev-dev libconfig-dev libepoxy-dev libpcre2-dev uthash-dev \
+            libdbus-1-dev libx11-xcb-dev libxcb-composite0-dev libxcb-damage0-dev \
+            libxcb-glx0-dev libxcb-image0-dev libxcb-present-dev libxcb-randr0-dev \
+            libxcb-render0-dev libxcb-render-util0-dev libxcb-shape0-dev \
+            libxcb-sync-dev libxcb-util-dev libxcb-xfixes0-dev cmake"
         fi
         apt="sudo -E apt-get -o Acquire::Retries=3"
         mkdir -p ~/apt-debs
