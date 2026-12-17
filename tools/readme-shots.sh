@@ -8,7 +8,7 @@
 # PREFIX is where Lumen is installed (default /usr/local); OUTDIR defaults to
 # docs/screenshots. ONLY="hero start" shoots just those. Needs Xvfb, picom,
 # hsetroot, xdotool, wmctrl, ImageMagick, dbus-run-session, notify-send,
-# xfce4-terminal, thunar, mousepad and python3-gi.
+# xfce4-terminal, mousepad and python3-gi.
 set -u
 if [ -z "${SHOTS_BUS:-}" ]; then
     # a bus that starts nothing by itself: no other notification daemon
@@ -32,7 +32,7 @@ fi
 PREFIX=${1:-/usr/local}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${2:-$ROOT/docs/screenshots}
-ONLY=${ONLY:-hero start previews snap notify menus maximized settings}
+ONLY=${ONLY:-hero start previews snap notify menus maximized settings files dust curtain}
 WORK=$(mktemp -d)
 # the home of the made-up user; its short path is what the file manager shows
 DEMO=${SHOTS_HOME:-/tmp/lumen}
@@ -157,11 +157,11 @@ place() {   # NAME-PATTERN X Y W H
 open_apps() {
     setsid -f xfce4-terminal --disable-server --hide-menubar --hide-scrollbar --title Terminal \
         --geometry=84x22 -x bash --rcfile "$WORK/bashrc" -i >/dev/null 2>&1
-    setsid -f thunar "$HOME" >/dev/null 2>&1
+    setsid -f lumen-files --new-window "$HOME" >/dev/null 2>&1
     setsid -f mousepad "$HOME/Projects/lumen/rc.xml" >/dev/null 2>&1
-    wait_for win Terminal; wait_for win Thunar; wait_for win rc.xml; sleep 1
+    wait_for win Terminal; wait_for win '^Home$'; wait_for win rc.xml; sleep 1
     place Terminal 90 90 900 540
-    place Thunar 1040 130 800 520
+    place '^Home$' 1040 130 800 520
     place rc.xml 430 330 800 480
     sleep 0.5
 }
@@ -288,6 +288,56 @@ want notify && {
     notify-send -a Backup --hint=string:image-path:"$WORK/icon1.png" "Backup finished" "12.4 GB copied to the external drive"; sleep 0.4
     notify-send -a Weather --hint=string:image-path:"$WORK/icon2.png" "Rain at 6 pm" "Take an umbrella with you"; sleep 1.8
     shot notifications "900x460+$((W - 1110))+$((H - 460))"
+}
+
+# the scene's windows out of the way, and back
+scene_away() { scene=$(for n in Terminal '^Home$' rc.xml; do win "$n"; done)
+               for id in $scene; do xdotool windowminimize "$id"; done; sleep 1; }
+scene_back() { for id in $scene; do wmctrl -i -a "$id"; done; sleep 1; focus rc.xml; }
+# a file manager window of its own, placed at X Y W H; prints its id
+own_files() {
+    setsid -f lumen-files --new-window "$HOME" >/dev/null 2>&1
+    wait_for win '^Home$' >/dev/null; sleep 2
+    local id; id=$(win '^Home$')
+    wmctrl -i -r "$id" -e "0,$1,$2,$3,$4"; wmctrl -i -a "$id"
+    xdotool mousemove 960 1070; sleep 1.5
+    echo "$id"
+}
+
+want files && {
+    echo files
+    scene_away
+    id=$(own_files 360 140 1200 700)
+    shot files "1300x800+310+90"
+    wmctrl -i -c "$id"; sleep 2.5
+    scene_back
+}
+
+# the file manager, closed: the picture is taken as it blows away
+want dust && {
+    echo dust
+    scene_away
+    id=$(own_files 460 170 1000 560)
+    wmctrl -i -c "$id"; sleep "${DUST_AT:-0.6}"
+    shot dust "1500x800+300+40"
+    sleep 2
+    scene_back
+}
+
+# the editor dragged by its title bar, with the curtain turned on
+want curtain && {
+    echo curtain
+    conf=$XDG_CONFIG_HOME/picom/picom.conf
+    # the compositor reads its configuration again when it changes
+    sed -i 's/^wobbly-windows = false;/wobbly-windows = true;/' "$conf"; sleep 2
+    focus rc.xml
+    xdotool mousemove 800 341; sleep 0.3
+    xdotool mousedown 1
+    for x in 760 700 620 540 460 400; do xdotool mousemove "$x" 361; sleep 0.04; done
+    sleep "${CURTAIN_AT:-0.08}"
+    shot curtain "1300x760+0+180"
+    xdotool mouseup 1; sleep 1.5
+    sed -i 's/^wobbly-windows = true;/wobbly-windows = false;/' "$conf"
 }
 
 echo done
