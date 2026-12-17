@@ -32,8 +32,8 @@
 - The start menu, the wallpaper and the player's script, in `desktop/`: `tests/desktop/run.sh $PREFIX`.
 - The programs that replace XFCE's, each on Xvfb: `tests/settingsd/run.sh $PREFIX` (needs `xset`), `tests/power/run.sh $PREFIX`,
   `tests/terminal/run.sh $PREFIX` (needs `gir1.2-vte-2.91`), `tests/shot/run.sh $PREFIX` (needs `xclip`, `xterm`),
-  `tests/tasks/run.sh $PREFIX`, `tests/edit/run.sh $PREFIX` (needs `gir1.2-gtksource-4`), `tests/thumbd/run.sh $PREFIX`. They are not in CI, like the
-  file manager's (`tests/files/run.sh $PREFIX`).
+  `tests/tasks/run.sh $PREFIX`, `tests/edit/run.sh $PREFIX` (needs `gir1.2-gtksource-4`), `tests/thumbd/run.sh $PREFIX`. CI runs all of them but `edit`
+  (Ctrl+S through xdotool is flaky); the file manager's (`tests/files/run.sh $PREFIX`) is not in CI.
 - The first setup (`desktop/lumen-setup.py.in`): `tests/setup/run.sh $PREFIX`.
 - The pointer's stabilizer: `tests/smoothmouse/run.sh $PREFIX` (as root: it makes test mice through uinput).
 - The pictures of the README: `tools/readme-shots.sh $PREFIX` (a made-up desktop on Xvfb; `ONLY="hero snap"` shoots some).
