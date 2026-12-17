@@ -567,7 +567,7 @@ void client_unmanage_all(void)
 void client_unmanage(ObClient *self)
 {
     GSList *it;
-    gulong ignore_start;
+    gulong ignore_start = 0;
 
     ob_debug("Unmanaging window: 0x%x plate 0x%x (%s) (%s)",
              self->window, self->frame->window,
@@ -2177,7 +2177,7 @@ static void client_get_session_ids(ObClient *self)
 
 const gchar *client_type_to_string(ObClient *self)
 {
-    const gchar *type;
+    const gchar *type = "normal";
 
     switch (self->type) {
     case OB_CLIENT_TYPE_NORMAL:
@@ -2929,7 +2929,7 @@ void client_configure(ObClient *self, gint x, gint y, gint w, gint h,
 
     /* adjust the frame */
     if (fmoved || fresized) {
-        gulong ignore_start;
+        gulong ignore_start = 0;
         if (!user)
             ignore_start = event_start_ignore_all_enters();
 

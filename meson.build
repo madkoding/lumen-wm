@@ -2,7 +2,7 @@ project('lumen-wm', 'c',
   version: '3.7',
   license: 'GPL-2.0-or-later',
   meson_version: '>= 0.62',
-  default_options: ['buildtype=debugoptimized', 'warning_level=0'])
+  default_options: ['buildtype=debugoptimized', 'warning_level=2'])
 
 # obrender (RR_) and obt (OBT_) keep their own versions for their .so files:
 # bump micro and interface/binary age as libtool's -version-info expects.
@@ -185,6 +185,14 @@ if use_wayland
   endif
 endif
 add_project_arguments(defs, language: 'c')
+
+# warning_level=2 is on for the core. These stay off: callbacks take
+# parameters they do not use, `{0}`-style initializers are fine, and the
+# deprecated GLib/rsvg calls need newer minimums than we support (g_memdup2
+# is GLib 2.68).
+add_project_arguments(cc.get_supported_arguments(
+  '-Wno-unused-parameter', '-Wno-missing-field-initializers',
+  '-Wno-deprecated-declarations'), language: 'c')
 
 paths = [
   '-DLOCALEDIR="@0@"'.format(localedir),

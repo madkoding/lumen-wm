@@ -115,7 +115,7 @@ static void client_menu_execute(ObMenuEntry *e, ObMenuFrame *f,
                                 ObClient *c, guint state, gpointer data)
 {
     gint x, y;
-    gulong ignore_start;
+    gulong ignore_start = 0;
 
     if (!c)
         return;
@@ -213,7 +213,7 @@ static gboolean layer_menu_update(ObMenuFrame *frame, gpointer data)
 static void layer_menu_execute(ObMenuEntry *e, ObMenuFrame *f,
                                ObClient *c, guint state, gpointer data)
 {
-    gulong ignore_start;
+    gulong ignore_start = 0;
 
     g_assert(c);
 
