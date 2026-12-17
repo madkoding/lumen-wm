@@ -29,7 +29,8 @@ def N_(s):
 HOME = os.path.expanduser("~")
 CONF = os.environ.get("XDG_CONFIG_HOME", HOME + "/.config")
 STATE = os.environ.get("XDG_STATE_HOME", HOME + "/.local/state") + "/lumen-start.json"
-COLS, MARGIN, WIDTH, HEIGHT = 5, 22, 740, 620
+COLS, WIDTH, HEIGHT = 5, 740, 620
+PAGE_MS, LAUNCH_MS = 240, 170       # how long a page takes to come in, and a launched application to leap
 CATS = [(N_("Games"), "applications-games", {"Game"}),
         (N_("Internet"), "applications-internet", {"Network"}),
         (N_("Multimedia"), "applications-multimedia", {"AudioVideo", "Audio", "Video"}),
@@ -70,32 +71,54 @@ def plain(s):
 
 CSS = """
 window.start { background: transparent; }
-.start .box { background: %(bg)s; color: %(fg)s; border: 1px solid %(border)s; border-radius: 16px;
-  box-shadow: 0 8px 20px rgba(0,0,0,.45); margin: 22px; }
-.start label { color: %(fg)s; text-shadow: none; }
+.start .box { background: %(bg)s; color: %(fg)s; border: 1px solid %(border)s; }
+window.start.translucent .box { background: alpha(%(bg)s,.75); border-radius: 16px; }
+.start label { color: %(fg)s; text-shadow: none; transition: color 180ms ease; }
 .start entry { background: alpha(%(fg)s,.07); color: %(fg)s; caret-color: %(accent)s; border: 1px solid transparent;
-  border-radius: 12px; padding: 9px 12px; font-size: 115%%; box-shadow: none; }
-.start entry:focus { border-color: %(accent)s; }
+  border-radius: 12px; padding: 9px 12px; font-size: 115%%; box-shadow: none;
+  transition: background-color 220ms ease, border-color 220ms ease, box-shadow 220ms ease; }
+.start entry:focus { border-color: %(accent)s; box-shadow: 0 0 0 3px alpha(%(accent)s,.18); }
+.start entry:hover { background: alpha(%(fg)s,.1); }
 .start entry image { color: alpha(%(fg)s,.6); }
 .start entry selection { background: %(accent)s; color: %(on)s; }
 .start button { background: none; border: none; box-shadow: none; color: %(fg)s; border-radius: 10px; padding: 7px 10px;
-  -gtk-icon-shadow: none; outline: none; }
+  -gtk-icon-shadow: none; outline: none;
+  transition: background-color 180ms ease, color 180ms ease, padding 200ms cubic-bezier(.2,.8,.2,1); }
 .start button:hover { background: alpha(%(fg)s,.09); }
-.start button.on, .start button.ask { background: %(accent)s; }
+.start button:active { background: alpha(%(fg)s,.18); }
+.start .side button:hover { padding-left: 16px; padding-right: 4px; }
+.start .side button.on, .start .side button.on:hover, .start button.ask { background: %(accent)s; }
 .start button.on label, .start button.ask label, .start button.on image, .start button.ask image { color: %(on)s; }
+/* icons grow under the pointer or the selection, and give way when pressed */
+.start image { transition: -gtk-icon-transform 240ms cubic-bezier(.2,.9,.3,1.4), color 180ms ease; }
+.start button:hover image { -gtk-icon-transform: scale(1.2); }
+.start button:active image { -gtk-icon-transform: scale(.88); }
+.start flowboxchild:hover image, .start flowboxchild:selected image { -gtk-icon-transform: scale(1.16); }
+.start row:hover image, .start row:selected image { -gtk-icon-transform: scale(1.14); }
+.start flowboxchild:active image, .start row:active image { -gtk-icon-transform: scale(.9); }
+.start .pre image { -gtk-icon-transform: scale(.55); }
+.start .launching image, .start flowboxchild.launching:selected image { -gtk-icon-transform: scale(1.6); }
 .start .head { font-weight: bold; opacity: .6; padding: 2px 8px; }
 .start .hint { opacity: .5; }
 .start .dim { opacity: .6; font-size: 90%%; }
 .start .foot { border-top: 1px solid alpha(%(fg)s,.1); padding: 8px 12px; }
-.start scrolledwindow, .start viewport, .start flowbox, .start list { background: none; border: none; }
+.start scrolledwindow, .start viewport, .start flowbox, .start list, .start stack { background: none; border: none; }
 .start scrollbar { background: none; border: none; }
-.start scrollbar slider { background: alpha(%(fg)s,.3); min-width: 5px; border: none; }
-.start flowboxchild, .start row { background: none; border-radius: 12px; padding: 8px 4px; outline: none; }
+.start scrollbar slider { background: alpha(%(fg)s,.3); min-width: 5px; border: none;
+  transition: background-color 200ms ease, min-width 200ms ease; }
+.start scrollbar slider:hover { background: alpha(%(fg)s,.5); min-width: 8px; }
+.start flowboxchild, .start row { background: none; border-radius: 12px; padding: 8px 4px; outline: none;
+  transition: background-color 180ms ease, padding 200ms cubic-bezier(.2,.8,.2,1); }
 .start row { padding: 7px 12px; }
+.start row:hover { padding-left: 18px; padding-right: 6px; }
 .start flowboxchild:hover, .start row:hover { background: alpha(%(fg)s,.09); }
 .start flowboxchild:selected, .start row:selected { background: %(accent)s; }
 .start flowboxchild:selected label, .start row:selected label { color: %(on)s; }
 """
+
+
+def ease(t):
+    return 1 - (1 - t) ** 3
 
 
 class Item:
@@ -131,6 +154,73 @@ class Start(Gtk.Application):
         self.win = None
         self.place = None
         self.opened = 0
+        self.tweens = {}            # name -> the timer running that animation
+        self.scroll, self.leaving, self.view = None, False, "Home"
+
+    # ---- animations
+
+    def animated(self):
+        return Gtk.Settings.get_default().get_property("gtk-enable-animations")
+
+    def tween(self, name, ms, step, done=None):
+        """step(milliseconds gone) until ms; one of each name at a time."""
+        if name in self.tweens:
+            GLib.source_remove(self.tweens.pop(name))
+        if not self.animated():
+            step(ms)
+            if done:
+                done()
+            return
+        began = GLib.get_monotonic_time()
+
+        def tick():
+            gone = (GLib.get_monotonic_time() - began) / 1000
+            step(min(gone, ms))
+            if gone < ms:
+                return True
+            del self.tweens[name]
+            if done:
+                done()
+            return False
+        step(0)
+        self.tweens[name] = GLib.timeout_add(15, tick)
+
+    def cascade(self, name, widgets, each=16, ms=200):
+        """Bring widgets in one after another: they fade in, and their icons grow to size."""
+        if not widgets:
+            return
+        live = list(widgets)
+        for w in live:
+            if self.animated():
+                w.get_style_context().add_class("pre")
+        delay = {w: min(i, 30) * each for i, w in enumerate(live)}
+
+        def step(gone):
+            for w in live:
+                if w.get_parent() is None:      # its page went by
+                    continue
+                t = (gone - delay[w]) / ms
+                w.set_opacity(ease(max(0.0, min(t, 1.0))))
+                if t > 0:
+                    w.get_style_context().remove_class("pre")
+        self.tween(name, ms + max(delay.values()), step)
+
+    def scroll_to(self, adj, value):
+        value = max(adj.get_lower(), min(value, adj.get_upper() - adj.get_page_size()))
+        start, self.scroll_goal = adj.get_value(), value
+        self.tween("scroll", 180, lambda gone: adj.set_value(start + (value - start) * ease(gone / 180)))
+
+    def wheel(self, scroll, ev):
+        adj = scroll.get_vadjustment()
+        ok, _dx, dy = ev.get_scroll_deltas()
+        if not ok:
+            dy = {Gdk.ScrollDirection.UP: -1, Gdk.ScrollDirection.DOWN: 1}.get(ev.direction, 0)
+        if abs(dy) < 1:         # a touchpad is smooth already
+            adj.set_value(adj.get_value() + dy * 60)
+        else:                   # a wheel's notches are glided through, each from where the last was going
+            at = self.scroll_goal if "scroll" in self.tweens else adj.get_value()
+            self.scroll_to(adj, at + dy * 90)
+        return True
 
     # ---- state
 
@@ -158,8 +248,10 @@ class Start(Gtk.Application):
                 self.apps[info.get_id()] = Item(info)
         if self.state["fixed"] is None:
             self.state["fixed"] = self.usual()
-        if self.win and self.win.get_visible():
-            self.show_view()
+        if self.win:
+            self.build_side()
+            if self.win.get_visible():
+                self.show_view()
 
     def usual(self):
         ids = []
@@ -209,6 +301,13 @@ class Start(Gtk.Application):
         visual = w.get_screen().get_rgba_visual()
         if visual:
             w.set_visual(visual)
+        screen = w.get_screen()
+
+        def composited(*__):
+            ctx = w.get_style_context()
+            (ctx.add_class if screen.is_composited() and visual else ctx.remove_class)("translucent")
+        screen.connect("composited-changed", composited)
+        composited()
         w.set_app_paintable(True)
         w.get_style_context().add_class("start")
         w.connect("key-press-event", self.key)
@@ -218,7 +317,6 @@ class Start(Gtk.Application):
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         box.get_style_context().add_class("box")
-        # the window is larger than the box, for its shadow: only outside it closes
         self.frame = Gtk.EventBox(visible_window=False)
         self.frame.add(box)
         box.set_size_request(WIDTH, HEIGHT)
@@ -239,14 +337,16 @@ class Start(Gtk.Application):
 
         mid = Gtk.Box(spacing=6, margin_start=10, margin_end=10)
         self.side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.side.get_style_context().add_class("side")
         self.side.set_size_request(150, -1)
         mid.pack_start(self.side, False, False, 0)
-        self.scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        mid.pack_start(self.scroll, True, True, 0)
+        self.pages = Gtk.Stack(transition_duration=PAGE_MS)       # each page scrolls on its own
+        mid.pack_start(self.pages, True, True, 0)
         box.pack_start(mid, True, True, 0)
 
         foot = Gtk.Box(spacing=4)
         foot.get_style_context().add_class("foot")
+        self.foot = foot
         try:
             face = next(p for p in (HOME + "/.face", "/var/lib/AccountsService/icons/" +
                                     GLib.get_user_name()) if os.path.isfile(p))
@@ -260,14 +360,15 @@ class Start(Gtk.Application):
         for label, icon, cmd, sure in reversed(SESSION):
             foot.pack_end(self.session_button(label, icon, cmd, sure), False, False, 0)
         box.pack_end(foot, False, False, 0)
-        self.view = "Home"
         self.frame.show_all()
+        self.side_buttons = {}
 
     def session_button(self, label, icon, cmd, sure):
         b = Gtk.Button(tooltip_text=_(label))
-        row = Gtk.Box(spacing=6)
+        row = Gtk.Box()
         row.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON), False, False, 0)
-        text = Gtk.Label(label=_("%s?") % _(label), no_show_all=True)
+        text = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_RIGHT, transition_duration=220)
+        text.add(Gtk.Label(label=_("%s?") % _(label), margin_start=6))
         row.pack_start(text, False, False, 0)
         b.add(row)
 
@@ -276,7 +377,7 @@ class Start(Gtk.Application):
                 self.unask()
                 self.ask, self.ask_text = b, text
                 b.get_style_context().add_class("ask")
-                text.show()
+                text.set_reveal_child(True)
                 return
             self.close()
             self.run(cmd)
@@ -286,26 +387,28 @@ class Start(Gtk.Application):
     def unask(self):
         if self.ask:
             self.ask.get_style_context().remove_class("ask")
-            self.ask_text.hide()
+            self.ask_text.set_reveal_child(False)
             self.ask = None
 
     def open(self):
         self.css.load_from_data((CSS % theme()).encode())
         self.view = "Home"
+        self.leaving = False
         self.entry.set_text("")
         self.unask()
-        self.show_view()
+        self.show_view("none", cascade=True)
+        self.cascade("side", self.side.get_children() + self.foot.get_children(), each=22)
         disp = Gdk.Display.get_default()
         mon = disp.get_primary_monitor() or disp.get_monitor(0)
         g = mon.get_geometry()
-        __, size = self.win.get_preferred_size()     # with the margin of its shadow
+        __, size = self.win.get_preferred_size()
         w, h = size.width, size.height
         if self.place:
-            x, y = self.place[0] - MARGIN, self.place[1] + MARGIN - h
+            x, y = self.place[0], self.place[1] - h
         else:
-            x, y = g.x + (g.width - w) // 2, g.y + g.height - 90 - h + MARGIN
-        x = max(g.x - MARGIN, min(x, g.x + g.width - w + MARGIN))
-        y = max(g.y - MARGIN, y)
+            x, y = g.x + (g.width - w) // 2, g.y + g.height - 90 - h
+        x = max(g.x, min(x, g.x + g.width - w))
+        y = max(g.y, y)
         self.win.move(x, y)
         self.win.show()
         self.win.move(x, y)
@@ -342,7 +445,7 @@ class Start(Gtk.Application):
     def outside(self, __, ev):
         __, ox, oy = self.win.get_window().get_origin()
         x, y, a = ev.x_root - ox, ev.y_root - oy, self.win.get_allocation()
-        if not (MARGIN <= x < a.width - MARGIN and MARGIN <= y < a.height - MARGIN):
+        if not (0 <= x < a.width and 0 <= y < a.height):
             self.close()
         return False
 
@@ -355,31 +458,38 @@ class Start(Gtk.Application):
             if cat == "All" or (wanted and a.cats & wanted) or (cat == "Other" and not a.cats & known):
                 yield a
 
-    def show_view(self):
-        self.hint.set_visible(not self.entry.get_text())
+    def build_side(self):
+        """The categories' buttons: kept, so that the one looked at changes smoothly."""
         for c in self.side.get_children():
             c.destroy()
         rows = [(N_("Home"), "go-home"), (N_("All"), "view-app-grid")] + [(n, i) for n, i, __ in CATS] + \
             [(N_("Other"), "applications-other")]
-        query = self.entry.get_text().strip()
+        self.side_buttons = {}
         for name, icon in rows:
             if name not in ("Home", "All") and not any(self.in_cat(name)):
                 continue
             b = Gtk.Button()
             r = Gtk.Box(spacing=8)
-            icon_name = icon + "-symbolic"
-            r.pack_start(Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.BUTTON), False, False, 0)
+            r.pack_start(Gtk.Image.new_from_icon_name(icon + "-symbolic", Gtk.IconSize.BUTTON), False, False, 0)
             r.pack_start(Gtk.Label(label=_(name), xalign=0), True, True, 0)
             b.add(r)
-            if name == self.view and not query:
-                b.get_style_context().add_class("on")
             b.connect("clicked", self.go, name)
             self.side.pack_start(b, False, False, 0)
+            self.side_buttons[name] = b
         self.side.show_all()
 
-        old = self.scroll.get_child()
-        if old:
-            old.destroy()
+    def show_hint(self):
+        start, goal = self.hint.get_opacity(), 0.0 if self.entry.get_text() else 1.0
+        self.tween("hint", 140, lambda gone: self.hint.set_opacity(start + (goal - start) * ease(gone / 140)))
+
+    def show_view(self, how="fade", cascade=False):
+        """A new page, coming in as how says: "fade", "up", "down" or "none"."""
+        self.show_hint()
+        query = self.entry.get_text().strip()
+        for name, b in self.side_buttons.items():
+            (b.get_style_context().add_class if name == self.view and not query else
+             b.get_style_context().remove_class)("on")
+
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_end=8)
         self.cells = []                     # (widget, its box, what to do), in order
         if query:
@@ -400,10 +510,26 @@ class Start(Gtk.Application):
                                     40)
             else:
                 self.grid(page, _(self.view), list(self.in_cat(self.view)))
-        page.show_all()
-        self.scroll.add(page)
-        self.scroll.show_all()
-        self.scroll.get_vadjustment().set_value(0)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroll.add(page)
+        scroll.connect("scroll-event", self.wheel)
+        scroll.show_all()
+        if "scroll" in self.tweens:
+            GLib.source_remove(self.tweens.pop("scroll"))
+        self.scroll = scroll
+        self.pages.add(scroll)
+        kind = {"fade": Gtk.StackTransitionType.CROSSFADE, "up": Gtk.StackTransitionType.SLIDE_UP,
+                "down": Gtk.StackTransitionType.SLIDE_DOWN, "none": Gtk.StackTransitionType.NONE}[how]
+        self.pages.set_transition_type(kind)
+        self.pages.set_visible_child(scroll)
+
+        def drop():                         # the pages gone by
+            for old in self.pages.get_children():
+                if old is not self.scroll:
+                    old.destroy()
+        self.tween("drop", PAGE_MS + 80, lambda gone: None, drop)
+        if cascade:
+            self.cascade("cells", [c for c, *__ in self.cells])
         self.sel = -1
         if query:
             self.select(0)
@@ -477,11 +603,13 @@ class Start(Gtk.Application):
 
     def go(self, __, name):
         self.unask()
-        self.view = name
+        order = list(self.side_buttons)
+        down = self.view not in order or order.index(name) > order.index(self.view)
+        same, self.view = name == self.view, name
         if self.entry.get_text():
             self.entry.set_text("")         # shows the view too
-        else:
-            self.show_view()
+        elif not same:
+            self.show_view("up" if down else "down", cascade=True)
         self.entry.grab_focus_without_selecting()
 
     def typed(self, __):
@@ -503,16 +631,36 @@ class Start(Gtk.Application):
             if c.get_parent() and self.scroll.get_child():
                 at = c.translate_coordinates(self.scroll.get_child().get_child(), 0, 0)
                 if at:
-                    self.scroll.get_vadjustment().clamp_page(at[1], at[1] + c.get_allocated_height())
+                    adj = self.scroll.get_vadjustment()
+                    low, high = at[1] + c.get_allocated_height() - adj.get_page_size(), at[1]
+                    if not low <= adj.get_value() <= high:
+                        self.scroll_to(adj, low if adj.get_value() < low else high)
             return False
         GLib.idle_add(see)
 
     def act(self, c):
+        if self.leaving:
+            return
         for cell, __, do, __ in self.cells:
             if cell is c:
-                self.close()
+                self.leaving = True
                 do()
+                self.leap(c)
                 return
+
+    def leap(self, c):
+        """What was started leaps at the eye while the rest fades, and then the menu goes."""
+        c.get_style_context().add_class("launching")
+        rest = [w for w, *__ in self.cells if w is not c]
+
+        def step(gone):
+            for w in rest:
+                w.set_opacity(1 - 0.8 * ease(gone / LAUNCH_MS))
+
+        def gone():
+            if self.leaving:
+                self.close()
+        self.tween("cells", LAUNCH_MS, step, gone)
 
     def vertical(self, d):
         """The cell above or below, in the same column, across the two grids."""
