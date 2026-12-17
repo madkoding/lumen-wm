@@ -8,7 +8,7 @@ import lumen_files_apps as apps
 from lumen_files_install import Install, Uninstall
 from lumen_files_dialogs import (BatchRename, Progress, Properties, archive_name, compress_dialog, name_dialog,
                                  name_problems)
-from lumen_files_layout import ZOOMS, clamp_zoom
+from lumen_files_layout import clamp_zoom
 from lumen_files_list import _ATTRIBUTES, Folder, _entry
 from lumen_files_model import group_entries, sort_entries
 from lumen_files_ops import can_extract

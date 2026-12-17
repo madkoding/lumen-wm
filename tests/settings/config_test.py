@@ -48,6 +48,11 @@ class Case(unittest.TestCase):
         self.c.set_font("ActiveWindow", "Sansation", 13, "bold")
         self.assertEqual(self.again().font("ActiveWindow"), ("Sansation", 13, "bold"))
 
+    def test_refuses_doctype_and_entities(self):
+        bomb = '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><openbox_config>&a;</openbox_config>'
+        with self.assertRaises(ValueError):
+            self.c.set_text(bomb)
+
     def test_lists(self):
         self.c.set_names(["web", "código & más"])
         self.assertEqual(self.again().names(), ["web", "código & más"])

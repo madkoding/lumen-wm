@@ -1,5 +1,5 @@
 """The processes of the machine, read from /proc, and what is done to them. No GTK."""
-import os, pwd, signal, time
+import os, pwd, signal
 
 PAGE = os.sysconf("SC_PAGE_SIZE")
 TICKS = os.sysconf("SC_CLK_TCK")

@@ -36,7 +36,7 @@ def set_icon(uri, source):
         os.makedirs(folder, exist_ok=True)
         GLib.file_set_contents(path, data)
     except OSError as e:
-        raise GLib.Error(e.strerror or str(e))
+        raise GLib.Error(e.strerror or str(e)) from None
     Gio.File.new_for_uri(uri).set_attribute_string(ATTRIBUTE, GLib.filename_to_uri(path, None),
                                                    Gio.FileQueryInfoFlags.NONE, None)
 
