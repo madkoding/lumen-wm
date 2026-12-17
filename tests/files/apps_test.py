@@ -70,6 +70,21 @@ class Installing(unittest.TestCase):
         self.assertEqual(apps.deb_info(self.home.name + "/p.deb"),
                          {"Package": "lumen-probe", "Version": "1.2", "Description": "A probe"})
 
+    def test_a_link_to_an_installed_application_runs_even_if_that_links_on(self):
+        apps_dir = self.home.name + "/Applications"
+        os.makedirs(apps_dir)
+        real = self.file("real.desktop", b"[Desktop Entry]\nType=Application\nName=Real\nExec=true\n")
+        os.symlink(real, apps_dir + "/a.desktop")      # outside the system's folders
+        self.assertIsNone(apps.launchable(apps_dir + "/a.desktop"))
+        with mock.patch("os.readlink", return_value="/usr/share/applications/x.desktop"):
+            self.assertEqual(apps.launchable(apps_dir + "/a.desktop"), "desktop")
+        plain = apps_dir + "/b.desktop"
+        with open(plain, "w") as f:
+            f.write("[Desktop Entry]\n")
+        self.assertIsNone(apps.launchable(plain))
+        os.chmod(plain, 0o755)
+        self.assertEqual(apps.launchable(plain), "desktop")
+
     def test_how_a_package_is_installed(self):
         with_pkexec = apps.deb_command("/x/a.deb", have=lambda n: "/usr/bin/" + n)
         self.assertEqual(with_pkexec[0], "pkexec")

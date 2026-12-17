@@ -54,9 +54,15 @@ def shown(path, is_dir):
 def launchable(path):
     """What a double click on path, in the Applications folder, runs: "desktop" for a link to an installed
     application, "program" for an AppImage that may run, else None (opened as any file is)."""
-    if path.endswith(".desktop") and os.path.islink(path) and \
-            os.path.realpath(path).startswith(("/usr/share/applications/", "/usr/local/share/applications/")):
-        return "desktop"
+    if path.endswith(".desktop"):
+        if os.path.islink(path):
+            # the link's own target: what the system's applications folder links to may link on, as Discord's does
+            target = os.path.normpath(os.path.join(os.path.dirname(path), os.readlink(path)))
+            ours = target.startswith(("/usr/share/applications/", "/usr/local/share/applications/"))
+        else:
+            ours = os.access(path, os.X_OK)         # a launcher the user made runnable
+        if ours:
+            return "desktop"
     if path.lower().endswith(".appimage") and os.path.isfile(path) and os.access(path, os.X_OK):
         return "program"
     return None
