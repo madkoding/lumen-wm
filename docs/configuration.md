@@ -15,8 +15,7 @@ mouse, sound, Bluetooth, power, notifications, startup programs and default appl
 
 Changes apply at once. **Undo changes** puts `rc.xml` back as it was when the window opened, and the
 first change ever keeps a copy in `rc.xml.antes-ajustes`. A page that needs a program you do not have
-says which: it uses `xrandr`, `nitrogen`, `wpctl`, `bluetoothctl`, `xfconf-query` (XFCE's settings
-daemon) and, if present, `wmctrl` and `xdpyinfo` (to number the screens as the wallpaper does). Everything below can also be written by hand.
+says which: it uses `xrandr`, `nitrogen`, `wpctl`, `bluetoothctl`, `xinput` and, if present, `wmctrl` and `xdpyinfo` (to number the screens as the wallpaper does). Everything below can also be written by hand.
 
 With more than one monitor, **Displays and wallpaper** can give each its own picture, the same one to all, or
 **one across all**: the picture is fitted to the whole arrangement and each screen gets its part, cut again when
@@ -196,6 +195,31 @@ Click for a menu, scroll to change the volume, middle click to mute. The default
   <toggle>wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle</toggle>
 </volume>
 ```
+
+### The programs of the session
+
+Lumen does not need XFCE: its own programs do what XFCE's did.
+
+- `lumen-settingsd` applies what Lumen Settings keeps in `~/.config/lumen/settings.json`: the theme, icons, cursor
+  and fonts of GTK programs (it is the XSETTINGS manager, so a change reaches the programs that are open), the
+  keyboard (repeat, layout, Num Lock) and the pointers (speed, left-handed, natural scrolling; needs `xinput`). What
+  XFCE had set (`~/.config/xfce4/xfconf`) is taken over the first time. Only one settings manager can run: stop
+  `xfsettingsd` first.
+- `lumen-power` sets the screen to go black and the monitors to sleep (`xset`), suspends after the minutes in the Power
+  page, takes the power button from logind (bind `XF86PowerOff` to `lumen-power --button`; `lumen-setup` does) and
+  answers for `org.freedesktop.ScreenSaver`, so that a video player can keep the screen on. It tells when the
+  battery is at 15 % and 5 % (needs `upower`).
+- `lumen-terminal`: a window for each terminal, in the theme's colours and the fixed-width font of the settings;
+  `-e COMMAND`, `--working-directory`, `--title`, `--hold`. Ctrl+Shift+C and V copy and paste, Ctrl+click opens a link.
+  It needs `gir1.2-vte-2.91`. `sudo update-alternatives --set x-terminal-emulator /usr/bin/lumen-terminal` makes it the
+  system's.
+- `lumen-thumbd` makes the thumbnails of the shared cache (the service tumbler was): it runs the programs that
+  `/usr/share/thumbnailers/*.thumbnailer` name and is started by D-Bus when `lumen-files` asks. Copy
+  `/usr/share/doc/lumen-wm/examples/org.freedesktop.thumbnails.Thumbnailer1.service` to
+  `/usr/share/dbus-1/services/` once tumbler is gone. Drives that come in are mounted by `lumen-settingsd`
+  (`/automount` = `false` in the `removable` channel turns it off).
+- `lumen-edit` (a window for each file; keeps encoding, line ends and mode), `lumen-tasks` and `lumen-shot` (`--region`,
+  `--full`, `--window`, `--delay`; saved in `Pictures/Screenshots` and copied).
 
 ### Power and battery
 

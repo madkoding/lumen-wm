@@ -2974,3 +2974,141 @@ msgstr "No se pudo desinstalar: %s"
 
 msgid "Version %s"
 msgstr "Versión %s"
+
+msgid "Select All"
+msgstr "Seleccionar todo"
+
+msgid "New Window"
+msgstr "Ventana nueva"
+
+msgid "lumen-terminal: unknown option %s"
+msgstr "lumen-terminal: opción desconocida %s"
+
+msgid "User"
+msgstr "Usuario"
+
+msgid "PID"
+msgstr "PID"
+
+msgid "CPU %"
+msgstr "CPU %"
+
+msgid "Memory"
+msgstr "Memoria"
+
+msgid "Task Manager"
+msgstr "Administrador de tareas"
+
+msgid "Every user"
+msgstr "Todos los usuarios"
+
+msgid "End"
+msgstr "Terminar"
+
+msgid "Kill"
+msgstr "Matar"
+
+msgid "%(n)d processes   Memory %(used)s of %(total)s   Load %(load).2f   Up %(up)s"
+msgstr "%(n)d procesos   Memoria %(used)s de %(total)s   Carga %(load).2f   Encendido %(up)s"
+
+msgid "Process %(pid)d: %(why)s"
+msgstr "Proceso %(pid)d: %(why)s"
+
+msgid "it is gone already"
+msgstr "ya no existe"
+
+msgid "it is not yours"
+msgstr "no es tuyo"
+
+msgid "Screenshot taken"
+msgstr "Captura hecha"
+
+msgid "Copied to the clipboard"
+msgstr "Copiada al portapapeles"
+
+msgid "lumen-shot: unknown option %s"
+msgstr "lumen-shot: opción desconocida %s"
+
+msgid "What should the computer do?"
+msgstr "¿Qué debe hacer el equipo?"
+
+msgid "Battery critically low"
+msgstr "Batería casi agotada"
+
+msgid "Battery low"
+msgstr "Batería baja"
+
+msgid "%d%% left"
+msgstr "Queda un %d%%"
+
+msgid "Save As…"
+msgstr "Guardar como…"
+
+msgid "Find"
+msgstr "Buscar"
+
+msgid "Go to Line…"
+msgstr "Ir a la línea…"
+
+msgid "Wrap Lines"
+msgstr "Ajustar líneas"
+
+msgid "Previous"
+msgstr "Anterior"
+
+msgid "Next"
+msgstr "Siguiente"
+
+msgid "Replace with"
+msgstr "Reemplazar por"
+
+msgid "Save As"
+msgstr "Guardar como"
+
+msgid "_Save"
+msgstr "_Guardar"
+
+msgid "_Open"
+msgstr "_Abrir"
+
+msgid "The file is too big."
+msgstr "El archivo es demasiado grande."
+
+msgid "It is not a text file."
+msgstr "No es un archivo de texto."
+
+msgid "“%(name)s” could not be opened: %(why)s"
+msgstr "«%(name)s» no se pudo abrir: %(why)s"
+
+msgid "It could not be saved: %s"
+msgstr "No se pudo guardar: %s"
+
+msgid "Save the changes to “%s” before closing?"
+msgstr "¿Guardar los cambios de «%s» antes de cerrar?"
+
+msgid "Untitled"
+msgstr "Sin título"
+
+msgid "What was changed since the last time it was saved is lost otherwise."
+msgstr "Si no, se pierde lo que cambió desde la última vez que se guardó."
+
+msgid "Close without Saving"
+msgstr "Cerrar sin guardar"
+
+msgid "Line"
+msgstr "Línea"
+
+msgid "Column"
+msgstr "Columna"
+
+msgid "Go to Line"
+msgstr "Ir a la línea"
+
+msgid "Go"
+msgstr "Ir"
+
+msgid "Text Editor"
+msgstr "Editor de texto"
+
+msgid "lumen-edit: unknown option %s"
+msgstr "lumen-edit: opción desconocida %s"

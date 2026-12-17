@@ -1,0 +1,153 @@
+#!/usr/bin/python3 -I
+"""lumen-tasks: the programs that run, how much of the machine each uses, and a way to end them. Lumen's task manager.
+
+Type to look for one; the columns sort; End asks it to finish and Kill makes it. Needs Python's GObject
+introspection and GTK 3."""
+import gettext, signal, sys, time
+
+sys.path.insert(0, "@pkgdatadir@")
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk, Pango
+
+import lumen_procs as procs
+from lumen_theme import theme
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+CSS = """
+.tasks { background: %(bg)s; color: %(fg)s; }
+.tasks treeview { background: %(bg)s; color: %(fg)s; }
+.tasks treeview:selected { background: %(accent)s; color: %(on)s; }
+.tasks treeview header button { background: alpha(%(fg)s,.06); color: %(fg)s; border: none; border-radius: 0; }
+.tasks entry, .tasks .status { background: alpha(%(fg)s,.07); color: %(fg)s; border: none; border-radius: 8px; }
+.tasks button { background: alpha(%(fg)s,.08); color: %(fg)s; border: none; border-radius: 8px; padding: 4px 12px; }
+.tasks button.destructive { background: alpha(#e5484d,.85); color: white; }
+"""
+COLUMNS = ((_("Name"), 1, False), (_("User"), 2, False), (_("PID"), 0, True), (_("CPU %"), 3, True),
+           (_("Memory"), 4, True), (_("Command"), 6, False))
+
+
+class Tasks(Gtk.Window):
+    def __init__(self):
+        super().__init__(title=_("Task Manager"), icon_name="utilities-system-monitor")
+        self.set_role("lumen-tasks")
+        self.set_default_size(820, 560)
+        self.get_style_context().add_class("tasks")
+        self.before, self.seen = {}, 0.0
+        self.everyone = False
+        # pid, name, user, cpu, memory, memory text, command
+        self.store = Gtk.ListStore(int, str, str, float, float, str, str)
+        self.filter = self.store.filter_new()
+        self.filter.set_visible_func(self._visible)
+        self.sorted = Gtk.TreeModelSort(model=self.filter)
+        self.view = Gtk.TreeView(model=self.sorted)
+        self.view.set_search_column(1)
+        self.rows = {}
+        for title, col, number in COLUMNS:
+            render = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END if col == 6 else Pango.EllipsizeMode.NONE,
+                                          xalign=1.0 if number else 0.0)
+            column = Gtk.TreeViewColumn(title, render, text=5 if col == 4 else col)
+            if col == 3:
+                column.set_cell_data_func(render, lambda c, r, m, i, d=None: r.set_property("text", "%.1f" % m[i][3]))
+            column.set_sort_column_id(col)
+            column.set_resizable(True)
+            column.set_expand(col == 6)
+            self.view.append_column(column)
+        self.sorted.set_sort_column_id(3, Gtk.SortType.DESCENDING)
+        self.search = Gtk.SearchEntry(placeholder_text=_("Search"))
+        self.search.connect("search-changed", lambda *_: self.filter.refilter())
+        self.mine = Gtk.CheckButton(label=_("Every user"))
+        self.mine.connect("toggled", self._toggled)
+        end = Gtk.Button(label=_("End"))
+        end.connect("clicked", lambda *_: self._send(signal.SIGTERM))
+        kill = Gtk.Button(label=_("Kill"))
+        kill.get_style_context().add_class("destructive")
+        kill.connect("clicked", lambda *_: self._send(signal.SIGKILL))
+        self.status = Gtk.Label(xalign=0)
+        top = Gtk.Box(spacing=8, margin=8)
+        top.pack_start(self.search, True, True, 0)
+        top.pack_start(self.mine, False, False, 0)
+        top.pack_start(end, False, False, 0)
+        top.pack_start(kill, False, False, 0)
+        scroll = Gtk.ScrolledWindow()
+        scroll.add(self.view)
+        bottom = Gtk.Box(margin=8)
+        bottom.pack_start(self.status, True, True, 0)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.pack_start(top, False, False, 0)
+        box.pack_start(scroll, True, True, 0)
+        box.pack_start(bottom, False, False, 0)
+        self.add(box)
+        self.view.connect("key-press-event", self._key)
+        self.connect("destroy", Gtk.main_quit)
+        self.refresh()
+        GLib.timeout_add_seconds(2, self.refresh)
+        self.show_all()
+
+    def _visible(self, model, it, data=None):
+        text = self.search.get_text().lower()
+        return not text or text in model[it][1].lower() or text in model[it][6].lower() or text in str(model[it][0])
+
+    def _toggled(self, button):
+        self.everyone = button.get_active()
+        self.store.clear()
+        self.rows = {}
+        self.refresh()
+
+    def _key(self, view, event):
+        if event.keyval == Gdk.KEY_Delete:
+            self._send(signal.SIGTERM)
+            return True
+        return False
+
+    def refresh(self):
+        now = procs.snapshot()
+        t = time.monotonic()
+        procs.with_cpu(now, self.before, t - self.seen)
+        self.before, self.seen = now, t
+        me = procs.os.getuid()
+        shown = {pid: p for pid, p in now.items() if self.everyone or p.uid == me}
+        for pid in [p for p in self.rows if p not in shown]:
+            it = self.rows.pop(pid)
+            self.store.remove(it)
+        for pid, p in shown.items():
+            row = (pid, p.name, p.user, p.cpu, p.memory, procs.memory_text(p.memory), p.command)
+            if pid in self.rows:
+                it = self.rows[pid]
+                self.store.set(it, list(range(7)), row)
+            else:
+                self.rows[pid] = self.store.append(row)
+        used, total, load = procs.totals()
+        self.status.set_text(_("%(n)d processes   Memory %(used)s of %(total)s   Load %(load).2f   Up %(up)s") % {
+            "n": len(now), "used": procs.memory_text(used), "total": procs.memory_text(total), "load": load,
+            "up": procs.uptime_text()})
+        return True
+
+    def selected(self):
+        model, paths = self.view.get_selection().get_selected_rows()
+        return [model[p][0] for p in paths]
+
+    def _send(self, sig):
+        for pid in self.selected():
+            result = procs.send(pid, sig)
+            if result is not True:
+                self.status.set_text(_("Process %(pid)d: %(why)s") % {"pid": pid, "why": _(result)})
+        GLib.timeout_add(400, self.refresh)
+
+
+def main():
+    if sys.argv[1:] in (["-h"], ["--help"]):
+        print(__doc__.split("\n", 1)[0])
+        return 0
+    GLib.set_prgname("lumen-tasks")
+    css = Gtk.CssProvider()
+    css.load_from_data((CSS % theme()).encode())
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    Tasks()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

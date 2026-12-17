@@ -8,7 +8,7 @@ Standards-Version: 3.7.2
 Package: lumen-wm
 Architecture: i386
 Depends: libc6, libglib2.0-0, libxcursor1, libx11-6, libpango1.0-0, libice6, libsm6, libxext6, libxinerama1, libxml2, libstartup-notification0, libxft2, ${shlibs:Depends}
-Recommends: obconf, ttf-bitstream-vera, python3-gi, gir1.2-gtk-3.0, gvfs, tumbler, ffmpegthumbnailer, mpv, 7zip
+Recommends: obconf, ttf-bitstream-vera, python3-gi, gir1.2-gtk-3.0, gir1.2-vte-2.91, gvfs, tumbler, xinput, x11-xserver-utils, x11-xkb-utils, libxss1, upower, xdotool, ffmpegthumbnailer, mpv, 7zip
 Suggests: menu, x-display-manager, ksmserver | gnome-session, kdm | gdm
 Conflicts: menu (<< 2.1.12), openbox
 Replaces: openbox

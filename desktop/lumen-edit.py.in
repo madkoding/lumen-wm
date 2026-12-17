@@ -1,0 +1,386 @@
+#!/usr/bin/python3 -I
+"""lumen-edit [+LINE] [FILE...]: Lumen's text editor. Each file opens in a window of its own.
+
+Ctrl+O opens, Ctrl+S saves, Ctrl+Shift+S saves as, Ctrl+N opens another window, Ctrl+F looks for text, Ctrl+H replaces
+it, Ctrl+L goes to a line, Ctrl+W closes. The encoding, the line ends and the mode of a file are kept. Needs Python's
+GObject introspection, GTK 3 and GtkSourceView 4 (gir1.2-gtksource-4)."""
+import gettext, os, sys
+
+sys.path.insert(0, "@pkgdatadir@")
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GtkSource", "4")
+from gi.repository import Gdk, Gio, GLib, GObject, Gtk, GtkSource, Pango
+
+import lumen_store as store
+import lumen_textio as tio
+from lumen_theme import theme
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+
+CSS = """
+.edit headerbar, .edit .statusbar { background: %(bg)s; color: %(fg)s; box-shadow: none; border: none; }
+.edit .statusbar { padding: 3px 10px; font-size: 90%%; }
+.edit searchbar { background: alpha(%(fg)s,.06); border: none; }
+.edit searchbar entry { background: alpha(%(fg)s,.07); color: %(fg)s; border-radius: 8px; border: none; }
+.edit button { background: alpha(%(fg)s,.08); color: %(fg)s; border: none; border-radius: 8px; }
+.edit headerbar button { background: transparent; }
+"""
+ACCELS = {"win.open": ["<Control>o"], "win.save": ["<Control>s"], "win.save-as": ["<Control><Shift>s"],
+          "win.close": ["<Control>w"], "win.find": ["<Control>f"], "win.replace": ["<Control>h"],
+          "win.goto": ["<Control>l"], "win.zoom-in": ["<Control>plus", "<Control>equal", "<Control>KP_Add"],
+          "win.zoom-out": ["<Control>minus", "<Control>KP_Subtract"], "win.zoom-reset": ["<Control>0"],
+          "app.new": ["<Control>n"], "app.quit": ["<Control>q"]}
+MAX = 50 * 1024 * 1024
+
+
+def dark(colour):
+    c = Gdk.RGBA()
+    c.parse(colour)
+    return 0.299 * c.red + 0.587 * c.green + 0.114 * c.blue < 0.5
+
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app, path=None, line=None):
+        super().__init__(application=app, icon_name="accessories-text-editor")
+        self.set_role("lumen-edit")
+        self.set_default_size(860, 620)
+        self.get_style_context().add_class("edit")
+        self.path, self.encoding, self.newline, self.bom = None, "utf-8", "\n", False
+        self.zoom = 1.0
+        self.buffer = GtkSource.Buffer()
+        self.view = GtkSource.View(buffer=self.buffer, show_line_numbers=True, highlight_current_line=True,
+                                   auto_indent=True, insert_spaces_instead_of_tabs=True, tab_width=4,
+                                   indent_width=4, smart_home_end=GtkSource.SmartHomeEndType.BEFORE,
+                                   monospace=True, bottom_margin=6, top_margin=6, left_margin=6)
+        manager = GtkSource.StyleSchemeManager.get_default()
+        scheme = manager.get_scheme("solarized-dark" if dark(app.colours["bg"]) else "classic")
+        if scheme is not None:
+            self.buffer.set_style_scheme(scheme)
+        self._font()
+        self.buffer.connect("modified-changed", lambda *_: self._title())
+        self.buffer.connect("notify::cursor-position", lambda *_: self._status())
+        self.header = Gtk.HeaderBar(show_close_button=True)
+        self.set_titlebar(self.header)
+        for icon, tip, action in (("document-open-symbolic", _("Open"), "win.open"),
+                                  ("document-save-symbolic", _("Save"), "win.save")):
+            b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+            b.set_tooltip_text(tip)
+            b.set_action_name(action)
+            self.header.pack_start(b)
+        menu = Gio.Menu()
+        for text, action in ((_("Save As…"), "win.save-as"), (_("Find"), "win.find"), (_("Replace"), "win.replace"),
+                             (_("Go to Line…"), "win.goto"), (_("New Window"), "app.new")):
+            menu.append(text, action)
+        menu.append(_("Wrap Lines"), "win.wrap")
+        more = Gtk.MenuButton(menu_model=menu, image=Gtk.Image.new_from_icon_name("open-menu-symbolic",
+                                                                                  Gtk.IconSize.BUTTON))
+        self.header.pack_end(more)
+        # looking for and replacing
+        self.settings = GtkSource.SearchSettings(wrap_around=True)
+        self.search = GtkSource.SearchContext(buffer=self.buffer, settings=self.settings)
+        self.find_entry = Gtk.SearchEntry(placeholder_text=_("Find"), width_chars=24)
+        self.replace_entry = Gtk.Entry(placeholder_text=_("Replace with"), width_chars=24)
+        self.find_entry.connect("search-changed", self._find_changed)
+        self.find_entry.connect("activate", lambda *_: self._next(True))
+        self.find_entry.connect("stop-search", lambda *_: self.bar.set_search_mode(False))
+        self.replace_entry.connect("activate", lambda *_: self._replace_one())
+        row = Gtk.Box(spacing=6)
+        row.pack_start(self.find_entry, False, False, 0)
+        for text, callback in ((_("Previous"), lambda *_: self._next(False)), (_("Next"), lambda *_: self._next(True))):
+            b = Gtk.Button(label=text)
+            b.connect("clicked", callback)
+            row.pack_start(b, False, False, 0)
+        row.pack_start(self.replace_entry, False, False, 6)
+        for text, callback in ((_("Replace"), lambda *_: self._replace_one()), (_("All"), lambda *_: self._replace_all())):
+            b = Gtk.Button(label=text)
+            b.connect("clicked", callback)
+            row.pack_start(b, False, False, 0)
+        self.bar = Gtk.SearchBar()
+        self.bar.add(row)
+        self.bar.connect_entry(self.find_entry)
+        scroll = Gtk.ScrolledWindow()
+        scroll.add(self.view)
+        self.status = Gtk.Label(xalign=0)
+        self.status.get_style_context().add_class("statusbar")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.pack_start(self.bar, False, False, 0)
+        box.pack_start(scroll, True, True, 0)
+        box.pack_start(self.status, False, False, 0)
+        self.add(box)
+        self._actions()
+        self.connect("delete-event", self._delete)
+        self.show_all()
+        if path:
+            self.load(path, line)
+        else:
+            self._title()
+            self._status()
+        self.view.grab_focus()
+
+    # ---- the file
+
+    def _font(self):
+        name = store.get("xsettings", "/Gtk/MonospaceFontName", "") or "Monospace 10"
+        desc = Pango.FontDescription(name)
+        if self.zoom != 1.0:
+            desc.set_size(max(1, int(desc.get_size() * self.zoom)))
+        self.view.override_font(desc)
+
+    def load(self, path, line=None):
+        path = os.path.abspath(path)
+        try:
+            if os.path.exists(path):
+                if os.path.getsize(path) > MAX:
+                    raise OSError(_("The file is too big."))
+                with open(path, "rb") as f:
+                    if b"\0" in f.read(8192):
+                        raise OSError(_("It is not a text file."))
+                text, self.encoding, self.newline, self.bom = tio.read_text(path)
+            else:
+                text = ""       # a name that is not there yet: the file is made when it is saved
+        except OSError as e:
+            self._error(_("“%(name)s” could not be opened: %(why)s") % {"name": os.path.basename(path),
+                                                                         "why": e.strerror or str(e)})
+            return False
+        self.path = path
+        self.buffer.begin_not_undoable_action()
+        self.buffer.set_text(text)
+        self.buffer.end_not_undoable_action()
+        self.buffer.set_modified(False)
+        language = GtkSource.LanguageManager.get_default().guess_language(os.path.basename(path), None)
+        self.buffer.set_language(language)
+        start = self.buffer.get_start_iter()
+        if line:
+            start.set_line(max(0, line - 1))
+        self.buffer.place_cursor(start)
+        self.view.scroll_to_iter(start, 0.1, False, 0, 0)
+        self._title()
+        self._status()
+        return True
+
+    def save(self):
+        if self.path is None:
+            return self.save_as()
+        text = self.buffer.get_text(self.buffer.get_start_iter(), self.buffer.get_end_iter(), True)
+        try:
+            self.encoding = tio.write_text(self.path, text, self.encoding, self.newline, self.bom)
+        except OSError as e:
+            self._error(_("It could not be saved: %s") % (e.strerror or str(e)))
+            return False
+        self.buffer.set_modified(False)
+        self._status()
+        return True
+
+    def save_as(self):
+        d = Gtk.FileChooserNative.new(_("Save As"), self, Gtk.FileChooserAction.SAVE, _("_Save"), _("_Cancel"))
+        d.set_do_overwrite_confirmation(True)
+        if self.path:
+            d.set_filename(self.path)
+        answer = d.run()
+        name = d.get_filename()
+        d.destroy()
+        if answer != Gtk.ResponseType.ACCEPT or not name:
+            return False
+        self.path = name
+        ok = self.save()
+        self._title()
+        return ok
+
+    def _open_dialog(self):
+        d = Gtk.FileChooserNative.new(_("Open"), self, Gtk.FileChooserAction.OPEN, _("_Open"), _("_Cancel"))
+        d.set_select_multiple(True)
+        answer = d.run()
+        names = d.get_filenames()
+        d.destroy()
+        if answer == Gtk.ResponseType.ACCEPT:
+            for name in names:
+                self.get_application().show_file(name)
+
+    def _error(self, text):
+        d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.ERROR,
+                              buttons=Gtk.ButtonsType.CLOSE, text=text)
+        d.run()
+        d.destroy()
+
+    def _delete(self, window, event):
+        """Closing with changes not saved asks first."""
+        if not self.buffer.get_modified():
+            return False
+        d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
+                              text=_("Save the changes to “%s” before closing?") %
+                              (os.path.basename(self.path) if self.path else _("Untitled")),
+                              secondary_text=_("What was changed since the last time it was saved is lost otherwise."))
+        d.add_button(_("Close without Saving"), Gtk.ResponseType.REJECT)
+        d.add_button(_("Cancel"), Gtk.ResponseType.CANCEL)
+        d.add_button(_("Save"), Gtk.ResponseType.ACCEPT)
+        d.set_default_response(Gtk.ResponseType.ACCEPT)
+        answer = d.run()
+        d.destroy()
+        if answer == Gtk.ResponseType.REJECT:
+            return False
+        if answer == Gtk.ResponseType.ACCEPT:
+            return not self.save()
+        return True
+
+    # ---- the window
+
+    def _title(self):
+        name = os.path.basename(self.path) if self.path else _("Untitled")
+        self.set_title(("• " if self.buffer.get_modified() else "") + name)
+        self.header.set_subtitle(os.path.dirname(self.path) if self.path else "")
+
+    def _status(self):
+        it = self.buffer.get_iter_at_mark(self.buffer.get_insert())
+        self.status.set_text("%s %d, %s %d      %s      %s" % (_("Line"), it.get_line() + 1, _("Column"),
+                                                               it.get_line_offset() + 1, self.encoding.upper(),
+                                                               "CRLF" if self.newline == "\r\n" else "LF"))
+
+    def _actions(self):
+        def simple(name, callback):
+            a = Gio.SimpleAction.new(name, None)
+            a.connect("activate", lambda *_a: callback())
+            self.add_action(a)
+        simple("open", self._open_dialog)
+        simple("save", self.save)
+        simple("save-as", self.save_as)
+        simple("close", self.close)
+        simple("find", lambda: self._show_bar(False))
+        simple("replace", lambda: self._show_bar(True))
+        simple("goto", self._goto)
+        simple("zoom-in", lambda: self._zoom(1.1))
+        simple("zoom-out", lambda: self._zoom(1 / 1.1))
+        simple("zoom-reset", lambda: self._zoom(None))
+        wrap = Gio.SimpleAction.new_stateful("wrap", None, GLib.Variant("b", False))
+        wrap.connect("change-state", self._wrap)
+        self.add_action(wrap)
+
+    def _wrap(self, action, value):
+        action.set_state(value)
+        self.view.set_wrap_mode(Gtk.WrapMode.WORD if value.get_boolean() else Gtk.WrapMode.NONE)
+
+    def _zoom(self, factor):
+        self.zoom = 1.0 if factor is None else max(.4, min(4.0, self.zoom * factor))
+        self._font()
+
+    def _show_bar(self, replace):
+        self.bar.set_search_mode(True)
+        selected = self.buffer.get_selection_bounds()
+        if selected:
+            self.find_entry.set_text(self.buffer.get_text(selected[0], selected[1], False))
+        (self.replace_entry if replace else self.find_entry).grab_focus()
+
+    def _find_changed(self, entry):
+        self.settings.set_search_text(entry.get_text() or None)
+        self._next(True, from_start=True)
+
+    def _next(self, forward, from_start=False):
+        if not self.settings.get_search_text():
+            return
+        if from_start and self.buffer.get_selection_bounds():
+            start = self.buffer.get_selection_bounds()[0]
+        else:
+            bounds = self.buffer.get_selection_bounds()
+            start = (bounds[1] if forward else bounds[0]) if bounds else self.buffer.get_iter_at_mark(
+                self.buffer.get_insert())
+        found = (self.search.forward2 if forward else self.search.backward2)(start)
+        if found[0]:
+            self.buffer.select_range(found[1], found[2])
+            self.view.scroll_to_iter(found[1], 0.1, False, 0, 0)
+
+    def _replace_one(self):
+        bounds = self.buffer.get_selection_bounds()
+        if bounds:
+            try:
+                self.search.replace2(bounds[0], bounds[1], self.replace_entry.get_text(), -1)
+            except GLib.Error:
+                pass
+        self._next(True)
+
+    def _replace_all(self):
+        try:
+            self.search.replace_all(self.replace_entry.get_text(), -1)
+        except GLib.Error:
+            pass
+
+    def _goto(self):
+        d = Gtk.Dialog(title=_("Go to Line"), transient_for=self, modal=True)
+        spin = Gtk.SpinButton.new_with_range(1, max(1, self.buffer.get_line_count()), 1)
+        spin.set_activates_default(True)
+        d.get_content_area().set_border_width(12)
+        d.get_content_area().add(spin)
+        d.add_button(_("Cancel"), Gtk.ResponseType.CANCEL)
+        d.add_button(_("Go"), Gtk.ResponseType.OK)
+        d.set_default_response(Gtk.ResponseType.OK)
+        d.show_all()
+        if d.run() == Gtk.ResponseType.OK:
+            it = self.buffer.get_iter_at_line(int(spin.get_value()) - 1)
+            self.buffer.place_cursor(it)
+            self.view.scroll_to_iter(it, 0.1, True, 0, 0.5)
+        d.destroy()
+
+
+class Edit(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.lumen.Edit", flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        self.colours = theme()
+        css = Gtk.CssProvider()
+        css.load_from_data((CSS % self.colours).encode())
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        for name, callback in (("new", lambda *_: self.window()), ("quit", lambda *_: self._quit())):
+            a = Gio.SimpleAction.new(name, None)
+            a.connect("activate", callback)
+            self.add_action(a)
+        for action, keys in ACCELS.items():
+            self.set_accels_for_action(action, keys)
+
+    def _quit(self):
+        for w in list(self.get_windows()):
+            w.close()
+
+    def window(self, path=None, line=None):
+        w = Window(self, path, line)
+        w.present()
+        return w
+
+    def show_file(self, path, line=None):
+        """The window that has the file, or a new one."""
+        path = os.path.abspath(path)
+        for w in self.get_windows():
+            if isinstance(w, Window) and w.path == path:
+                w.present()
+                return w
+        return self.window(path, line)
+
+    def do_command_line(self, line):
+        args, files, goto = line.get_arguments()[1:], [], None
+        for a in args:
+            if a in ("-h", "--help"):
+                line.print_literal(__doc__.split("\n", 1)[0] + "\n")
+                return 0
+            if a.startswith("+") and a[1:].isdigit():
+                goto = int(a[1:])
+            elif a.startswith("-") and a != "-":
+                line.printerr_literal(_("lumen-edit: unknown option %s") % a + "\n")
+                return 2
+            else:
+                files.append(line.create_file_for_arg(a).get_path() or a)
+        if not files:
+            self.window()
+        for f in files:
+            self.show_file(f, goto)
+        return 0
+
+
+def main():
+    GLib.set_prgname("lumen-edit")
+    GLib.set_application_name(_("Text Editor"))
+    return Edit().run(sys.argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

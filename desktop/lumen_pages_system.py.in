@@ -28,8 +28,6 @@ def pointer_names():
 
 
 def input_devices(app, page):
-    if not app.need(page, "xfconf-query"):
-        return
     devices = [sysm.device_key(n) for n in pointer_names()]
 
     def saved(name, default):
@@ -221,22 +219,20 @@ def bluetooth(app, page):
 # ---- power
 
 def power(app, page):
-    if not app.need(page, "xfconf-query"):
-        return
-    base = "/xfce4-power-manager/"
+    base = "/"
     now = {}
     stages = (("blank-on-ac", 10, _("Black screen"), "video-display-symbolic"),
               ("dpms-on-ac-sleep", 15, _("Monitors sleep"), "weather-clear-night-symbolic"),
               ("dpms-on-ac-off", 30, _("Monitors off"), "system-shutdown-symbolic"),
               ("inactivity-on-ac", 0, _("Suspend"), "media-playback-pause-symbolic"))
     for prop, default, _text, _icon in stages:
-        now[prop] = int(number(xf_get("xfce4-power-manager", base + prop, str(default)), default))
+        now[prop] = int(number(xf_get("power", base + prop, str(default)), default))
     show.show(app, page, 160, lambda cr, w, h, c: show.power(cr, w, h, c, [(t, now[p], i) for p, d, t, i in stages]))
 
     def minutes(prop, default, text, card):
         def take(v):
             now[prop] = v
-            xf_set("xfce4-power-manager", base + prop, "int", v)
+            xf_set("power", base + prop, "int", v)
 
         card.row(text, app.number("power:" + prop, now[prop], 0, 240, take))
 
@@ -247,11 +243,11 @@ def power(app, page):
 
     card = Card(page, _("Computer"))
     minutes("inactivity-on-ac", 0, _("Suspend when idle after"), card)
-    button = xf_get("xfce4-power-manager", base + "power-button-action", "3")
+    button = xf_get("power", base + "power-button-action", "3")
     card.row(_("Power button"), app.combo("power:button", [
         ("0", _("Do nothing")), ("1", _("Suspend")), ("2", _("Hibernate")), ("3", _("Ask")),
         ("4", _("Shut down"))], button,
-        lambda v: xf_set("xfce4-power-manager", base + "power-button-action", "uint", v)))
+        lambda v: xf_set("power", base + "power-button-action", "uint", v)))
     card.row(_("Now"), box(app.button("power:lock", _("Lock"), lambda: app.spawn(["dm-tool", "lock"])),
                            app.button("power:suspend", _("Suspend"), lambda: app.spawn(["systemctl", "suspend"]))))
 

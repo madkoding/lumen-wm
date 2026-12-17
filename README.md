@@ -57,6 +57,14 @@ folders that open when files are held over them, and your own picture on any fol
 of its own, that comes back where you left it; a `.deb` or an AppImage dropped on `~/Applications` is installed. `lumen-files --set-default` makes
 it yours for folders and for "show in folder"; [more about it](docs/configuration.md).
 
+### No XFCE needed
+
+The session has its own programs where it used to borrow XFCE's: `lumen-settingsd` applies the look of GTK programs, the
+keyboard and the pointers from the settings; `lumen-power` keeps the screen, suspends the computer, takes the power
+button and warns of a low battery; `lumen-terminal`, `lumen-files`, `lumen-edit`, `lumen-tasks` (task manager) and
+`lumen-shot` (screenshots) are the terminal, file manager, text editor, task manager and screenshot tool.
+[More](docs/configuration.md#the-programs-of-the-session).
+
 ### Themes
 
 Six themes of its own (Amber, Forest, Mocha, Nord, Paper, Tokyo), and every Openbox theme works.
@@ -103,8 +111,8 @@ and as a Wayland compositor otherwise; `LUMEN_BACKEND=x11` or `wayland` forces o
 For the desktop in the pictures, install what it uses and run `lumen-setup` once, as your user:
 
 ```sh
-sudo apt-get install picom nitrogen xfce4-settings xcape xdotool thunar xfce4-terminal \
-  papirus-icon-theme python3-gi gir1.2-gtk-3.0
+sudo apt-get install picom nitrogen xcape xdotool xinput x11-xserver-utils x11-xkb-utils upower \
+  papirus-icon-theme python3-gi gir1.2-gtk-3.0 gir1.2-vte-2.91 gir1.2-gtksource-4
 lumen-setup
 ```
 

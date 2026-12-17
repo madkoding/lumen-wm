@@ -1,0 +1,268 @@
+#!/usr/bin/python3 -I
+"""lumen-settingsd: applies Lumen's settings (lumen-settings keeps them in ~/.config/lumen/settings.json): the look
+of GTK programs, as an XSETTINGS manager, and the keyboard and the pointers. It takes over what XFCE's xfsettingsd
+did, and applies a change as it is made. Needs Python's GObject introspection, libX11, xset, setxkbmap and xinput."""
+import ctypes, ctypes.util, os, struct, subprocess, sys
+
+sys.path.insert(0, "@pkgdatadir@")
+import gi
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, Gio, GLib
+
+import lumen_store as store
+from lumen_system import device_key
+
+# XSETTINGS (freedesktop's spec): who owns the selection _XSETTINGS_S<screen> is the settings manager, and the
+# settings are its property _XSETTINGS_SETTINGS
+STRUCTURE_NOTIFY = 1 << 17
+SKIP = ("Xfce/",)
+
+
+def encode(settings, serial):
+    """The property's bytes for settings, {"Net/ThemeName": "Yaru-dark", "Gtk/CursorThemeSize": 20, ...}."""
+    out = b""
+    count = 0
+    for name in sorted(settings):
+        value = settings[name]
+        raw = name.encode()
+        head = struct.pack("<BxH", 1 if isinstance(value, str) else 0, len(raw)) + raw
+        head += b"\0" * (-len(raw) % 4) + struct.pack("<I", serial)
+        if isinstance(value, str):
+            data = value.encode()
+            out += head + struct.pack("<I", len(data)) + data + b"\0" * (-len(data) % 4)
+        else:
+            out += head + struct.pack("<i", int(value))
+        count += 1
+    return struct.pack("<BxxxII", 0, serial, count) + out
+
+
+def gtk_settings(values):
+    """What the xsettings channel says, the way the manager sends it: names without the first slash, booleans as
+    numbers, and the DPI times 1024."""
+    out = {}
+    for prop, value in values.items():
+        name = prop.lstrip("/")
+        if name.startswith(SKIP) or name.count("/") != 1:
+            continue
+        if isinstance(value, bool):
+            value = int(value)
+        elif isinstance(value, float):
+            value = int(value)
+        if name == "Xft/DPI" and isinstance(value, int) and value > 0:
+            value *= 1024
+        out[name] = value
+    return out
+
+
+class XSettings:
+    def __init__(self):
+        path = ctypes.util.find_library("X11")
+        self.x = ctypes.CDLL(path)
+        self.x.XOpenDisplay.restype = ctypes.c_void_p
+        self.x.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        self.x.XInternAtom.restype = ctypes.c_ulong
+        self.x.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        self.x.XCreateSimpleWindow.restype = ctypes.c_ulong
+        self.x.XCreateSimpleWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.c_int] * 2 + \
+            [ctypes.c_uint] * 3 + [ctypes.c_ulong] * 2
+        self.x.XDefaultRootWindow.restype = ctypes.c_ulong
+        self.x.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        self.x.XSetSelectionOwner.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+        self.x.XGetSelectionOwner.restype = ctypes.c_ulong
+        self.x.XGetSelectionOwner.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        self.x.XChangeProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong,
+                                           ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+        self.x.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.c_void_p]
+        self.x.XFlush.argtypes = [ctypes.c_void_p]
+        self.x.XDefaultScreen.argtypes = [ctypes.c_void_p]
+        self.dpy = self.x.XOpenDisplay(None)
+        if not self.dpy:
+            raise OSError("no display")
+        screen = self.x.XDefaultScreen(self.dpy)
+        self.root = self.x.XDefaultRootWindow(self.dpy)
+        self.selection = self._atom(b"_XSETTINGS_S%d" % screen)
+        self.property = self._atom(b"_XSETTINGS_SETTINGS")
+        self.window = self.x.XCreateSimpleWindow(self.dpy, self.root, -10, -10, 1, 1, 0, 0, 0)
+        self.serial = 0
+        self.owned = False
+
+    def _atom(self, name):
+        return self.x.XInternAtom(self.dpy, name, 0)
+
+    def own(self):
+        """True if this is the settings manager now; False if another one is."""
+        if self.x.XGetSelectionOwner(self.dpy, self.selection):
+            return False
+        self.x.XSetSelectionOwner(self.dpy, self.selection, self.window, 0)
+        if self.x.XGetSelectionOwner(self.dpy, self.selection) != self.window:
+            return False
+        # MANAGER, for the programs that wait for one
+        data = [0, self.selection, self.window, 0, 0]
+        event = (ctypes.c_long * 24)()
+        event[0] = 33                                   # ClientMessage
+        event[3] = 0
+        event[4] = self.root
+        event[5] = self._atom(b"MANAGER")
+        ctypes.cast(ctypes.byref(event, 6 * 8), ctypes.POINTER(ctypes.c_int))[0] = 32
+        for i, d in enumerate(data):
+            event[7 + i] = d
+        self.x.XSendEvent(self.dpy, self.root, 0, STRUCTURE_NOTIFY, ctypes.byref(event))
+        self.owned = True
+        self.x.XFlush(self.dpy)
+        return True
+
+    def publish(self, settings):
+        self.serial += 1
+        blob = encode(settings, self.serial)
+        self.x.XChangeProperty(self.dpy, self.window, self.property, self.property, 8, 0, blob, len(blob))
+        self.x.XFlush(self.dpy)
+
+
+def run(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def apply_keyboard(values):
+    rate = values.get("/Default/KeyRepeat/Rate")
+    delay = values.get("/Default/KeyRepeat/Delay")
+    if rate or delay:
+        run(["xset", "r", "rate", str(int(delay or 500)), str(int(rate or 20))])
+    layout = store.values("keyboard-layout")
+    if layout.get("/Default/XkbLayout") and not layout.get("/Default/XkbDisable"):
+        cmd = ["setxkbmap", "-layout", str(layout["/Default/XkbLayout"])]
+        if layout.get("/Default/XkbVariant"):
+            cmd += ["-variant", str(layout["/Default/XkbVariant"])]
+        run(cmd)
+    if "/Default/Numlock" in values:
+        numlock(bool(values["/Default/Numlock"]))
+
+
+def numlock(on):
+    """Num Lock locked or not, through XKB."""
+    path = ctypes.util.find_library("X11")
+    x = ctypes.CDLL(path)
+    x.XOpenDisplay.restype = ctypes.c_void_p
+    x.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x.XkbLockModifiers.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint]
+    x.XFlush.argtypes = [ctypes.c_void_p]
+    dpy = x.XOpenDisplay(None)
+    if dpy:
+        x.XkbLockModifiers(dpy, 0x0100, 16, 16 if on else 0)    # UseCoreKbd, Mod2Mask
+        x.XFlush(dpy)
+        x.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        x.XCloseDisplay(dpy)
+
+
+def pointers():
+    """[(id, name)] of the pointing devices, not the virtual core ones."""
+    out = []
+    for line in run(["xinput", "list"]).splitlines():
+        if "slave" not in line and "floating" not in line:
+            continue
+        name, _sep, rest = line.partition("id=")
+        if not rest or "XTEST" in name or "keyboard" in line.lower() and "pointer" not in line.lower():
+            continue
+        if "pointer" in line:
+            out.append((rest.split()[0], name.strip(" \t↳⎜⎡⎣").strip()))
+    return out
+
+
+def apply_pointers(values):
+    for ident, name in pointers():
+        key = device_key(name)
+
+        def saved(prop, key=key):
+            return values.get("/%s/%s" % (key, prop), values.get("/Default/" + prop))
+        speed, left, natural = saved("Acceleration"), saved("RightHanded"), saved("ReverseScrolling")
+        if speed is not None:
+            run(["xinput", "set-prop", ident, "libinput Accel Speed", "%.3f" % (max(0.0, min(10.0, float(speed))) / 5 - 1)])
+        if left is not None:
+            run(["xinput", "set-prop", ident, "libinput Left Handed Enabled", "0" if left else "1"])
+        if natural is not None:
+            run(["xinput", "set-prop", ident, "libinput Natural Scrolling Enabled", "1" if natural else "0"])
+
+
+def apply_cursor(xs):
+    theme, size = xs.get("/Gtk/CursorThemeName"), xs.get("/Gtk/CursorThemeSize")
+    if theme or size:
+        text = ""
+        if theme:
+            text += "Xcursor.theme: %s\n" % theme
+        if size:
+            text += "Xcursor.size: %s\n" % size
+        try:
+            subprocess.run(["xrdb", "-merge"], input=text, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def automount(volume, notify=True):
+    """Mounts a drive that has just come in (a stick, a card, a disk), as thunar-volman did; True if it was asked.
+    Drives that the system says must be left alone, ones already mounted and ones the settings forbid stay as they are."""
+    if store.get("removable", "/automount", "true") == "false":
+        return False
+    if volume.get_mount() is not None or not volume.can_mount() or not volume.should_automount():
+        return False
+
+    def mounted(vol, result):
+        try:
+            vol.mount_finish(result)
+        except GLib.Error as e:
+            if e.code != Gio.IOErrorEnum.ALREADY_MOUNTED:
+                print("lumen-settingsd: %s could not be mounted: %s" % (vol.get_name(), e.message), file=sys.stderr)
+    volume.mount(Gio.MountMountFlags.NONE, Gio.MountOperation(), None, mounted)
+    return True
+
+
+class Daemon:
+    def __init__(self):
+        self.xs = XSettings()
+        self.timer = 0
+
+    def apply(self):
+        self.timer = 0
+        xs = store.values("xsettings")
+        self.xs.publish(gtk_settings(xs))
+        apply_cursor(xs)
+        apply_keyboard(store.values("keyboards"))
+        apply_pointers(store.values("pointers"))
+        return False
+
+    def soon(self, *_):
+        if self.timer:
+            GLib.source_remove(self.timer)
+        self.timer = GLib.timeout_add(250, self.apply)
+
+
+def main():
+    if not os.environ.get("DISPLAY"):
+        print("lumen-settingsd: no display", file=sys.stderr)
+        return 1
+    Gdk.init([])
+    try:
+        daemon = Daemon()
+    except OSError as e:
+        print("lumen-settingsd: %s" % e, file=sys.stderr)
+        return 1
+    if not daemon.xs.own():
+        print("lumen-settingsd: another settings manager is running (xfsettingsd?)", file=sys.stderr)
+        return 1
+    os.makedirs(os.path.dirname(store.PATH), exist_ok=True)
+    monitor = Gio.File.new_for_path(os.path.dirname(store.PATH)).monitor_directory(Gio.FileMonitorFlags.NONE, None)
+    monitor.connect("changed", lambda m, f, o, e: f.get_basename() == "settings.json" and daemon.soon())
+    seat = Gdk.Display.get_default().get_default_seat()
+    seat.connect("device-added", daemon.soon)
+    daemon.apply()
+    volumes = Gio.VolumeMonitor.get()
+    volumes.connect("volume-added", lambda m, v: automount(v))
+    for v in volumes.get_volumes():
+        automount(v)
+    GLib.MainLoop().run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

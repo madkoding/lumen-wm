@@ -42,12 +42,12 @@ CATS = [(N_("Games"), "applications-games", {"Game"}),
         (N_("Settings"), "preferences-system", {"Settings"})]
 # pinned to begin with: what opens these, then the first of each of these
 OPENS = ["x-scheme-handler/https", "inode/directory"]
-FIRST = [["xfce4-terminal", "org.gnome.Terminal", "org.gnome.Console", "org.kde.konsole", "Alacritty", "kitty", "foot",
+FIRST = [["lumen-terminal", "org.gnome.Terminal", "org.gnome.Console", "org.kde.konsole", "Alacritty", "kitty", "foot",
           "debian-xterm"],
-         ["org.xfce.mousepad", "org.gnome.TextEditor", "org.kde.kate", "geany", "featherpad"],
+         ["lumen-edit", "org.gnome.TextEditor", "org.kde.kate", "geany", "featherpad"],
          ["com.valvesoftware.Steam", "steam"],
-         ["xfce4-screenshooter", "org.flameshot.Flameshot", "org.gnome.Screenshot"],
-         ["lumen-settings", "xfce-settings-manager", "lxqt-config"]]
+         ["lumen-shot", "org.flameshot.Flameshot", "org.gnome.Screenshot"],
+         ["lumen-settings", "lxqt-config"]]
 
 
 def lock():

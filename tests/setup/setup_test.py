@@ -26,8 +26,8 @@ class Case(unittest.TestCase):
         os.chmod(path, 0o755)
 
     def everything(self):
-        for name in ("nitrogen", "xfsettingsd", "xcape", "thunar", "xfce4-terminal", "firefox-esr",
-                     "lumen-start", "lumen-notify", "lumen-settings"):
+        for name in ("nitrogen", "xinput", "xcape", "lumen-files", "lumen-terminal", "firefox-esr",
+                     "lumen-start", "lumen-notify", "lumen-settings", "lumen-settingsd", "lumen-power"):
             self.has(name)
         self.has("picom", 'echo "v12.5"')
         self.has("fc-list", 'echo "Sansation"')
@@ -54,7 +54,7 @@ class Case(unittest.TestCase):
         self.assertEqual(texts(shelf, "enabled")[0], "yes")
         self.assertEqual(texts(shelf, "launcher")[0], "lumen-start")
         self.assertEqual(texts(shelf, "font")[0], "Sansation")
-        self.assertEqual(texts(shelf, "command")[:3], ["xfce4-terminal", "thunar", "firefox-esr"])
+        self.assertEqual(texts(shelf, "command")[:3], ["lumen-terminal", "lumen-files", "firefox-esr"])
         keys = [k.getAttribute("key") for k in rc.getElementsByTagName("keybind")]
         self.assertIn("C-A-space", keys)
         self.assertIn("W-Return", keys)
@@ -76,7 +76,7 @@ class Case(unittest.TestCase):
         self.everything()
         self.run_setup()
         self.assertEqual(texts(self.shelf(), "iconTheme")[0], "hicolor")
-        self.assertEqual(texts(self.shelf(), "icon")[:3], ["org.xfce.terminal", "org.xfce.thunar", "firefox-esr"])
+        self.assertEqual(texts(self.shelf(), "icon")[:3], ["utilities-terminal", "system-file-manager", "firefox-esr"])
 
     def test_a_bare_machine_still_gets_a_working_desktop(self):
         done = self.run_setup()

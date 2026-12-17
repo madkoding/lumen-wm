@@ -486,9 +486,11 @@ class Case(unittest.TestCase):
         w["pointer:speed"].set_value(7)
         w["pointer:natural"].set_active(True)
         spin()
-        self.assertIn("-p /Xvfb_mouse/Acceleration", calls())
-        self.assertIn("-p /Xvfb_mouse/ReverseScrolling", calls())
-        self.assertNotIn("/Default/Acceleration", calls())
+        import lumen_store
+        saved = lumen_store.values("pointers")
+        self.assertEqual(saved["/Xvfb_mouse/Acceleration"], 7)
+        self.assertEqual(saved["/Xvfb_mouse/ReverseScrolling"], True)
+        self.assertNotIn("/Default/Acceleration", saved)
 
     def test_searching_shortcuts_shows_the_matching_rows(self):
         w = self.open("shortcuts")

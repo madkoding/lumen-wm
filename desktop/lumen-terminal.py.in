@@ -1,0 +1,212 @@
+#!/usr/bin/python3 -I
+"""lumen-terminal [--working-directory DIR] [--title TITLE] [--hold] [-e|-x COMMAND [ARGS...]]: Lumen's terminal.
+
+One window for each terminal, in the colours of the theme and the fixed-width font of the settings; every window is
+of the one program, so that a new one opens at once. Ctrl+Shift+C and V copy and paste, Ctrl+Shift+N opens another
+window, Ctrl+plus, minus and 0 change the size of the letters, Ctrl+click opens a link. Needs Python's GObject
+introspection, GTK 3 and VTE (gir1.2-vte-2.91)."""
+import gettext, os, sys
+
+sys.path.insert(0, "@pkgdatadir@")
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("Vte", "2.91")
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango, Vte
+
+import lumen_store as store
+from lumen_theme import theme
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+
+# the sixteen colours: dark ones, then bright ones
+PALETTE = ("#2e3436 #cc0000 #4e9a06 #c4a000 #3465a4 #75507b #06989a #d3d7cf "
+           "#555753 #ef2929 #8ae234 #fce94f #729fcf #ad7fa8 #34e2e2 #eeeeec").split()
+URL = r"(https?|ftp|file)://[^\s<>\"']+[^\s<>\"'.,;:!?)\]}]"
+ACCELS = {"win.copy": ["<Control><Shift>c"], "win.paste": ["<Control><Shift>v"], "win.new": ["<Control><Shift>n"],
+          "win.zoom-in": ["<Control>plus", "<Control>equal", "<Control>KP_Add"],
+          "win.zoom-out": ["<Control>minus", "<Control>KP_Subtract"], "win.zoom-reset": ["<Control>0"],
+          "win.close": ["<Control><Shift>w"], "win.select-all": ["<Control><Shift>a"]}
+
+
+def rgba(text, alpha=1.0):
+    c = Gdk.RGBA()
+    c.parse(text)
+    c.alpha = alpha
+    return c
+
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app, argv=None, cwd=None, title=None, hold=False):
+        super().__init__(application=app, title=title or _("Terminal"), icon_name="utilities-terminal")
+        self.set_role("lumen-terminal")
+        self.hold, self.fixed_title = hold, bool(title)
+        self.set_default_size(900, 560)
+        visual = self.get_screen().get_rgba_visual()
+        translucent = visual is not None and self.get_screen().is_composited()
+        if translucent:
+            self.set_visual(visual)
+        self.term = Vte.Terminal()
+        self.colours = app.colours
+        self.term.set_colors(rgba(self.colours["fg"]), rgba(self.colours["bg"], .94 if translucent else 1.0),
+                             [rgba(c) for c in PALETTE])
+        self.term.set_color_cursor(rgba(self.colours["accent"]))
+        self.term.set_color_cursor_foreground(rgba(self.colours["on"]))
+        self.term.set_scrollback_lines(10000)
+        self.term.set_audible_bell(False)
+        self.term.set_mouse_autohide(True)
+        self.term.set_cursor_blink_mode(Vte.CursorBlinkMode.SYSTEM)
+        self.term.set_allow_hyperlink(True)
+        self.zoom = 1.0
+        self._font()
+        self.link = Vte.Regex.new_for_match(URL, -1, 0x00000008 | 0x00000400)   # PCRE2_MULTILINE | PCRE2_UTF
+        self.tag = self.term.match_add_regex(self.link, 0)
+        self.term.match_set_cursor_name(self.tag, "pointer")
+        self.term.connect("button-press-event", self._pressed)
+        self.term.connect("child-exited", self._exited)
+        self.term.connect("window-title-changed", self._titled)
+        self.add(self.term)
+        self._actions()
+        self.show_all()
+        self.term.grab_focus()
+        self._spawn(argv, cwd)
+
+    def _font(self):
+        name = store.get("xsettings", "/Gtk/MonospaceFontName", "") or "Monospace 10"
+        desc = Pango.FontDescription(name)
+        if self.zoom != 1.0:
+            desc.set_size(max(1, int(desc.get_size() * self.zoom)))
+        self.term.set_font(desc)
+
+    def _spawn(self, argv, cwd):
+        shell = os.environ.get("SHELL") or "/bin/sh"
+        self.argv = argv or [shell]
+        env = [k + "=" + v for k, v in os.environ.items() if k not in ("TERM", "COLORTERM")]
+        env += ["TERM=xterm-256color", "COLORTERM=truecolor"]
+        self.term.spawn_async(Vte.PtyFlags.DEFAULT, cwd if cwd and os.path.isdir(cwd) else GLib.get_home_dir(),
+                              self.argv, env, GLib.SpawnFlags.SEARCH_PATH, None, None, -1, None, self._started)
+
+    def _started(self, term, pid, error):
+        if error is not None:
+            self.term.feed(("lumen-terminal: %s\r\n" % error.message).encode())
+            self.hold = True
+
+    def _exited(self, term, status):
+        if not self.hold:
+            self.close()
+
+    def _titled(self, term):
+        if not self.fixed_title:
+            self.set_title(term.get_window_title() or _("Terminal"))
+
+    def _pressed(self, term, event):
+        if event.button == 1 and event.state & Gdk.ModifierType.CONTROL_MASK:
+            url, _tag = term.match_check_event(event)
+            if url:
+                try:
+                    Gtk.show_uri_on_window(self, url, event.time)
+                except GLib.Error:
+                    pass
+                return True
+        if event.button == 3:
+            self._menu(event)
+            return True
+        return False
+
+    def _menu(self, event):
+        menu = Gio.Menu()
+        edit = Gio.Menu()
+        edit.append(_("Copy"), "win.copy")
+        edit.append(_("Paste"), "win.paste")
+        edit.append(_("Select All"), "win.select-all")
+        menu.append_section(None, edit)
+        other = Gio.Menu()
+        other.append(_("New Window"), "win.new")
+        menu.append_section(None, other)
+        popup = Gtk.Menu.new_from_model(menu)
+        popup.attach_to_widget(self, None)
+        popup.connect("deactivate", lambda m: GLib.idle_add(m.destroy))
+        popup.popup_at_pointer(event)
+
+    def _actions(self):
+        def simple(name, callback):
+            a = Gio.SimpleAction.new(name, None)
+            a.connect("activate", lambda *_a: callback())
+            self.add_action(a)
+        simple("copy", self.term.copy_clipboard)
+        simple("paste", self.term.paste_clipboard)
+        simple("select-all", self.term.select_all)
+        simple("new", lambda: self.get_application().new_window(cwd=self._cwd()))
+        simple("close", self.close)
+        simple("zoom-in", lambda: self._zoom(1.1))
+        simple("zoom-out", lambda: self._zoom(1 / 1.1))
+        simple("zoom-reset", lambda: self._zoom(None))
+
+    def _zoom(self, factor):
+        self.zoom = 1.0 if factor is None else max(.4, min(4.0, self.zoom * factor))
+        self._font()
+
+    def _cwd(self):
+        uri = self.term.get_current_directory_uri()
+        return Gio.File.new_for_uri(uri).get_path() if uri else None
+
+
+class Terminal(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.lumen.Terminal", flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        self.colours = theme()
+        for action, keys in ACCELS.items():
+            self.set_accels_for_action(action, keys)
+
+    def new_window(self, **kw):
+        w = Window(self, **kw)
+        w.present()
+        return w
+
+    def do_command_line(self, line):
+        args = line.get_arguments()[1:]
+        cwd, title, hold, command = line.get_cwd(), None, False, None
+        i = 0
+        while i < len(args):
+            a = args[i]
+            if a in ("-e", "-x", "--command", "--execute"):
+                command = args[i + 1:]
+                break
+            if a in ("-h", "--help"):
+                line.print_literal(__doc__.split("\n", 1)[0] + "\n")
+                return 0
+            if a == "--hold":
+                hold = True
+            elif a.startswith("--working-directory="):
+                cwd = a.split("=", 1)[1]
+            elif a == "--working-directory" and i + 1 < len(args):
+                i += 1
+                cwd = args[i]
+            elif a.startswith("--title="):
+                title = a.split("=", 1)[1]
+            elif a in ("-T", "--title") and i + 1 < len(args):
+                i += 1
+                title = args[i]
+            elif a.startswith("-"):
+                line.printerr_literal(_("lumen-terminal: unknown option %s") % a + "\n")
+                return 2
+            i += 1
+        if command is not None and len(command) == 1 and " " in command[0]:
+            ok, command = GLib.shell_parse_argv(command[0])     # xfce4-terminal's -x COMMAND as one string
+            if not ok:
+                return 2
+        self.new_window(argv=command or None, cwd=cwd, title=title, hold=hold)
+        return 0
+
+
+def main():
+    GLib.set_prgname("lumen-terminal")
+    GLib.set_application_name(_("Terminal"))
+    return Terminal().run(sys.argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
