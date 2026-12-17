@@ -34,7 +34,23 @@ Bluetooth, power, notifications, startup and more. It edits your `rc.xml` in pla
 | ![Appearance: a live preview and the themes to choose from](docs/screenshots/settings-appearance.jpg) | ![Displays and wallpaper: drag the monitors, choose a picture for each or one across all](docs/screenshots/settings-displays.jpg) |
 | ![The shelf: opacity, font, icons and what it shows](docs/screenshots/settings-taskbar.jpg) | ![Keyboard shortcuts](docs/screenshots/settings-shortcuts.jpg) |
 
+### Effects
+
+`lumen-compositor`, picom 12 with Lumen's changes, built with it, draws the windows (on X11):
+
+| | |
+| --- | --- |
+| ![A file manager window blowing away as dust while it closes](docs/screenshots/dust.jpg) | ![An editor bending like a curtain while it is dragged by its title bar](docs/screenshots/curtain.jpg) |
+| **Dust.** A closing window crumbles into dust from one side to the other, with what it showed until the last grain, and without a blank frame first. A new window comes in with a plain fade. | **Curtain.** A dragged window bends and ripples like cloth hanging from where you hold it, and settles back in a second when you let go (`wobbly-windows = true`). |
+
+Minimising takes a window down to its tile in one animation, and dragged windows glide along evenly, behind the pointer
+by a few milliseconds. On NVIDIA a 75 Hz monitor keeps its own pace beside a 60 Hz one, without tearing. The blur behind
+the shelf, the shadows and the round corners come from it too; a picom 12 of your own gives those, but not the dust or
+the curtain.
+
 ### Files
+
+![lumen-files: the home folder with the icon sidebar and the breadcrumb](docs/screenshots/files.jpg)
 
 `lumen-files` is Lumen's file manager: an icon sidebar, a breadcrumb, groups, previews on the space bar, tabs and undo,
 folders that open when files are held over them, and your own picture on any folder. `lumen-files --set-default` makes
@@ -48,9 +64,6 @@ The shelf and the menus take their colours from the theme, with text at 4.5:1 co
 
 ### Also
 
-- **Effects** (X11): blur behind the shelf, shadows, round corners and window animations, by `lumen-compositor`
-  (picom 12 with Lumen's changes, built with it) or a picom 12 of your own. Lumen's keeps a 75 Hz monitor beside a 60 Hz
-  one at its own pace on NVIDIA, glides dragged windows along evenly, and can make them flow like silk.
 - **A steady pointer**: `lumen-smoothmouse`, a system service, draws the pointer along the path of the mouse's reports
   and evens out the hand's jerks, so a line drawn with the mouse comes out straight.
 - **X11 and Wayland**: one binary and one `rc.xml`. On Wayland it is a compositor with layer-shell, foreign-toplevel and
