@@ -3040,3 +3040,75 @@ msgstr "Batería baja"
 
 msgid "%d%% left"
 msgstr "Queda un %d%%"
+
+msgid "Save As…"
+msgstr "Guardar como…"
+
+msgid "Find"
+msgstr "Buscar"
+
+msgid "Go to Line…"
+msgstr "Ir a la línea…"
+
+msgid "Wrap Lines"
+msgstr "Ajustar líneas"
+
+msgid "Previous"
+msgstr "Anterior"
+
+msgid "Next"
+msgstr "Siguiente"
+
+msgid "Replace with"
+msgstr "Reemplazar por"
+
+msgid "Save As"
+msgstr "Guardar como"
+
+msgid "_Save"
+msgstr "_Guardar"
+
+msgid "_Open"
+msgstr "_Abrir"
+
+msgid "The file is too big."
+msgstr "El archivo es demasiado grande."
+
+msgid "It is not a text file."
+msgstr "No es un archivo de texto."
+
+msgid "“%(name)s” could not be opened: %(why)s"
+msgstr "«%(name)s» no se pudo abrir: %(why)s"
+
+msgid "It could not be saved: %s"
+msgstr "No se pudo guardar: %s"
+
+msgid "Save the changes to “%s” before closing?"
+msgstr "¿Guardar los cambios de «%s» antes de cerrar?"
+
+msgid "Untitled"
+msgstr "Sin título"
+
+msgid "What was changed since the last time it was saved is lost otherwise."
+msgstr "Si no, se pierde lo que cambió desde la última vez que se guardó."
+
+msgid "Close without Saving"
+msgstr "Cerrar sin guardar"
+
+msgid "Line"
+msgstr "Línea"
+
+msgid "Column"
+msgstr "Columna"
+
+msgid "Go to Line"
+msgstr "Ir a la línea"
+
+msgid "Go"
+msgstr "Ir"
+
+msgid "Text Editor"
+msgstr "Editor de texto"
+
+msgid "lumen-edit: unknown option %s"
+msgstr "lumen-edit: opción desconocida %s"
