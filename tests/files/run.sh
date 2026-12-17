@@ -1190,6 +1190,14 @@ until_ dialog '^Instalar$'; ok $? "an AppImage dropped on Applications asks befo
 xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Instalar$' | head -1)"; key alt+i
 until_ test -x "$HOME/Applications/Probe-1.2.3-x86_64.AppImage"; ok $? "installing moves it there, to run"
 until_ at "$HOME/Applications"; ok $? "and shows the Applications folder"
+# deleting an application there is uninstalling it
+APP=$(ls /usr/share/applications/*.desktop | head -1)
+ln -s "$APP" "$HOME/Applications/$(basename "$APP")"
+sleep 1; xdotool windowactivate --sync "$(newest_window)"; key ctrl+a; key Delete
+until_ dialog '^Desinstalar$'; ok $? "Delete on an installed application asks to uninstall it"
+[ -L "$HOME/Applications/$(basename "$APP")" ]; ok $? "and does nothing until then"
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Desinstalar$' | head -1)"; key Escape
+until_ eval '! dialog "^Desinstalar$"'
 ON=
 quit_app
 

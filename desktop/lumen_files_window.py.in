@@ -1750,6 +1750,9 @@ class Window(Gtk.ApplicationWindow):
                     clip.append(text, action)
         menu.append_section(None, clip)
         second = Gio.Menu()
+        # in the Applications folder, what is an application is uninstalled, not trashed or deleted
+        uninstall = apps.is_apps(tab.uri) and any(
+            not e.is_dir and apps.launchable(Gio.File.new_for_uri(e.uri).get_path() or "") for e in chosen)
         if not trash:
             second.append(_("Rename…"), "win.rename")
             if not many:
@@ -1757,8 +1760,9 @@ class Window(Gtk.ApplicationWindow):
                 second.append(_("New file…"), "win.new-file")
             second.append(_("Create Link"), "win.link")
             # in Recent, Delete takes a file out of the list: the file stays
-            second.append(_("Remove from Recent") if tab.recent else _("Move to the Trash"), "win.trash")
-        if not tab.recent:
+            second.append(_("Remove from Recent") if tab.recent else
+                          _("Uninstall") if uninstall else _("Move to the Trash"), "win.trash")
+        if not tab.recent and not uninstall:
             second.append(_("Delete for good…"), "win.delete")
         if in_trash(tab.uri):
             second.append(_("Empty Trash"), "win.empty-trash")
