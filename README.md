@@ -82,6 +82,9 @@ The shelf and the menus take their colours from the theme, with text at 4.5:1 co
 
 ## Install
 
+Or let an AI agent do it: [two prompts to copy and paste](docs/install-with-ai.md), one for only the dock and one for
+the full suite.
+
 ```sh
 sudo apt-get install build-essential meson ninja-build pkg-config gettext \
   libglib2.0-dev libxml2-dev libpango1.0-dev libcairo2-dev libx11-dev libxft-dev \
@@ -129,6 +132,7 @@ By hand: set `<shelf><enabled>yes</enabled></shelf>` in `~/.config/lumen/rc.xml`
 
 ## Documentation
 
+- [Install with an AI agent](docs/install-with-ai.md): prompts to paste for only the dock or the full suite.
 - [Configuration](docs/configuration.md): themes, pins, fonts and icons, menus, wifi, volume, power, music, weather,
   troubleshooting and every shelf option.
 - [Shelf internals](doc/shelf.md), [screenshots for r/unixporn](doc/screenshots.md), [backends](docs/design/backends.md)
