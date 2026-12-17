@@ -88,9 +88,9 @@
       </startupnotify>
     </action>
   </item>
-  <item label="Xfce Terminal">
+  <item label="Lumen Terminal">
     <action name="Execute">
-      <command>xfce4-terminal</command>
+      <command>lumen-terminal</command>
       <startupnotify>
         <enabled>yes</enabled>
       </startupnotify>
@@ -358,9 +358,9 @@
       <startupnotify><enabled>yes</enabled></startupnotify>
     </action>
   </item>
-  <item label="Xfce Settings">
+  <item label="Lumen Settings">
     <action name="Execute">
-      <command>xfce-setting-show</command>
+      <command>lumen-settings</command>
       <startupnotify><enabled>yes</enabled></startupnotify>
     </action>
   </item>

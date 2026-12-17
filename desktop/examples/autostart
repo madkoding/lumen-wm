@@ -14,11 +14,14 @@ nitrogen --restore &
 # shelf looks for a compositor when it is made, so Lumen is told once there is one
 lumen-compositor -b && lumen-wm --reconfigure
 
-# Themes, fonts, keyboard, mouse and displays
-xfsettingsd &
+# Themes, fonts, keyboard and mouse, as set in Lumen Settings
+lumen-settingsd &
+
+# The power: the screen, suspending, the power button and the battery
+lumen-power &
 
 # Notifications, over the taskbar's clock. Only one program can show them, so
-# don't start another (xfce4-notifyd, dunst) before it
+# don't start another (dunst, xfce4-notifyd) before it
 lumen-notify &
 
 # The start menu, kept ready. A tap on the Super key opens it: xcape turns it

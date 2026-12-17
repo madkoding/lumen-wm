@@ -13,10 +13,10 @@ OURS = ["lumen/rc.xml", "lumen/autostart", "lumen/menu.xml"]
 
 # the first that is installed is pinned: command, window class
 PINS = [
-    ("Terminal", "utilities-terminal", [("xfce4-terminal", "Xfce4-terminal"), ("kitty", "kitty"),
+    ("Terminal", "utilities-terminal", [("lumen-terminal", "lumen-terminal"), ("kitty", "kitty"),
                                         ("alacritty", "Alacritty"), ("gnome-terminal", "Gnome-terminal"),
                                         ("konsole", "konsole"), ("xterm", "XTerm")]),
-    ("Files", "system-file-manager", [("thunar", "Thunar"), ("nautilus", "org.gnome.Nautilus"),
+    ("Files", "system-file-manager", [("lumen-files", "lumen-files"), ("nautilus", "org.gnome.Nautilus"),
                                       ("dolphin", "dolphin"), ("pcmanfm", "Pcmanfm"), ("nemo", "Nemo")]),
     ("Browser", "web-browser", [("firefox", "firefox"), ("firefox-esr", "firefox-esr"),
                                 ("chromium", "Chromium"), ("chromium-browser", "Chromium-browser"),
@@ -24,14 +24,13 @@ PINS = [
 ]
 
 # the programs whose own icon is not named as the command
-OWN_ICONS = {"xfce4-terminal": "org.xfce.terminal", "thunar": "org.xfce.thunar",
+OWN_ICONS = {"lumen-terminal": "utilities-terminal", "lumen-files": "system-file-manager",
              "nautilus": "org.gnome.Nautilus", "gnome-terminal": "org.gnome.Terminal",
              "konsole": "utilities-terminal", "dolphin": "system-file-manager"}
 
 # the Debian package of each thing that is worth having
-PACKAGES = [("picom", "picom"), ("nitrogen", "nitrogen"), ("xfsettingsd", "xfce4-settings"),
-            ("xcape", "xcape"), ("xdotool", "xdotool"), ("thunar", "thunar"),
-            ("xfce4-terminal", "xfce4-terminal")]
+PACKAGES = [("picom", "picom"), ("nitrogen", "nitrogen"), ("xinput", "xinput"), ("xset", "x11-xserver-utils"),
+            ("setxkbmap", "x11-xkb-utils"), ("xcape", "xcape"), ("xdotool", "xdotool")]
 ICONS = ("Papirus-Dark", "papirus-icon-theme")
 
 
@@ -142,6 +141,8 @@ def rc(path, compositor, start_menu):
 
     used = {bind.key for bind in config.keybinds()}
     keys = [("W-Return", p["command"]) for p in pins if p["name"] == "Terminal"]
+    if shutil.which("lumen-power"):
+        keys.append(("XF86PowerOff", "lumen-power --button"))
     if start_menu:
         keys.append(("C-A-space", "lumen-start"))   # what xcape makes of the Super key
     for key, command in keys:
