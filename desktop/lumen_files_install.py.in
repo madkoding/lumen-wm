@@ -1,0 +1,119 @@
+"""The window that installs a .deb or an AppImage dropped on the Applications folder, for lumen-files."""
+import gettext, os
+
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gio, GLib, Gtk
+
+import lumen_files_apps as apps
+from lumen_files_view import label
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+
+
+class Install(Gtk.Dialog):
+    """Asks, installs, and calls done(uris) with what now is in the Applications folder."""
+
+    def __init__(self, parent, uri, kind, done):
+        super().__init__(title=_("Install"), transient_for=parent)
+        self.get_style_context().add_class("files-dialog")
+        self.set_resizable(False)
+        self.path, self.kind, self.done = Gio.File.new_for_uri(uri).get_path(), kind, done
+        self.busy, self.package = False, None
+        box = self.get_content_area()
+        box.set_spacing(8)
+        box.set_border_width(16)
+        name, about = apps.app_name(os.path.basename(self.path)), ""
+        if kind == "deb":
+            try:
+                info = apps.deb_info(self.path)
+                name, self.package = info["Package"], info["Package"]
+                about = "%s\n%s" % (info.get("Version", ""), info.get("Description", ""))
+                note = _("It will be installed on the system, as administrator. Install only packages you trust.")
+            except OSError as e:
+                note = _("It is not a package that can be installed: %s") % label(str(e))
+        else:
+            note = _("It will be moved to Applications and allowed to run. Install only programs you trust.")
+        title = Gtk.Label(xalign=0, wrap=True, max_width_chars=48)
+        title.set_markup("<b>%s</b>" % GLib.markup_escape_text(_("Install “%s”?") % label(name)))
+        for w in (title, Gtk.Label(label=label(about).strip(), xalign=0, wrap=True, max_width_chars=48),
+                  Gtk.Label(label=note, xalign=0, wrap=True, max_width_chars=48)):
+            box.pack_start(w, False, False, 0)
+        self.spinner = Gtk.Spinner(no_show_all=True)
+        self.status = Gtk.Label(xalign=0, wrap=True, max_width_chars=48, selectable=True, no_show_all=True)
+        box.pack_start(self.spinner, False, False, 0)
+        box.pack_start(self.status, False, False, 0)
+        self.cancel = self.add_button(_("_Cancel"), Gtk.ResponseType.CANCEL)
+        self.accept = self.add_button(_("_Install"), Gtk.ResponseType.OK)
+        self.accept.get_style_context().add_class("suggested-action")
+        self.accept.set_sensitive(kind != "deb" or self.package is not None)
+        self.set_default_response(Gtk.ResponseType.CANCEL)
+        self.connect("response", self._response)
+        self.connect("delete-event", lambda *_a: self.busy)     # not while it installs
+        box.show_all()
+
+    def _response(self, dialog, r):
+        if r != Gtk.ResponseType.OK:
+            if not self.busy:
+                self.destroy()
+            return
+        self.busy = True
+        self.accept.set_sensitive(False)
+        self.cancel.set_sensitive(False)
+        self.spinner.show()
+        self.spinner.start()
+        self._say(_("Installing…"))
+        if self.kind == "appimage":
+            try:
+                self._finished([apps.install_appimage(self.path)])
+            except OSError as e:
+                self._failed(e.strerror or str(e))
+            return
+        try:
+            process = Gio.Subprocess.new(apps.deb_command(self.path), Gio.SubprocessFlags.STDOUT_PIPE |
+                                         Gio.SubprocessFlags.STDERR_MERGE)
+        except GLib.Error as e:
+            self._failed(e.message)
+            return
+        process.communicate_async(None, None, self._installed)
+
+    def _installed(self, process, result):
+        try:
+            _ok, out, _err = process.communicate_finish(result)
+        except GLib.Error as e:
+            self._failed(e.message)
+            return
+        if not process.get_successful():
+            text = out.get_data().decode("utf-8", "replace") if out is not None else ""
+            self._failed("\n".join(text.strip().split("\n")[-6:]))
+            return
+        try:
+            links = apps.link_launchers(apps.package_launchers(self.package))
+        except OSError as e:
+            self._failed(e.strerror or str(e))
+            return
+        if links:
+            self._finished(links)
+        else:
+            self._stop()
+            self._say(_("It is installed. It brings no application to open."))
+
+    def _say(self, text):
+        self.status.set_text(text)
+        self.status.show()
+
+    def _stop(self):
+        self.busy = False
+        self.spinner.stop()
+        self.spinner.hide()
+        self.cancel.set_sensitive(True)
+        self.cancel.set_label(_("_Close"))
+
+    def _failed(self, why):
+        self._stop()
+        self._say(_("It could not be installed: %s") % label(why))
+
+    def _finished(self, uris):
+        self.busy = False
+        self.done(uris)
+        self.destroy()

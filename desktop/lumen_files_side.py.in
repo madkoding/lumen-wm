@@ -106,7 +106,7 @@ class Place:
 
 
 class Sidebar(Gtk.Box):
-    """on_open(uri, new_tab) opens a place; on_error(text) tells what went wrong."""
+    """on_open(uri, new_window) opens a place; on_error(text) tells what went wrong."""
 
     __gsignals__ = {"changed": (GObject.SignalFlags.RUN_LAST, None, ())}
 
@@ -411,7 +411,7 @@ class Sidebar(Gtk.Box):
             menu.append(i)
 
         item(_("Open"), lambda: self._activate(place, False))
-        item(_("Open in new tab"), lambda: self._activate(place, True))
+        item(_("Open in new window"), lambda: self._activate(place, True))
         if place.kind == "bookmark":
             menu.append(Gtk.SeparatorMenuItem())
             item(_("Remove bookmark"), lambda: self.remove_bookmark(place.uri))
@@ -427,11 +427,11 @@ class Sidebar(Gtk.Box):
         menu.connect("deactivate", lambda *_: GLib.idle_add(menu.destroy))
         menu.popup_at_pointer(event)
 
-    def _activate(self, place, new_tab):
+    def _activate(self, place, new_window):
         if place.uri:
-            self.on_open(place.uri, new_tab)
+            self.on_open(place.uri, new_window)
         elif place.volume is not None:
-            self._mount(place, new_tab)
+            self._mount(place, new_window)
 
     def _operation(self):
         top = self.get_toplevel()
@@ -441,8 +441,8 @@ class Sidebar(Gtk.Box):
         if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.FAILED_HANDLED):
             self.on_error(text % {"error": label(e.message)})
 
-    def _mount(self, place, new_tab):
-        """Mount a volume, and open it after unless new_tab is None."""
+    def _mount(self, place, new_window):
+        """Mount a volume, and open it after unless new_window is None."""
         def done(volume, result):
             try:
                 volume.mount_finish(result)
@@ -450,8 +450,8 @@ class Sidebar(Gtk.Box):
                 self._failed(e, _("It could not be mounted: %(error)s"))
                 return
             m = volume.get_mount()
-            if m is not None and new_tab is not None:
-                self.on_open(m.get_root().get_uri(), new_tab)
+            if m is not None and new_window is not None:
+                self.on_open(m.get_root().get_uri(), new_window)
         place.volume.mount(Gio.MountMountFlags.NONE, self._operation(), None, done)
 
     def _unmount(self, mount):

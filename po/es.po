@@ -2917,3 +2917,36 @@ msgstr "Solo se puede usar una imagen de este equipo."
 
 msgid "The icon could not be changed: %s"
 msgstr "No se pudo cambiar el icono: %s"
+
+msgid "Open in new window"
+msgstr "Abrir en una ventana nueva"
+
+msgid "Install"
+msgstr "Instalar"
+
+msgid "It will be installed on the system, as administrator. Install only packages you trust."
+msgstr "Se instalará en el sistema, como administrador. Instala solo paquetes en los que confíes."
+
+msgid "It is not a package that can be installed: %s"
+msgstr "No es un paquete que se pueda instalar: %s"
+
+msgid "It will be moved to Applications and allowed to run. Install only programs you trust."
+msgstr "Se moverá a Applications y se le permitirá ejecutarse. Instala solo programas en los que confíes."
+
+msgid "Install “%s”?"
+msgstr "¿Instalar «%s»?"
+
+msgid "_Install"
+msgstr "_Instalar"
+
+msgid "Installing…"
+msgstr "Instalando…"
+
+msgid "It is installed. It brings no application to open."
+msgstr "Se ha instalado. No trae ninguna aplicación que abrir."
+
+msgid "It could not be installed: %s"
+msgstr "No se pudo instalar: %s"
+
+msgid "Packages"
+msgstr "Paquetes"

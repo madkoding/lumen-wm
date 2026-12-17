@@ -345,6 +345,8 @@ class FileView(Gtk.Box):
 
     def label(self, entry):
         """How entry's name is shown."""
+        if entry.title:
+            return label(entry.title)
         text = self._labels.get(entry.name)
         if text is None:
             text = self._labels[entry.name] = label(entry.name)
@@ -759,13 +761,16 @@ class FileView(Gtk.Box):
             kind = folder_icon(Gio.File.new_for_uri(entry.uri).get_path(), GLib.get_home_dir(), special)
         else:
             kind = entry.content_type
+        if entry.app_icon:
+            kind = "app:" + entry.app_icon
         key = (kind, size)
         if entry.icon:
             custom = self._custom(entry.icon, size)
             if custom is not None:
                 return custom
         if key not in self._icons:
-            gicon = Gio.ThemedIcon.new_from_names([kind, "folder"]) if entry.is_dir else \
+            gicon = Gio.Icon.new_for_string(entry.app_icon) if entry.app_icon else \
+                Gio.ThemedIcon.new_from_names([kind, "folder"]) if entry.is_dir else \
                 Gio.content_type_get_icon(kind)
             theme = Gtk.IconTheme.get_default()
             scale = self.area.get_scale_factor()

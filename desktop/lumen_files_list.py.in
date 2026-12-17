@@ -1,6 +1,7 @@
 """Listing a folder for lumen-files without blocking, and following what happens to it (no GTK)."""
 from gi.repository import Gio, GLib
 
+import lumen_files_apps as apps
 from lumen_files_icons import ATTRIBUTE, icon_path
 from lumen_files_model import Entry
 
@@ -26,7 +27,11 @@ def nearest_parent(uri):
 def _entry(f, info):
     """The Entry of f. A link says what it points to, and that it is a link."""
     is_dir = info.get_file_type() == Gio.FileType.DIRECTORY
-    return Entry(uri=f.get_uri(), name=info.get_name(), is_dir=is_dir,
+    title = app_icon = None
+    parent = f.get_parent()
+    if parent is not None and parent.get_path() == apps.folder():
+        title, app_icon = apps.shown(f.get_path(), is_dir)
+    return Entry(uri=f.get_uri(), name=info.get_name(), title=title, app_icon=app_icon, is_dir=is_dir,
                  size=info.get_attribute_uint64("standard::size"),
                  mtime=info.get_attribute_uint64("time::modified"),
                  created=info.get_attribute_uint64("time::created") if info.has_attribute("time::created") else None,

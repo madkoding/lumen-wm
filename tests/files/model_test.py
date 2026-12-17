@@ -104,6 +104,8 @@ class Group(unittest.TestCase):
         files = [e(t, content_type=t) for t in types] + [e("d", is_dir=True, content_type="inode/directory")]
         self.assertEqual(ids(group_entries(files, "type", NOW)),
                          ["folders", "images", "videos", "audio", "documents", "archives", "other"])
+        self.assertEqual(ids(group_entries([e("a.deb", content_type="application/vnd.debian.binary-package")],
+                                           "type", NOW)), ["packages"])
 
     def test_documents_and_archives(self):
         def kind(t):
@@ -114,6 +116,15 @@ class Group(unittest.TestCase):
         for t in ("application/x-compressed-tar", "application/x-7z-compressed", "application/vnd.rar",
                   "application/vnd.ms-cab-compressed"):
             self.assertEqual(kind(t), "archives", t)
+
+    def test_packages_are_not_archives(self):
+        def kind(name, t):
+            return group_entries([e(name, content_type=t)], "type", NOW)[0].id
+        for name, t in (("a.deb", "application/vnd.debian.binary-package"), ("a.rpm", "application/x-rpm"),
+                        ("A.AppImage", "application/vnd.appimage"), ("b.snap", "application/vnd.snap"),
+                        ("c.flatpakref", "application/vnd.flatpak.ref"), ("odd.DEB", "application/octet-stream")):
+            self.assertEqual(kind(name, t), "packages", name)
+        self.assertEqual(kind("a.zip", "application/zip"), "archives")
 
     def test_group_keeps_sort_order(self):
         files = sort_entries([e("x10"), e("x2"), e("x1")], "name", True)

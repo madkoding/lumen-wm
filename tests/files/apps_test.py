@@ -1,0 +1,85 @@
+import os, shutil, subprocess, tempfile, unittest
+from unittest import mock
+
+from gi.repository import Gio, GLib
+
+import lumen_files_apps as apps
+
+
+class Names(unittest.TestCase):
+    def test_only_the_applications_name(self):
+        for filename, name in (("ALCOM.AppImage", "ALCOM"), ("Obsidian-1.5.3-x86_64.AppImage", "Obsidian"),
+                               ("krita_5.2.0_amd64.deb", "krita"), ("My Tool v2.1 linux.AppImage", "My Tool"),
+                               ("Blender-x86_64.AppImage", "Blender"), ("org.gimp.GIMP.desktop", "org.gimp.GIMP"),
+                               ("7zip.AppImage", "7zip"), (".deb", ".deb")):
+            self.assertEqual(apps.app_name(filename), name, filename)
+
+
+class Installing(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.TemporaryDirectory()
+        self.addCleanup(self.home.cleanup)
+        h = self.home.name
+        for patch in (mock.patch.object(GLib, "get_home_dir", return_value=h),
+                      mock.patch.object(GLib, "get_user_data_dir", return_value=h + "/data")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def file(self, name, data=b"x"):
+        path = os.path.join(self.home.name, name)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def test_an_appimage_moves_in_runs_and_joins_the_start_menu(self):
+        source = self.file('My "App" $1-2.0.AppImage')
+        uri = apps.install_appimage(source)
+        dest = Gio.File.new_for_uri(uri).get_path()
+        self.assertEqual(os.path.dirname(dest), self.home.name + "/Applications")
+        self.assertFalse(os.path.exists(source))
+        self.assertTrue(os.access(dest, os.X_OK))
+        self.assertEqual(apps.launchable(dest), "program")
+        entry, = os.listdir(self.home.name + "/data/applications")
+        key = GLib.KeyFile()
+        key.load_from_file(self.home.name + "/data/applications/" + entry, GLib.KeyFileFlags.NONE)
+        ok, argv = GLib.shell_parse_argv(key.get_string("Desktop Entry", "Exec").replace("%%", "%"))
+        self.assertEqual(argv, [dest])
+
+    def test_it_does_not_write_over_one_already_there(self):
+        apps.install_appimage(self.file("A.AppImage", b"old"))
+        with self.assertRaises(FileExistsError):
+            apps.install_appimage(self.file("A.AppImage", b"new"))
+        with open(self.home.name + "/Applications/A.AppImage", "rb") as f:
+            self.assertEqual(f.read(), b"old")
+
+    def test_what_can_be_installed(self):
+        for name, kind in (("a.deb", "deb"), ("b.APPIMAGE", "appimage"), ("c.txt", None)):
+            self.assertEqual(apps.kind(Gio.File.new_for_path(self.file(name)).get_uri()), kind)
+        self.assertIsNone(apps.kind("http://example.org/a.deb"))
+        with self.assertRaises(OSError):
+            apps.deb_info(self.file("bad.deb"))
+
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "no dpkg-deb")
+    def test_a_packages_name_and_version(self):
+        root = os.path.join(self.home.name, "pkg", "DEBIAN")
+        os.makedirs(root)
+        with open(root + "/control", "w") as f:
+            f.write("Package: lumen-probe\nVersion: 1.2\nArchitecture: all\nMaintainer: x\nDescription: A probe\n")
+        subprocess.run(["dpkg-deb", "--root-owner-group", "-b", os.path.dirname(root), self.home.name + "/p.deb"],
+                       check=True, capture_output=True)
+        self.assertEqual(apps.deb_info(self.home.name + "/p.deb"),
+                         {"Package": "lumen-probe", "Version": "1.2", "Description": "A probe"})
+
+    def test_how_a_package_is_installed(self):
+        with_pkexec = apps.deb_command("/x/a.deb", have=lambda n: "/usr/bin/" + n)
+        self.assertEqual(with_pkexec[0], "pkexec")
+        with_sudo = apps.deb_command("/x/a.deb", have=lambda n: n == "sudo" or None, silent_sudo=True)
+        self.assertEqual(with_sudo[:2], ["sudo", "-n"])
+        asking = apps.deb_command("/x/a.deb", have=lambda n: None, silent_sudo=False)
+        self.assertEqual(asking[0], "x-terminal-emulator")
+        for argv in (with_pkexec, with_sudo, asking):
+            self.assertEqual(argv[-2:], ["--no-remove", "/x/a.deb"])
+
+
+if __name__ == "__main__":
+    unittest.main()

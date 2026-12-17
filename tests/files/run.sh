@@ -120,12 +120,20 @@ until_() {
     return 1
 }
 # the state of one of the first window's actions, as GVariant text
+# the windows' numbers, the newest last
+numbers() {
+    gdbus introspect --session --dest org.lumen.Files --object-path /org/lumen/Files/window 2>/dev/null |
+        sed -n 's/^ *node \([0-9][0-9]*\).*/\1/p' | sort -n
+}
+# N windows besides the first
+wins() { [ "$(numbers | wc -l)" = $(($1 + 1)) ]; }
+# $1 ... of the newest window, not of the first
+new() { ON=$(numbers | tail -1) "$@"; }
 state() {
-    gdbus call --session --dest org.lumen.Files --object-path /org/lumen/Files/window/1 \
+    gdbus call --session --dest org.lumen.Files --object-path "/org/lumen/Files/window/${ON:-1}" \
         --method org.gtk.Actions.Describe "$1" 2>/dev/null | sed -n "s/.*\[<\(.*\)>\].*/\1/p"
 }
 at() { [ "$(state location)" = "'file://$1'" ]; }
-tab() { [ "$(state tab)" = "$1" ]; }
 key() { xdotool key --clearmodifiers "$@"; sleep 0.3; }
 # select a file of the folder shown by searching for it: Escape, its name,
 # Down to the first found, Escape back to the folder with it selected
@@ -245,18 +253,19 @@ until_ at "$D/carpeta%F1/in"; ok $? "and Ctrl+L shows its path, to type more aft
 key alt+Up; until_ at "$D/carpeta%F1"
 key alt+Up; until_ at "$D"
 
-key ctrl+t
-until_ tab 1; ok $? "Ctrl+T opens a tab"
-until_ at "$D"; ok $? "on the same folder"
+key ctrl+n
+until_ wins 1; ok $? "Ctrl+N opens another window"
+until_ new at "$HOME"; ok $? "on the home folder"
 key ctrl+w
-until_ tab 0; ok $? "Ctrl+W closes it"
+until_ wins 0; ok $? "Ctrl+W closes it"
 
 lumen-files "$D/gone/child" 2>>"$WORK/log"
-until_ at "$D/gone/child"; ok $? "another call opens in the same window"
+until_ new at "$D/gone/child"; ok $? "another call opens in a window of its own"
+wins 1 && at "$D"; ok $? "leaving the first as it was"
 rm -rf "$D/gone"
-until_ at "$D"; ok $? "a folder that disappears gives way to the nearest one above"
-state message | grep -q "«child» ya no existe"; ok $? "saying so"
-key ctrl+w; until_ tab 0
+until_ new at "$D"; ok $? "a folder that disappears gives way to the nearest one above"
+new state message | grep -q "«child» ya no existe"; ok $? "saying so"
+key ctrl+w; until_ wins 0
 
 # "show in folder", as browsers ask for it: org.freedesktop.FileManager1
 W1=$(xdotool search --onlyvisible --classname '^lumen-files$' | head -1)
@@ -292,16 +301,16 @@ lumen-files --service; ok $? "--service"
 until_ owner; ok $? "and the running one answers for FileManager1"
 fm1 ShowItems "['file://$D/sub/inside.txt']" lumen_TIME0
 ok $? "the running window answers ShowItems"
-until_ at "$D/sub"; ok $? "with the file's folder"
-until_ tab 1; ok $? "in a tab of its own"
+until_ new at "$D/sub"; ok $? "with the file's folder"
+until_ wins 1; ok $? "in a window of its own"
 until_ copied "file://$D/sub/inside.txt"; ok $? "and the file selected"
-key ctrl+w; until_ tab 0
+key ctrl+w; until_ wins 0
 fm1 ShowFolders "['file://$D/sub']"
-until_ at "$D/sub"; ok $? "ShowFolders opens the folder"
-key ctrl+w; until_ tab 0
+until_ new at "$D/sub"; ok $? "ShowFolders opens the folder"
+key ctrl+w; until_ wins 0
 fm1 ShowItems "['http://example.com/x', 'file:///nonexistent/x', 'trash:///x', '/etc/passwd', '-x']"
 ok $? "what is not a local file that exists is ignored"
-sleep 1; tab 0 && at "$D"; ok $? "and opens nothing"
+sleep 1; wins 0 && at "$D"; ok $? "and opens nothing"
 # too long for a command line: from Python
 python3 -c 'import sys
 from gi.repository import Gio, GLib
@@ -309,16 +318,17 @@ uris = ["file://%s/many/f%05d.txt" % (sys.argv[1], i) for i in range(20000)]
 Gio.bus_get_sync(Gio.BusType.SESSION).call_sync("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
     "org.freedesktop.FileManager1", "ShowItems", GLib.Variant("(ass)", (uris, "")), None, 0, 20000)' "$D"
 ok $? "20 000 items at once are taken"
-until_ at "$D/many"; ok $? "and shown in their folder"
-until_ eval 'gdbus call --session --dest org.lumen.Files --object-path /org/lumen/Files/window/1 \
+until_ new at "$D/many"; ok $? "and shown in their folder"
+until_ eval 'gdbus call --session --dest org.lumen.Files --object-path /org/lumen/Files/window/$(numbers | tail -1) \
     --method org.gtk.Actions.List >/dev/null'; ok $? "with the window still answering"
-key ctrl+w; until_ tab 0
+key ctrl+w; until_ wins 0
 fm1 ShowItemProperties "['file://$D/a.txt']"
 until_ dialog Propiedades; ok $? "ShowItemProperties shows its properties"
 xdotool windowactivate --sync "$(xdotool search --onlyvisible --name Propiedades | head -1)"; key Escape
 until_ eval '! dialog Propiedades'
-until_ tab 1 && at "$D"; ok $? "in a tab with its folder"
-xdotool windowactivate --sync "$W1"; key ctrl+w; until_ tab 0
+until_ wins 1 && new at "$D"; ok $? "in a window with its folder"
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --classname '^lumen-files$' | tail -1)"; key ctrl+w; until_ wins 0
+xdotool windowactivate --sync "$W1"
 
 # a bus as a session's, that starts what its service files say, with Thunar's
 # there too: FileManager1 starts lumen-files, which shows the file
@@ -393,14 +403,15 @@ fi
 ok $? "refused, they make nothing"
 
 lumen-files "$D/many" 2>>"$WORK/log"
-until_ at "$D/many"
+until_ new at "$D/many"
 start=$(date +%s%N)
-xdotool key --clearmodifiers ctrl+t
-until_ tab 2
+xdotool key --clearmodifiers ctrl+n
+until_ wins 2
 took=$(( ($(date +%s%N) - start) / 1000000 ))
-[ "$(state tab)" = 2 ] && [ "$took" -lt 1000 ]
-ok $? "while 20 000 files load, Ctrl+T answers ($took ms)"
-key ctrl+w; key ctrl+w; until_ tab 0
+wins 2 && [ "$took" -lt 1000 ]
+ok $? "while 20 000 files load, Ctrl+N answers ($took ms)"
+key ctrl+w; sleep 0.5; key ctrl+w; until_ wins 0
+xdotool windowactivate --sync "$W1"
 
 W=$(xdotool search --onlyvisible --classname '^lumen-files$' | head -1)
 BG=$(PYTHONPATH=$PREFIX/share/lumen-wm python3 -c 'from lumen_theme import theme; print(theme()["bg"][1:].upper())')
@@ -423,8 +434,9 @@ click_place "file://$HOME/Docs" 1
 until_ at "$HOME/Docs"; ok $? "a click on a place opens it"
 [ "$(place "file://$HOME/Docs" | cut -f8)" = 1 ]; ok $? "and marks it as the one shown"
 click_place "file://$HOME" 2
-until_ tab 1; ok $? "a middle click opens it in a tab"
-if tab 1; then until_ at "$HOME"; key ctrl+w; until_ tab 0; fi
+until_ wins 1; ok $? "a middle click opens it in another window"
+if wins 1; then until_ new at "$HOME"; key ctrl+w; until_ wins 0; fi
+xdotool windowactivate --sync "$W1"
 
 printf 'file://%s Sub\nfile://%s\n' "$D/sub" "$HOME/Docs" >>"$BOOKMARKS"
 until_ eval '[ "$(place "file://$D/sub" | cut -f2)" = Sub ]'
@@ -917,12 +929,13 @@ go "$D"
 key Escape; xdotool type --delay 20 f1
 until_ eval '[ "$(state search)" = "'"'f1'"'" ]'
 start=$(date +%s%N)
-xdotool key --clearmodifiers ctrl+t
-until_ tab 1
+xdotool key --clearmodifiers ctrl+n
+until_ wins 1
 took=$(( ($(date +%s%N) - start) / 1000000 ))
-[ "$(state tab)" = 1 ] && [ "$took" -lt 1000 ]
-ok $? "while a search finds 11 000 files, Ctrl+T answers ($took ms)"
-key ctrl+w; until_ tab 0
+wins 1 && [ "$took" -lt 1000 ]
+ok $? "while a search finds 11 000 files, Ctrl+N answers ($took ms)"
+key ctrl+w; until_ wins 0
+xdotool windowactivate --sync "$W1"
 until_ eval 'state message | grep -q "primeros 5000 encontrados"'; ok $? "it stops at the first 5000, saying so"
 key Escape; until_ eval '[ "$(state search)" = "'"''"'" ]'
 # what went wrong in an operation is still said when the search, made
@@ -1131,6 +1144,54 @@ else
         ok 0 "$t # SKIP no mpv"
     done
 fi
+
+# windows open where, and as big as, the last one was left
+quit_app() {
+    gdbus call --session --dest org.lumen.Files --object-path /org/lumen/Files \
+        --method org.gtk.Actions.Activate quit '[]' {} >/dev/null 2>&1
+    until_ eval '! xdotool search --onlyvisible --classname "^lumen-files$" >/dev/null'
+}
+newest_window() { xdotool search --onlyvisible --classname '^lumen-files$' | tail -1; }
+geometry() { xwininfo -id "$(newest_window)" | grep -E 'Absolute|Width|Height' | tr -dc '0-9\n' | tr '\n' ' '; }
+quit_app
+lumen-files --new-window "$D" 2>>"$WORK/log" &
+until_ newest_window >/dev/null; sleep 1
+xdotool windowsize "$(newest_window)" 720 480 windowmove "$(newest_window)" 90 70; sleep 1
+left=$(geometry)
+quit_app
+lumen-files --new-window "$D" 2>>"$WORK/log" &
+until_ newest_window >/dev/null; sleep 1
+[ "$(geometry)" = "$left" ]; ok $? "a window comes back where and as big as it was ($left, $(geometry))"
+
+# a .deb or an AppImage dropped on the Applications folder is installed there
+quit_app
+mkdir -p "$HOME/Applications" "$D/inst"
+printf '#!/bin/sh\n' >"$D/inst/Probe-1.2.3-x86_64.AppImage"
+lumen-files --new-window "$D/inst" 2>>"$WORK/log" &
+until_ newest_window >/dev/null; sleep 1
+W=$(newest_window)
+go() { gdbus call --session --dest org.lumen.Files \
+    --object-path "/org/lumen/Files/window/$(numbers | tail -1)" \
+    --method org.gtk.Actions.Activate location "[<'file://$1'>]" {} >/dev/null; sleep 1; }
+drag_() { ON=$(numbers | tail -1) drag "$@"; }
+ON=$(numbers | tail -1)
+until_ eval '[ -n "$(centre "file://$D/inst/Probe-1.2.3-x86_64.AppImage")" ]'
+click_place "file://$HOME/Applications" 1 2>/dev/null || true
+go "$D/inst"
+gdbus call --session --dest org.lumen.Files --object-path "/org/lumen/Files/window/$ON" \
+    --method org.gtk.Actions.Activate bookmark '[]' {} >/dev/null 2>&1 || true
+printf 'file://%s\n' "$HOME/Applications" >>"$BOOKMARKS"
+until_ eval '[ -n "$(place "file://$HOME/Applications")" ]'
+drag "file://$D/inst/Probe-1.2.3-x86_64.AppImage" $(place "file://$HOME/Applications" |
+    awk -F'\t' '{ print $4 + int($6 / 2), $5 + int($7 / 2) }')
+dialog() { xdotool search --onlyvisible --name "$1" >/dev/null 2>&1; }
+until_ dialog '^Instalar$'; ok $? "an AppImage dropped on Applications asks before installing"
+[ -e "$D/inst/Probe-1.2.3-x86_64.AppImage" ]; ok $? "and does nothing until then"
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Instalar$' | head -1)"; key alt+i
+until_ test -x "$HOME/Applications/Probe-1.2.3-x86_64.AppImage"; ok $? "installing moves it there, to run"
+until_ at "$HOME/Applications"; ok $? "and shows the Applications folder"
+ON=
+quit_app
 
 # but for GVfs' volume monitors, which this bus doesn't start
 ! grep -v 'failed for remote volume monitor' "$WORK/log" | grep -E 'Traceback|Error|Warning|CRITICAL'; ok $? "with nothing to complain about"
