@@ -11,6 +11,11 @@ from lumen_files_view import label
 _ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
 
 
+def text(s):
+    """s for a label: lines kept, other control characters gone."""
+    return "".join(c for c in s if c == "\n" or c.isprintable())
+
+
 class Install(Gtk.Dialog):
     """Asks, installs, and calls done(uris) with what now is in the Applications folder."""
 
@@ -28,19 +33,21 @@ class Install(Gtk.Dialog):
             try:
                 info = apps.deb_info(self.path)
                 name, self.package = info["Package"], info["Package"]
-                about = "%s\n%s" % (info.get("Version", ""), info.get("Description", ""))
+                about = "%s\n%s\n\n%s" % (info.get("Description", ""), info.get("More", "")[:600],
+                                           _("Version %s") % info.get("Version", ""))
                 note = _("It will be installed on the system, as administrator. Install only packages you trust.")
             except OSError as e:
                 note = _("It is not a package that can be installed: %s") % label(str(e))
         else:
             note = _("It will be moved to Applications and allowed to run. Install only programs you trust.")
-        title = Gtk.Label(xalign=0, wrap=True, max_width_chars=48)
-        title.set_markup("<b>%s</b>" % GLib.markup_escape_text(_("Install “%s”?") % label(name)))
-        for w in (title, Gtk.Label(label=label(about).strip(), xalign=0, wrap=True, max_width_chars=48),
-                  Gtk.Label(label=note, xalign=0, wrap=True, max_width_chars=48)):
+        title = Gtk.Label(xalign=0, wrap=True, max_width_chars=40)
+        title.set_markup('<span size="xx-large" weight="bold">%s</span>' %
+                         GLib.markup_escape_text(_("Install “%s”?") % label(name)))
+        for w in (title, Gtk.Label(label=text(about).strip(), xalign=0, wrap=True, max_width_chars=60, selectable=True),
+                  Gtk.Label(label=note, xalign=0, wrap=True, max_width_chars=60)):
             box.pack_start(w, False, False, 0)
         self.spinner = Gtk.Spinner(no_show_all=True)
-        self.status = Gtk.Label(xalign=0, wrap=True, max_width_chars=48, selectable=True, no_show_all=True)
+        self.status = Gtk.Label(xalign=0, wrap=True, max_width_chars=60, selectable=True, no_show_all=True)
         box.pack_start(self.spinner, False, False, 0)
         box.pack_start(self.status, False, False, 0)
         self.cancel = self.add_button(_("_Cancel"), Gtk.ResponseType.CANCEL)
@@ -130,16 +137,17 @@ class Uninstall(Gtk.Dialog):
         box = self.get_content_area()
         box.set_spacing(8)
         box.set_border_width(16)
-        title = Gtk.Label(xalign=0, wrap=True, max_width_chars=48)
-        title.set_markup("<b>%s</b>" % GLib.markup_escape_text(_("Uninstall “%s”?") % label(name)))
+        title = Gtk.Label(xalign=0, wrap=True, max_width_chars=40)
+        title.set_markup('<span size="xx-large" weight="bold">%s</span>' %
+                         GLib.markup_escape_text(_("Uninstall “%s”?") % label(name)))
         box.pack_start(title, False, False, 0)
         also = [n for n in apps.removed_with(package)[1:]]
         text = _("The package “%s” will be removed from the system, as administrator.") % package
         if also:
             text += "\n" + _("It also removes what needs it: %s.") % ", ".join(also)
-        box.pack_start(Gtk.Label(label=text, xalign=0, wrap=True, max_width_chars=48), False, False, 0)
+        box.pack_start(Gtk.Label(label=text, xalign=0, wrap=True, max_width_chars=60), False, False, 0)
         self.spinner = Gtk.Spinner(no_show_all=True)
-        self.status = Gtk.Label(xalign=0, wrap=True, max_width_chars=48, selectable=True, no_show_all=True)
+        self.status = Gtk.Label(xalign=0, wrap=True, max_width_chars=60, selectable=True, no_show_all=True)
         box.pack_start(self.spinner, False, False, 0)
         box.pack_start(self.status, False, False, 0)
         self.cancel = self.add_button(_("_Cancel"), Gtk.ResponseType.CANCEL)

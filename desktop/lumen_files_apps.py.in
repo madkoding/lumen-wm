@@ -69,14 +69,18 @@ def launchable(path):
 
 
 def deb_info(path):
-    """{"Package", "Version", "Description"} of the package in path. OSError if it is not one."""
+    """{"Package", "Version", "Description", "More"} of the package in path. OSError if it is not one."""
     r = subprocess.run(["dpkg-deb", "-f", os.path.abspath(path), "Package", "Version", "Description"],
-                       capture_output=True, text=True, errors="replace")
-    out = {}
+                       capture_output=True, encoding="utf-8", errors="replace",     # control files are UTF-8
+                       env=dict(os.environ, LC_ALL="C"))
+    out, more = {}, []
     for line in r.stdout.splitlines():
         key, sep, value = line.partition(": ")
         if sep and not key.startswith(" "):
             out[key] = value
+        elif line.startswith(" "):          # the long description goes on in indented lines; " ." is a blank one
+            more.append("" if line.strip() == "." else line.strip())
+    out["More"] = "\n".join(more).strip()
     if r.returncode or not re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", out.get("Package", "")):
         raise OSError(r.stderr.strip() or "not a Debian package")
     return out

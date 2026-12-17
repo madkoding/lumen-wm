@@ -68,7 +68,7 @@ class Installing(unittest.TestCase):
         subprocess.run(["dpkg-deb", "--root-owner-group", "-b", os.path.dirname(root), self.home.name + "/p.deb"],
                        check=True, capture_output=True)
         self.assertEqual(apps.deb_info(self.home.name + "/p.deb"),
-                         {"Package": "lumen-probe", "Version": "1.2", "Description": "A probe"})
+                         {"Package": "lumen-probe", "Version": "1.2", "Description": "A probe", "More": ""})
 
     def test_a_link_to_an_installed_application_runs_even_if_that_links_on(self):
         apps_dir = self.home.name + "/Applications"
@@ -100,6 +100,21 @@ class Installing(unittest.TestCase):
         self.assertEqual(len(os.listdir(entries)), 1)
         apps.forget_appimage(dest)
         self.assertEqual(os.listdir(entries), [])
+
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "no dpkg-deb")
+    def test_a_description_in_utf8_reads_whatever_the_locale(self):
+        root = os.path.join(self.home.name, "u", "DEBIAN")
+        os.makedirs(root)
+        with open(root + "/control", "w", encoding="utf-8") as f:
+            f.write("Package: nandu-prueba\nVersion: 2.0\nArchitecture: all\nMaintainer: José <j@x>\n"
+                    "Description: Reproductor de vídeo — 日本語 ñ\n Segunda línea con acentos: áéíóú ¿qué?\n .\n"
+                    " Y un párrafo más.\n")
+        subprocess.run(["dpkg-deb", "--root-owner-group", "-b", os.path.dirname(root), self.home.name + "/u.deb"],
+                       check=True, capture_output=True, env=dict(os.environ, LC_ALL="C"))
+        with mock.patch.dict(os.environ, {"LC_ALL": "C", "LANG": "C"}):
+            info = apps.deb_info(self.home.name + "/u.deb")
+        self.assertEqual(info["Description"], "Reproductor de vídeo — 日本語 ñ")
+        self.assertEqual(info["More"], "Segunda línea con acentos: áéíóú ¿qué?\n\nY un párrafo más.")
 
     def test_how_a_package_is_installed(self):
         with_pkexec = apps.deb_command("/x/a.deb", have=lambda n: "/usr/bin/" + n)
