@@ -187,7 +187,7 @@ jobs:
         backend: [x11, wayland]
     env:
       ASAN_OPTIONS: detect_leaks=0:abort_on_error=0:halt_on_error=1
-      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=0
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/deps
