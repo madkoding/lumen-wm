@@ -2974,3 +2974,12 @@ msgstr "No se pudo desinstalar: %s"
 
 msgid "Version %s"
 msgstr "Versión %s"
+
+msgid "Select All"
+msgstr "Seleccionar todo"
+
+msgid "New Window"
+msgstr "Ventana nueva"
+
+msgid "lumen-terminal: unknown option %s"
+msgstr "lumen-terminal: opción desconocida %s"

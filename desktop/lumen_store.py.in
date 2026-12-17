@@ -1,0 +1,96 @@
+"""Lumen's own settings, the ones that XFCE's xfconf kept: how GTK programs look (xsettings), the keyboard, the
+pointers and the power. One file, ~/.config/lumen/settings.json, that lumen-settings writes and lumen-settingsd and
+lumen-power read. No GTK here."""
+import json, os, xml.etree.ElementTree as ET
+
+CONF = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+PATH = os.path.join(CONF, "lumen", "settings.json")
+# what was set in XFCE is taken over the first time a channel is read: channel -> (xfconf channel, prefix to drop)
+OLD = {"xsettings": ("xsettings", ""), "keyboards": ("keyboards", ""), "keyboard-layout": ("keyboard-layout", ""),
+       "pointers": ("pointers", ""), "power": ("xfce4-power-manager", "/xfce4-power-manager")}
+XFCONF = os.path.join(CONF, "xfce4", "xfconf", "xfce-perchannel-xml")
+
+
+def _load():
+    try:
+        with open(PATH) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save(data):
+    os.makedirs(os.path.dirname(PATH), exist_ok=True)
+    tmp = PATH + ".new"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+    os.replace(tmp, PATH)
+
+
+def _typed(kind, text):
+    try:
+        if kind in ("int", "uint", "uint64", "int64"):
+            return int(text)
+        if kind in ("double", "float"):
+            return float(text)
+    except ValueError:
+        return None
+    return text == "true" if kind == "bool" else text
+
+
+def _from_xfconf(channel):
+    """The values XFCE kept for channel, {"/Gtk/FontName": "Sans 10", ...}; empty if there are none."""
+    name, drop = OLD[channel]
+    try:
+        root = ET.parse(os.path.join(XFCONF, name + ".xml")).getroot()
+    except (OSError, ET.ParseError):
+        return {}
+    out = {}
+
+    def walk(node, path):
+        for p in node.findall("property"):
+            here = path + "/" + p.get("name", "")
+            if p.get("value") is not None and p.get("type") != "empty":
+                value = _typed(p.get("type", "string"), p.get("value"))
+                if value is not None:
+                    out[here[len(drop):] if drop and here.startswith(drop) else here] = value
+            walk(p, here)
+    walk(root, "")
+    return out
+
+
+def values(channel):
+    """Every setting of channel, typed: {"/Net/ThemeName": "Yaru-dark", "/Gtk/CursorThemeSize": 20, ...}."""
+    data = _load()
+    if "_imported" not in data or channel not in data["_imported"]:
+        data.setdefault(channel, {})
+        old = _from_xfconf(channel) if channel in OLD else {}
+        for prop, value in old.items():
+            data[channel].setdefault(prop, value)
+        data.setdefault("_imported", []).append(channel)
+        if old:
+            try:
+                _save(data)
+            except OSError:
+                pass
+    return dict(data.get(channel, {}))
+
+
+def get(channel, prop, default=""):
+    """prop as text, like xfconf-query printed it ("true", "20"), or default."""
+    value = values(channel).get(prop)
+    if value is None or value == "":
+        return default
+    return ("true" if value else "false") if isinstance(value, bool) else str(value)
+
+
+def set(channel, prop, kind, value):
+    """Keep value, of kind xfconf's way (string, int, uint, double, bool), for prop in channel."""
+    typed = _typed(kind, ("true" if value else "false") if isinstance(value, bool) else str(value))
+    if typed is None:
+        return
+    values(channel)         # so that what XFCE had is taken over first
+    data = _load()
+    data.setdefault(channel, {})[prop] = typed
+    _save(data)

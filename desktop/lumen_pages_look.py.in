@@ -4,6 +4,7 @@ import os, re, shutil
 from gi.repository import GLib, Gtk, Pango
 
 import lumen_previews as show
+import lumen_store as store
 import lumen_system as sysm
 from lumen_ui import CONF, Card, Page, _, box, label
 
@@ -14,17 +15,15 @@ ICON_DIRS = [HOME + "/.icons", DATA + "/icons", "/usr/local/share/icons", "/usr/
 PICOM = CONF + "/picom/picom.conf"
 
 
-# ---- XFCE's settings daemon, which applies the look of GTK programs
+# ---- the look of GTK programs, kept in Lumen's settings and applied by lumen-settingsd
 
 def xf_get(channel, prop, default=""):
-    out = sysm.run(["xfconf-query", "-c", channel, "-p", prop])
-    return default if out is None or not out.strip() else out.strip()
+    value = store.get(channel, prop, default)
+    return default if value is None or not str(value).strip() else str(value).strip()
 
 
 def xf_set(channel, prop, kind, value):
-    if isinstance(value, bool):
-        value = "true" if value else "false"
-    sysm.run(["xfconf-query", "-c", channel, "-p", prop, "-n", "-t", kind, "-s", str(value)])
+    store.set(channel, prop, kind, value)
 
 
 def icon_themes(cursor):
@@ -181,8 +180,6 @@ def appearance(app, page):
                 cfg.set_font(twin, name, size, weight)
         card.row(text, font_button(app, "font:" + place, *cfg.font(place), take))
 
-    if not app.need(page, "xfconf-query"):
-        return
     card = Card(page, _("Applications (GTK)"))
     for prop, text, names, kind in (
             ("/Net/ThemeName", _("Application theme"), sysm.themes_with(THEME_DIRS, "gtk-3.0"), "string"),

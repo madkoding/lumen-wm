@@ -1,0 +1,262 @@
+#!/usr/bin/python3 -I
+"""lumen-power [--button | --daemon]: the power of Lumen's session, what XFCE's power manager did.
+
+--daemon (the default) keeps the screen black, the monitors asleep or off and the computer suspended after the
+minutes in Lumen's settings (the Power page), holds back the logind's own handling of the power button, answers for
+org.freedesktop.ScreenSaver so that a video player or a browser can keep the screen on, and tells when the battery
+is low. --button does what the settings say for the power button, and is what its key runs. Needs Python's GObject
+introspection, GTK 3, libX11, libXss and xset."""
+import ctypes, ctypes.util, gettext, os, shutil, subprocess, sys
+
+sys.path.insert(0, "@pkgdatadir@")
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gio, GLib, Gtk
+
+import lumen_store as store
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+
+MINUTE = float(os.environ.get("LUMEN_POWER_MINUTE", "60"))      # seconds, shorter for the tests
+TICK = int(os.environ.get("LUMEN_POWER_TICK", "15"))
+BUTTON = {"1": ("systemctl", "suspend"), "2": ("systemctl", "hibernate"), "4": ("systemctl", "poweroff")}
+SS = """<node><interface name="org.freedesktop.ScreenSaver">
+<method name="Inhibit"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="u" direction="out"/></method>
+<method name="UnInhibit"><arg type="u" direction="in"/></method>
+<method name="Lock"/><method name="GetActive"><arg type="b" direction="out"/></method>
+<method name="SetActive"><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
+<method name="SimulateUserActivity"/>
+</interface></node>"""
+
+
+def minutes(name, default=0):
+    try:
+        return max(0, int(float(store.get("power", "/" + name, str(default)))))
+    except ValueError:
+        return default
+
+
+def run(cmd):
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
+def lock():
+    for cmd in (["dm-tool", "lock"], ["loginctl", "lock-session"]):
+        if shutil.which(cmd[0]):
+            run(cmd)
+            return
+
+
+def do_button():
+    """The power button: what the Power page says, or a question."""
+    action = store.get("power", "/power-button-action", "3")
+    if action in BUTTON:
+        run(list(BUTTON[action]))
+    elif action == "3":
+        ask()
+
+
+def ask():
+    d = Gtk.Dialog(title=_("Power"))
+    d.set_keep_above(True)
+    d.set_position(Gtk.WindowPosition.CENTER)
+    d.get_content_area().set_border_width(16)
+    d.get_content_area().add(Gtk.Label(label=_("What should the computer do?")))
+    choices = ((_("Shut down"), ["systemctl", "poweroff"]), (_("Restart"), ["systemctl", "reboot"]),
+               (_("Suspend"), ["systemctl", "suspend"]), (_("Hibernate"), ["systemctl", "hibernate"]),
+               (_("Log out"), ["lumen-wm", "--exit"]), (_("Cancel"), None))
+    for i, (text, _cmd) in enumerate(choices):
+        d.add_button(text, i)
+    d.show_all()
+    answer = d.run()
+    d.destroy()
+    if 0 <= answer < len(choices) and choices[answer][1]:
+        run(choices[answer][1])
+
+
+class XIdle:
+    """Seconds since the user last touched anything, through the screensaver extension."""
+    class Info(ctypes.Structure):
+        _fields_ = [("window", ctypes.c_ulong), ("state", ctypes.c_int), ("kind", ctypes.c_int),
+                    ("til_or_since", ctypes.c_ulong), ("idle", ctypes.c_ulong), ("mask", ctypes.c_ulong)]
+
+    def __init__(self):
+        self.ok = False
+        x11, xss = ctypes.util.find_library("X11"), ctypes.util.find_library("Xss")
+        if not x11 or not xss:
+            return
+        self.x, self.xss = ctypes.CDLL(x11), ctypes.CDLL(xss)
+        self.x.XOpenDisplay.restype = ctypes.c_void_p
+        self.x.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        self.x.XDefaultRootWindow.restype = ctypes.c_ulong
+        self.x.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        self.xss.XScreenSaverQueryInfo.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p]
+        self.dpy = self.x.XOpenDisplay(None)
+        if self.dpy:
+            self.root = self.x.XDefaultRootWindow(self.dpy)
+            self.ok = True
+
+    def seconds(self):
+        info = self.Info()
+        if not self.ok or not self.xss.XScreenSaverQueryInfo(self.dpy, self.root, ctypes.byref(info)):
+            return 0
+        return info.idle / 1000.0
+
+
+class Power:
+    def __init__(self, connection):
+        self.connection = connection
+        self.inhibits = {}              # cookie -> (client, who, why)
+        self.cookie = 0
+        self.idle = XIdle()
+        self.suspended_at = 0
+        self.low = 0
+        self.blocker = None
+
+    # ---- the screen and the suspending, from the settings
+
+    def apply(self, *_):
+        blank = minutes("blank-on-ac")
+        sleep, off = minutes("dpms-on-ac-sleep"), minutes("dpms-on-ac-off")
+        if self.inhibits:
+            subprocess.run(["xset", "s", "off"], capture_output=True)
+            subprocess.run(["xset", "-dpms"], capture_output=True)
+            return
+        subprocess.run(["xset", "s", str(int(blank * MINUTE)), str(int(blank * MINUTE))] if blank
+                       else ["xset", "s", "off"], capture_output=True)
+        if sleep or off:
+            standby, final = int(sleep * MINUTE), int(off * MINUTE)
+            subprocess.run(["xset", "dpms", str(standby), str(standby), str(final)], capture_output=True)
+            subprocess.run(["xset", "+dpms"], capture_output=True)
+        else:
+            subprocess.run(["xset", "-dpms"], capture_output=True)
+
+    def tick(self):
+        limit = minutes("inactivity-on-ac")
+        if limit and not self.inhibits and self.idle.seconds() >= limit * MINUTE:
+            if GLib.get_monotonic_time() - self.suspended_at > 30 * 1000000:
+                self.suspended_at = GLib.get_monotonic_time()
+                run(["systemctl", "suspend"])
+        return True
+
+    # ---- org.freedesktop.ScreenSaver: a program that must keep the screen on
+
+    def method(self, conn, sender, path, iface, name, params, invocation):
+        args = params.unpack()
+        if name == "Inhibit":
+            self.cookie += 1
+            self.inhibits[self.cookie] = (sender, args[0], args[1])
+            self.apply()
+            invocation.return_value(GLib.Variant("(u)", (self.cookie,)))
+        elif name == "UnInhibit":
+            self.inhibits.pop(args[0], None)
+            self.apply()
+            invocation.return_value(None)
+        elif name == "Lock":
+            lock()
+            invocation.return_value(None)
+        elif name == "GetActive":
+            invocation.return_value(GLib.Variant("(b)", (False,)))
+        elif name == "SetActive":
+            invocation.return_value(GLib.Variant("(b)", (False,)))
+        else:
+            invocation.return_value(None)
+
+    def vanished(self, conn, sender, path, iface, signal, params, *_):
+        gone = params.unpack()[0] if signal == "NameOwnerChanged" and not params.unpack()[2] else None
+        if gone:
+            for cookie in [c for c, v in self.inhibits.items() if v[0] == gone]:
+                del self.inhibits[cookie]
+            self.apply()
+
+    def export(self):
+        info = Gio.DBusNodeInfo.new_for_xml(SS).interfaces[0]
+        for path in ("/org/freedesktop/ScreenSaver", "/ScreenSaver"):
+            self.connection.register_object(path, info, self.method, None, None)
+        Gio.bus_own_name_on_connection(self.connection, "org.freedesktop.ScreenSaver",
+                                       Gio.BusNameOwnerFlags.NONE, None, None)
+        self.connection.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+                                         "/org/freedesktop/DBus", None, Gio.DBusSignalFlags.NONE, self.vanished)
+
+    # ---- logind: its own handling of the power button waits for ours
+
+    def hold_button(self):
+        try:
+            r = self.connection.call_with_unix_fd_list_sync(
+                "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "Inhibit",
+                GLib.Variant("(ssss)", ("handle-power-key", "Lumen", "Lumen handles the power button", "block")),
+                None, Gio.DBusCallFlags.NONE, 5000, None, None)
+            self.blocker = r[1]            # kept open for as long as we live
+        except GLib.Error:
+            pass
+
+    # ---- the battery
+
+    def watch_battery(self):
+        try:
+            proxy = Gio.DBusProxy.new_sync(self.connection, Gio.DBusProxyFlags.NONE, None, "org.freedesktop.UPower",
+                                           "/org/freedesktop/UPower/devices/DisplayDevice",
+                                           "org.freedesktop.UPower.Device", None)
+        except GLib.Error:
+            return
+        self.battery = proxy
+        proxy.connect("g-properties-changed", self.battery_changed)
+        self.battery_changed(proxy, None, None)
+
+    def battery_changed(self, proxy, changed, invalidated):
+        percentage, state, present = (proxy.get_cached_property(k) for k in ("Percentage", "State", "IsPresent"))
+        if percentage is None or state is None or present is None or not present.get_boolean():
+            return
+        level = percentage.get_double()
+        if state.get_uint32() != 2:       # not discharging
+            self.low = 0
+            return
+        stage = 2 if level <= 5 else 1 if level <= 15 else 0
+        if stage > self.low:
+            self.low = stage
+            text = _("Battery critically low") if stage == 2 else _("Battery low")
+            run(["notify-send", "-u", "critical", "-i", "battery-caution", text, _("%d%% left") % level])
+
+
+def main():
+    args = sys.argv[1:]
+    if args == ["--button"]:
+        do_button()
+        return 0
+    if args not in ([], ["--daemon"]):
+        print(__doc__.split("\n", 1)[0], file=sys.stderr)
+        return 2
+    if not os.environ.get("DISPLAY"):
+        print("lumen-power: no display", file=sys.stderr)
+        return 1
+    Gtk.init([])
+    loop = GLib.MainLoop()
+    try:
+        connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    except GLib.Error as e:
+        print("lumen-power: %s" % e.message, file=sys.stderr)
+        return 1
+    power = Power(connection)
+    power.export()
+    try:
+        system = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        holder = Power(system)
+        power.blocker_holder = holder
+        holder.hold_button()
+        holder.watch_battery()
+    except GLib.Error:
+        pass
+    os.makedirs(os.path.dirname(store.PATH), exist_ok=True)
+    monitor = Gio.File.new_for_path(os.path.dirname(store.PATH)).monitor_directory(Gio.FileMonitorFlags.NONE, None)
+    monitor.connect("changed", lambda m, f, o, e: f.get_basename() == "settings.json" and power.apply())
+    power.apply()
+    GLib.timeout_add_seconds(TICK, power.tick)
+    loop.run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
