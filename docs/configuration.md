@@ -266,8 +266,15 @@ message; nothing is downloaded, and video and sound are only named.
 
 `lumen-files` is a file manager in the colours of your theme: an icon sidebar, the files on a ground that is translucent with picom (which needs
 its blur rule, as in the [example](../desktop/examples/picom.conf)), a grid or a list grouped by kind, date or size,
-tabs, a preview on the space bar, search as you type and undo, with Nautilus's keys. It needs `python3-gi` and
+a preview on the space bar, search as you type and undo, with Nautilus's keys (but with a window for each folder instead
+of tabs). It needs `python3-gi` and
 `gir1.2-gtk-3.0`; `tumbler` for thumbnails, `mpv` for videos and `7z` for archives are optional.
+
+A new window opens as big as, and where, the last one was left.
+
+Dropping a `.deb` or an AppImage on `~/Applications` installs it, after asking: the package with `apt-get`, as
+administrator (through `pkexec`, or `sudo`), leaving a link to its application there; the AppImage is moved there, allowed
+to run and added to the start menu. In that folder applications show by their name alone, and a double click runs them.
 
 `lumen-files --set-default` makes it your file manager, for you alone: folders open in it
 (`inode/directory` in `~/.config/mimeapps.list`), and "show in folder" from browsers and other applications

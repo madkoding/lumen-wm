@@ -1,8 +1,8 @@
 #!/usr/bin/python3 -I
 """lumen-files [--new-window] [URI|PATH...] | --set-default | --unset-default: Lumen's file manager.
 
-Each folder opens in a tab of the window there is, or of a new one with --new-window; a file opens its folder with
-it selected. --set-default makes it this user's file manager, for folders and for "show in folder"
+Each folder opens in a window of its own; a file opens its folder with it selected. Without any, the window there
+is comes to the front, or one opens on the home folder, a new one with --new-window. --set-default makes it this user's file manager, for folders and for "show in folder"
 (org.freedesktop.FileManager1), and --unset-default puts back the one there was. --service is how D-Bus starts it.
 Needs Python's GObject introspection and GTK 3."""
 import gettext, locale, os, sys
@@ -30,8 +30,7 @@ _ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
 
 ACCELS = {"win.back": ["<Alt>Left", "Back"], "win.forward": ["<Alt>Right", "Forward"], "win.up": ["<Alt>Up"],
           "win.home": ["<Alt>Home"], "win.reload": ["F5", "<Control>r"], "win.edit-location": ["<Control>l"],
-          "win.new-tab": ["<Control>t"], "win.bookmark": ["<Control>d"], "win.close-tab": ["<Control>w"],
-          "win.next-tab": ["<Control>Page_Down"], "win.previous-tab": ["<Control>Page_Up"],
+          "win.bookmark": ["<Control>d"], "win.close": ["<Control>w"],
           "win.show-hidden": ["<Control>h"], "win.mode::list": ["<Control>1"], "win.mode::grid": ["<Control>2"],
           "win.zoom-in": ["<Control>plus", "<Control>equal", "<Control>KP_Add"],
           "win.zoom-out": ["<Control>minus", "<Control>KP_Subtract"], "win.zoom-normal": ["<Control>0"],
@@ -92,21 +91,20 @@ class Files(Gtk.Application):
         return w
 
     def show(self, method, uris, startup_id=None):
-        """org.freedesktop.FileManager1: ShowFolders opens each folder in a tab, ShowItems each item's folder with
-        them selected, ShowItemProperties that and their properties; in the window there is, or a new one."""
+        """org.freedesktop.FileManager1: ShowFolders opens each folder in a window, ShowItems each item's folder with
+        them selected, ShowItemProperties that and their properties."""
         if method == "ShowFolders":
             groups = [(u, ()) for u in folders_to_show(uris)]
         else:
             groups = items_to_show(uris)
         if not groups:
             return
-        windows = [w for w in self.get_windows() if isinstance(w, Window)]
-        w = windows[0] if windows else self.window()
-        for i, (folder, items) in enumerate(groups):
-            w.open(folder, select=list(items), new_tab=bool(windows) or i > 0)
-        if startup_id:
-            w.set_startup_id(startup_id)
-        w.present()
+        for folder, items in groups:
+            w = self.window()
+            w.open(folder, select=list(items))
+            if startup_id:
+                w.set_startup_id(startup_id)
+            w.present()
         if method == "ShowItemProperties":
             Properties(w, [u for _folder, items in groups for u in items])
 
@@ -141,15 +139,10 @@ class Files(Gtk.Application):
         if not files and windows and not new_window:
             windows[0].present()
             return 0
-        if new_window or not windows:
-            w, files = self.window(), files or [self.home()]
-            w.open(files[0])
-            files = files[1:]
-        else:
-            w = windows[0]
-        for uri in files:
-            w.open(uri, new_tab=True)
-        w.present()
+        for uri in files or [self.home()]:
+            w = self.window()
+            w.open(uri)
+            w.present()
         return 0
 
 

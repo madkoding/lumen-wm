@@ -52,8 +52,9 @@ the curtain.
 
 ![lumen-files: the home folder with the icon sidebar and the breadcrumb](docs/screenshots/files.jpg)
 
-`lumen-files` is Lumen's file manager: an icon sidebar, a breadcrumb, groups, previews on the space bar, tabs and undo,
-folders that open when files are held over them, and your own picture on any folder. `lumen-files --set-default` makes
+`lumen-files` is Lumen's file manager: an icon sidebar, a breadcrumb, groups, previews on the space bar, undo,
+folders that open when files are held over them, and your own picture on any folder. Each folder opens in a window
+of its own, that comes back where you left it; a `.deb` or an AppImage dropped on `~/Applications` is installed. `lumen-files --set-default` makes
 it yours for folders and for "show in folder"; [more about it](docs/configuration.md).
 
 ### Themes

@@ -579,7 +579,8 @@ foreach m : ['lumen_theme', 'lumen_tray', 'lumen_markup', 'lumen_config', 'lumen
              'lumen_files_window', 'lumen_files_side', 'lumen_files_thumbs',
              'lumen_files_preview', 'lumen_files_ops', 'lumen_files_dialogs',
              'lumen_files_search', 'lumen_files_dbus',
-             'lumen_files_icons', 'lumen_files_dust']
+             'lumen_files_icons', 'lumen_files_dust',
+             'lumen_files_apps', 'lumen_files_install']
   configure_file(input: 'desktop' / m + '.py.in', output: m + '.py',
                  configuration: tools, install_dir: pkgdatadir)
 endforeach

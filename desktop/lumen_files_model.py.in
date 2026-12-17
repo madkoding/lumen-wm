@@ -34,6 +34,8 @@ class Entry:
     hidden: bool
     is_link: bool
     icon: str | None = None       # the picture the user gave a folder
+    title: str | None = None      # how it is shown, if not by its name
+    app_icon: str | None = None   # an application's own, as GIO writes it
 
 
 def _natural(name):
@@ -76,10 +78,15 @@ _ARCHIVE_TYPES = {"application/" + t for t in (
     "zip", "gzip", "zstd", "x-tar", "x-compressed-tar", "x-bzip", "x-bzip2", "x-bzip-compressed-tar",
     "x-bzip2-compressed-tar", "x-xz", "x-xz-compressed-tar", "x-zstd-compressed-tar", "x-lzma",
     "x-lzma-compressed-tar", "x-7z-compressed", "vnd.rar", "x-rar", "x-rar-compressed", "x-cpio",
-    "java-archive", "vnd.ms-cab-compressed", "vnd.debian.binary-package", "x-rpm")}
+    "java-archive", "vnd.ms-cab-compressed")}
+_PACKAGE_TYPES = {"application/" + t for t in (
+    "vnd.debian.binary-package", "x-deb", "x-debian-package", "x-rpm", "vnd.appimage", "x-iso9660-appimage",
+    "vnd.snap", "vnd.flatpak", "vnd.flatpak.ref", "vnd.flatpak.repo")}
+_PACKAGE_SUFFIXES = (".deb", ".udeb", ".rpm", ".appimage", ".snap", ".flatpak", ".flatpakref")
 
 _TYPES = (("folders", N_("Folders")), ("images", N_("Images")), ("videos", N_("Videos")), ("audio", N_("Audio")),
-          ("documents", N_("Documents")), ("archives", N_("Archives")), ("other", N_("Other files")))
+          ("documents", N_("Documents")), ("archives", N_("Archives")), ("packages", N_("Packages")),
+          ("other", N_("Other files")))
 _DATES = (("today", N_("Today")), ("yesterday", N_("Yesterday")), ("week", N_("This week")),
           ("month", N_("This month")), ("earlier", N_("Earlier")))
 _SIZES = (("folders", N_("Folders")), ("small", N_("Small")), ("medium", N_("Medium")), ("large", N_("Large")),
@@ -93,6 +100,8 @@ def _type_of(e):
     for prefix, group in (("image/", "images"), ("video/", "videos"), ("audio/", "audio")):
         if t.startswith(prefix):
             return group
+    if t in _PACKAGE_TYPES or e.name.lower().endswith(_PACKAGE_SUFFIXES):    # what installs, not what holds files
+        return "packages"
     if t in _ARCHIVE_TYPES:     # before the documents: one of them is vnd.ms- too
         return "archives"
     if t in _DOCUMENT_TYPES or t.startswith(_DOCUMENTS):

@@ -1,9 +1,11 @@
-"""The window of lumen-files: tabs, the toolbar with its path and menus, and what each tab shows."""
-import gettext, os, shutil, subprocess, time
+"""The window of lumen-files: the toolbar with its path and menus, and the folder it shows (a Tab, one to a window)."""
+import gettext, json, os, shutil, subprocess, time
 from datetime import datetime
 
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
 
+import lumen_files_apps as apps
+from lumen_files_install import Install, Uninstall
 from lumen_files_dialogs import (BatchRename, Progress, Properties, archive_name, compress_dialog, name_dialog,
                                  name_problems)
 from lumen_files_layout import ZOOMS, clamp_zoom
@@ -60,10 +62,6 @@ menu.files-menu { background: %(bg)s; color: %(fg)s; border: 1px solid %(border)
 .files entry { background: alpha(%(fg)s,.07); color: %(fg)s; caret-color: %(accent)s; border: 1px solid %(accent)s;
   border-radius: 10px; padding: 4px 10px; box-shadow: none; }
 .files entry selection { background: %(accent)s; color: %(on)s; }
-.files notebook header { background: %(bg)s; border: none; box-shadow: none; }
-.files notebook header tab { padding: 4px 8px; border: none; background: none; box-shadow: none; outline: none; }
-.files notebook header tab:checked { background: alpha(%(fg)s,.1); border-radius: 8px 8px 0 0;
-  box-shadow: inset 0 -2px %(accent)s; }
 .files notebook, .files notebook stack { background: %(bg)s; border: none; }
 .files scrollbar { background: %(bg)s; border: none; }
 .files scrollbar slider { background: alpha(%(fg)s,.3); min-width: 6px; border: none; }
@@ -738,6 +736,18 @@ class Tab(Gtk.Box):
         if entry.is_dir:
             self.navigate(entry.uri)
             return
+        path = Gio.File.new_for_uri(entry.uri).get_path()
+        how = apps.launchable(path) if path and apps.is_apps(self.uri) else None
+        if how:
+            try:
+                if how == "desktop":
+                    Gio.DesktopAppInfo.new_from_filename(path).launch([], self.get_display().get_app_launch_context())
+                else:
+                    Gio.Subprocess.new([path], Gio.SubprocessFlags.NONE)
+            except (GLib.Error, TypeError) as e:
+                self.say(_("“%(name)s” could not be opened: %(error)s") %
+                         {"name": label(entry.title or entry.name), "error": getattr(e, "message", e)})
+            return
         if Gio.File.new_for_uri(entry.uri).get_path() is not None and not in_trash(entry.uri):
             Gtk.RecentManager.get_default().add_item(entry.uri)
         Gio.AppInfo.launch_default_for_uri_async(entry.uri, None, None, self._launched, entry)
@@ -747,6 +757,30 @@ class Tab(Gtk.Box):
             Gio.AppInfo.launch_default_for_uri_finish(result)
         except GLib.Error as e:
             self.say(_("“%(name)s” could not be opened: %(error)s") % {"name": label(entry.name), "error": e.message})
+
+
+def _geometry_file():
+    return os.path.join(GLib.get_user_state_dir(), "lumen-files", "window.json")
+
+
+def read_geometry():
+    """How the last window was left: {"x", "y", "width", "height", "maximized"}, or {}."""
+    try:
+        with open(_geometry_file()) as f:
+            got = json.load(f)
+        out = {k: int(got[k]) for k in ("x", "y", "width", "height")}
+        out["maximized"] = bool(got.get("maximized"))
+        return out if out["width"] > 0 and out["height"] > 0 else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def write_geometry(geometry):
+    try:
+        os.makedirs(os.path.dirname(_geometry_file()), exist_ok=True)
+        GLib.file_set_contents(_geometry_file(), json.dumps(geometry).encode())
+    except (OSError, GLib.Error):
+        pass        # it is only where the next window opens
 
 
 class Window(Gtk.ApplicationWindow):
@@ -760,6 +794,7 @@ class Window(Gtk.ApplicationWindow):
         self._preview_tab, self._preview_all = None, True
         self.get_style_context().add_class("files")
         self.set_default_size(980, 640)
+        self._restore_geometry(app)
         # translucent where the files are, if a compositor shows it so
         screen = self.get_screen()
         visual = screen.get_rgba_visual()
@@ -784,7 +819,7 @@ class Window(Gtk.ApplicationWindow):
         self._items, self._items_pending = None, 0
         self._gone = False
         self.connect("destroy", lambda *_: setattr(self, "_gone", True))
-        self.sidebar = Sidebar(lambda uri, new_tab: self.open(uri, new_tab=new_tab), self._error,
+        self.sidebar = Sidebar(lambda uri, new_window: self.open(uri, new_window=new_window), self._error,
                                lambda uris, folder, plan: self.tab and self.dropped(self.tab, uris, folder, plan))
         self._described = 0
         self.sidebar.connect("changed", lambda *_: self._describe())
@@ -800,8 +835,14 @@ class Window(Gtk.ApplicationWindow):
 
     # ---- public
 
-    def open(self, uri, select=(), new_tab=False):
-        """Show uri, in a new tab if asked or if there is none; a file is shown selected in its folder."""
+    def open(self, uri, select=(), new_window=False):
+        """Show uri, in a new window if asked and this one shows something already; a file is shown selected in its
+        folder."""
+        if new_window and self.tab is not None:
+            other = self.get_application().window()
+            tab = other.open(uri, select)
+            other.present()
+            return tab
         if uri.startswith("trash:") and Gio.File.new_for_uri(uri).get_parent() is None:
             uri = trash_uri()
         if is_recent(uri):
@@ -812,7 +853,7 @@ class Window(Gtk.ApplicationWindow):
                 and f.get_parent() is not None:
             select, uri = [uri], f.get_parent().get_uri()
         tab = self.tab
-        if new_tab or tab is None:
+        if tab is None:
             tab = self._new_tab()
             tab.navigate(uri, select)
             self.notebook.set_current_page(self.notebook.page_num(tab))
@@ -875,6 +916,61 @@ class Window(Gtk.ApplicationWindow):
         finally:
             self._typing = False
 
+    def _restore_geometry(self, app):
+        """Where and how big the last window was left; a second one, a step aside so both show."""
+        self._saving, self._touched, self._first = 0, False, None
+        self.geometry = read_geometry()
+        g = self.geometry
+        if g:
+            self.set_default_size(g["width"], g["height"])
+            x, y = g["x"], g["y"]
+            taken = {w.get_position() for w in app.get_windows() if isinstance(w, Window) and w is not self}
+            while (x, y) in taken:
+                x, y = x + 32, y + 32
+            screen = self.get_screen()
+            # not where no monitor is any more
+            if any(m.x - 40 <= x < m.x + m.width - 40 and m.y - 40 <= y < m.y + m.height - 40
+                   for m in (screen.get_monitor_geometry(i) for i in range(screen.get_n_monitors()))):
+                self.move(x, y)
+            if g["maximized"]:
+                self.maximize()
+        self.connect("configure-event", self._configured)
+        self.connect("window-state-event", self._state_changed)
+        self.connect("destroy", lambda *_: self._touched and write_geometry(self.geometry))
+
+    def _configured(self, *_):
+        if self.get_visible() and not self.is_maximized():
+            (x, y), (width, height) = self.get_position(), self.get_size()
+            self.geometry = {"x": x, "y": y, "width": width, "height": height,
+                             "maximized": self.geometry.get("maximized", False)}
+            here = (x, y, width, height)
+            if self._first is None:
+                self._first = here      # where it was put, by us or the window manager: not the user's doing
+            elif here != self._first:
+                self._touched = True
+                self._save_soon()
+        return False
+
+    def _save_soon(self):
+        """Written a moment after the last change, for quitting does not always close the window first."""
+        if self._saving:
+            GLib.source_remove(self._saving)
+        self._saving = GLib.timeout_add(300, self._save_now)
+
+    def _save_now(self):
+        self._saving = 0
+        if self._touched and self.geometry:
+            write_geometry(self.geometry)
+        return False
+
+    def _state_changed(self, window, event):
+        maximized = bool(event.new_window_state & Gdk.WindowState.MAXIMIZED)
+        if maximized != self.geometry.get("maximized", False):
+            self.geometry["maximized"] = maximized
+            self._touched = True
+            self._save_soon()
+        return False
+
     def _composited(self):
         screen = self.get_screen()
         ctx = self.get_style_context()
@@ -897,38 +993,18 @@ class Window(Gtk.ApplicationWindow):
         self.a_places.set_state(GLib.Variant("a(sssiiiii)", self.sidebar.describe()))
         return False
 
-    # ---- tabs
+    # ---- what it shows
 
     def _new_tab(self):
+        """What the window shows; there is one to a window."""
         tab = Tab(self)
-        title = Gtk.Label(max_width_chars=24, ellipsize=Pango.EllipsizeMode.MIDDLE)
-        close = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU)
-        close.set_tooltip_text(_("Close tab"))
-        close.connect("clicked", lambda *_: self._close(tab))
-        head = Gtk.Box(spacing=6)
-        head.pack_start(title, True, True, 0)
-        head.pack_start(close, False, False, 0)
-        head.show_all()
-        tab.label = title
         tab.connect("moved", self._moved)
         tab.show_all()
         tab.bar.set_reveal_child(False)
-        n = self.notebook.get_current_page()
-        self.notebook.insert_page(tab, head, n + 1 if n >= 0 else -1)
-        self.notebook.set_tab_reorderable(tab, True)
-        self.notebook.set_show_tabs(self.notebook.get_n_pages() > 1)
+        self.notebook.append_page(tab, None)
         return tab
 
-    def _close(self, tab):
-        if self.notebook.get_n_pages() == 1:
-            self.close()
-            return
-        tab.stop()
-        self.notebook.remove_page(self.notebook.page_num(tab))
-        tab.destroy()
-
     def _removed(self, nb, child, n):
-        self.notebook.set_show_tabs(self.notebook.get_n_pages() > 1)
         if child is self.current:
             n = self.notebook.get_current_page()
             self.current = self.notebook.get_nth_page(n) if n >= 0 else None
@@ -945,9 +1021,6 @@ class Window(Gtk.ApplicationWindow):
     def _moved(self, tab):
         if tab is self._preview_tab:
             self.preview.close()
-        name = display_name(Gio.File.new_for_uri(tab.uri))
-        tab.label.set_text(name)
-        tab.label.set_width_chars(min(len(name), 24))     # an ellipsized label would want no room at all
         if tab is self.tab:
             self._update()
 
@@ -974,10 +1047,7 @@ class Window(Gtk.ApplicationWindow):
         self.a_up = simple("up", lambda *_: self.tab and self.tab.go_up())
         simple("home", lambda *_: self.open(Gio.File.new_for_path(GLib.get_home_dir()).get_uri()))
         simple("reload", lambda *_: self.tab and self.tab.reload())
-        simple("new-tab", lambda *_: self.tab and self.open(self.tab.uri, new_tab=True))
-        simple("close-tab", lambda *_: self.tab and self._close(self.tab))
-        simple("next-tab", lambda *_: self._step_tab(1))
-        simple("previous-tab", lambda *_: self._step_tab(-1))
+        simple("close", lambda *_: self.close())
         simple("edit-location", lambda *_: self._edit_location())
         simple("zoom-in", lambda *_: self.tab and self.tab.zoom(1))
         simple("zoom-out", lambda *_: self.tab and self.tab.zoom(-1))
@@ -1054,11 +1124,6 @@ class Window(Gtk.ApplicationWindow):
         n = value.get_int32()
         if 0 <= n < self.notebook.get_n_pages():
             self.notebook.set_current_page(n)
-
-    def _step_tab(self, step):
-        n = self.notebook.get_n_pages()
-        if n > 1:
-            self.notebook.set_current_page((self.notebook.get_current_page() + step) % n)
 
     def _set_hidden(self, action, value):
         action.set_state(value)
@@ -1283,7 +1348,19 @@ class Window(Gtk.ApplicationWindow):
             if is_trash(folder) and not any(in_trash(u) for u in uris):
                 self._trash_uris(tab, uris)
         elif plan in ("copy", "move", "link"):
-            self.transfer(tab, uris, folder, plan)
+            if plan != "link" and apps.is_apps(folder):
+                found = [(u, k) for u in uris if (k := apps.kind(u))]
+                for uri, kind in found:
+                    Install(self, uri, kind, self._installed).present()
+                uris = [u for u in uris if u not in {u for u, _k in found}]
+            if uris:
+                self.transfer(tab, uris, folder, plan)
+
+    def _installed(self, uris):
+        """Show what was installed, in the Applications folder."""
+        self.open(Gio.File.new_for_path(apps.folder()).get_uri())
+        self.tab.navigate(self.tab.uri, uris)
+        self.present()
 
     def _rename(self):
         tab = self.tab
@@ -1406,7 +1483,7 @@ class Window(Gtk.ApplicationWindow):
             if not e.is_dir:
                 tab._activated(tab.view, e)
         for i, e in enumerate(folders):
-            self.open(e.uri, new_tab=len(chosen) > 1 or i > 0)
+            self.open(e.uri, new_window=len(chosen) > 1 or i > 0)
 
     def _content_type(self):
         chosen = self.tab.view.selection() if self.tab is not None else []
@@ -1531,7 +1608,36 @@ class Window(Gtk.ApplicationWindow):
         elif not in_trash(tab.uri) and not any(in_trash(u) for u in uris):
             self._trash_uris(tab, uris)
 
+    def _uninstall_first(self, tab, uris):
+        """In the Applications folder, deleting an application uninstalls it, once agreed; what is left to delete
+        as files is returned."""
+        if not apps.is_apps(tab.uri):
+            return uris
+        rest = []
+        for u in uris:
+            path = Gio.File.new_for_uri(u).get_path()
+            package = apps.package_of(path) if path and apps.launchable(path) == "desktop" else None
+            if package:
+                Install_ = Uninstall(self, apps.shown(path, False)[0] or os.path.basename(path), package,
+                                     lambda p=path: self._uninstalled(tab, p))
+                Install_.present()
+                continue
+            if path and path.lower().endswith(".appimage"):
+                apps.forget_appimage(path)
+            rest.append(u)
+        return rest
+
+    def _uninstalled(self, tab, path):
+        try:
+            os.unlink(path)         # the link to what is not there any more
+        except OSError:
+            pass
+        tab.refresh()
+
     def _trash_uris(self, tab, uris):
+        uris = self._uninstall_first(tab, uris)
+        if not uris:
+            return
         confirm = (_("“%s” cannot go to the Trash there: it will be deleted for good."),
                    _("%d items cannot go to the Trash there: they will be deleted for good."), _("_Delete"))
         self._run(_("Moving to the Trash"), lambda ops, job: ops.trash(uris, job.cancellable), tab, confirm=confirm,
@@ -1544,7 +1650,10 @@ class Window(Gtk.ApplicationWindow):
         if self._trash_top(tab, tab.view.selection()):
             self._delete_from_trash(tab, uris)
         elif not in_trash(tab.uri) and not any(in_trash(u) for u in uris):
-            self._run(_("Deleting"), lambda ops, job: ops.delete(uris, job.cancellable), tab, gone=uris, crumble=True)
+            uris = self._uninstall_first(tab, uris)
+            if uris:
+                self._run(_("Deleting"), lambda ops, job: ops.delete(uris, job.cancellable), tab, gone=uris,
+                          crumble=True)
 
     @staticmethod
     def _delete_trashed(ops, job, uris):
@@ -1620,17 +1729,17 @@ class Window(Gtk.ApplicationWindow):
         if chosen and not trash:
             first = Gio.Menu()
             first.append(_("Open"), "win.open")
-            apps = Gio.Menu()
+            open_with = Gio.Menu()
             ct = chosen[0].content_type
             for app in (Gio.AppInfo.get_all_for_type(ct) if ct else [])[:_OPEN_WITH_MAX]:
                 if app.get_id():
                     item = Gio.MenuItem.new(_menu_text(app.get_display_name() or app.get_name()), None)
                     item.set_action_and_target_value("win.open-with", GLib.Variant("s", app.get_id()))
-                    apps.append_item(item)
+                    open_with.append_item(item)
             other = Gio.Menu()
             other.append(_("Other Application…"), "win.open-with-other")
-            apps.append_section(None, other)
-            first.append_submenu(_("Open With"), apps)
+            open_with.append_section(None, other)
+            first.append_submenu(_("Open With"), open_with)
             menu.append_section(None, first)
         clip = Gio.Menu()
         if is_trash(tab.uri):
@@ -1641,6 +1750,9 @@ class Window(Gtk.ApplicationWindow):
                     clip.append(text, action)
         menu.append_section(None, clip)
         second = Gio.Menu()
+        # in the Applications folder, what is an application is uninstalled, not trashed or deleted
+        uninstall = apps.is_apps(tab.uri) and any(
+            not e.is_dir and apps.launchable(Gio.File.new_for_uri(e.uri).get_path() or "") for e in chosen)
         if not trash:
             second.append(_("Rename…"), "win.rename")
             if not many:
@@ -1648,8 +1760,9 @@ class Window(Gtk.ApplicationWindow):
                 second.append(_("New file…"), "win.new-file")
             second.append(_("Create Link"), "win.link")
             # in Recent, Delete takes a file out of the list: the file stays
-            second.append(_("Remove from Recent") if tab.recent else _("Move to the Trash"), "win.trash")
-        if not tab.recent:
+            second.append(_("Remove from Recent") if tab.recent else
+                          _("Uninstall") if uninstall else _("Move to the Trash"), "win.trash")
+        if not tab.recent and not uninstall:
             second.append(_("Delete for good…"), "win.delete")
         if in_trash(tab.uri):
             second.append(_("Empty Trash"), "win.empty-trash")
