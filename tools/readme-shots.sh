@@ -8,7 +8,7 @@
 # PREFIX is where Lumen is installed (default /usr/local); OUTDIR defaults to
 # docs/screenshots. ONLY="hero start" shoots just those. Needs Xvfb, picom,
 # hsetroot, xdotool, wmctrl, ImageMagick, dbus-run-session, notify-send,
-# xfce4-terminal, mousepad and python3-gi.
+# lumen-terminal, lumen-edit and python3-gi.
 set -u
 if [ -z "${SHOTS_BUS:-}" ]; then
     # a bus that starts nothing by itself: no other notification daemon
@@ -85,7 +85,7 @@ cat >"$HOME/Projects/lumen/rc.xml" <<'EOC'
     <pins>
       <pin>
         <name>Terminal</name>
-        <command>xfce4-terminal</command>
+        <command>lumen-terminal</command>
       </pin>
     </pins>
     <weather>
@@ -155,10 +155,10 @@ place() {   # NAME-PATTERN X Y W H
     wmctrl -i -r "$id" -e "0,$2,$3,$4,$5"
 }
 open_apps() {
-    setsid -f xfce4-terminal --disable-server --hide-menubar --hide-scrollbar --title Terminal \
+    setsid -f lumen-terminal --title Terminal \
         --geometry=84x22 -x bash --rcfile "$WORK/bashrc" -i >/dev/null 2>&1
     setsid -f lumen-files --new-window "$HOME" >/dev/null 2>&1
-    setsid -f mousepad "$HOME/Projects/lumen/rc.xml" >/dev/null 2>&1
+    setsid -f lumen-edit "$HOME/Projects/lumen/rc.xml" >/dev/null 2>&1
     wait_for win Terminal; wait_for win '^Home$'; wait_for win rc.xml; sleep 1
     place Terminal 90 90 900 540
     place '^Home$' 1040 130 800 520
@@ -195,7 +195,7 @@ want start && {
 
 want previews && {
     echo previews
-    setsid -f xfce4-terminal --disable-server --hide-menubar --hide-scrollbar --title "Build log" \
+    setsid -f lumen-terminal --title "Build log" \
         --geometry=70x16 -x bash --rcfile "$WORK/bashrc" -i >/dev/null 2>&1
     wait_for win "Build log"; sleep 1
     place "Build log" 180 520 760 380
