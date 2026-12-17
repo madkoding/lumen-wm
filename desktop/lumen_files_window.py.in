@@ -1729,17 +1729,17 @@ class Window(Gtk.ApplicationWindow):
         if chosen and not trash:
             first = Gio.Menu()
             first.append(_("Open"), "win.open")
-            apps = Gio.Menu()
+            open_with = Gio.Menu()
             ct = chosen[0].content_type
             for app in (Gio.AppInfo.get_all_for_type(ct) if ct else [])[:_OPEN_WITH_MAX]:
                 if app.get_id():
                     item = Gio.MenuItem.new(_menu_text(app.get_display_name() or app.get_name()), None)
                     item.set_action_and_target_value("win.open-with", GLib.Variant("s", app.get_id()))
-                    apps.append_item(item)
+                    open_with.append_item(item)
             other = Gio.Menu()
             other.append(_("Other Application…"), "win.open-with-other")
-            apps.append_section(None, other)
-            first.append_submenu(_("Open With"), apps)
+            open_with.append_section(None, other)
+            first.append_submenu(_("Open With"), open_with)
             menu.append_section(None, first)
         clip = Gio.Menu()
         if is_trash(tab.uri):

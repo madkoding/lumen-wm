@@ -1200,6 +1200,32 @@ xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Desinstal
 until_ eval '! dialog "^Desinstalar$"'
 ON=
 quit_app
+# its right-click menu says Uninstall, and has no Trash or Delete
+cat >"$WORK/menu-probe.py" <<'PY'
+import runpy, sys
+sys.path.insert(0, sys.argv[1] + "/share/lumen-wm")
+ns = runpy.run_path(sys.argv[1] + "/bin/lumen-files", run_name="probe")
+from gi.repository import Gtk, GLib
+app = ns["Files"](); app.register(None)
+w = app.window(); w.open("file://" + sys.argv[2])
+def popup(menu, event):
+    print("MENU:", "|".join(c.get_label() or "" for c in menu.get_children()
+                            if not isinstance(c, Gtk.SeparatorMenuItem)))
+    Gtk.main_quit()
+Gtk.Menu.popup_at_pointer = popup
+def go():
+    w.tab.view.select(["file://" + sys.argv[3]])
+    w.context_menu(w.tab, None)
+GLib.timeout_add(2000, go)
+GLib.timeout_add(8000, Gtk.main_quit)
+Gtk.main()
+PY
+MENU=$(timeout 30 python3 "$WORK/menu-probe.py" "$PREFIX" "$HOME/Applications" "$HOME/Applications/$(basename "$APP")" 2>>"$WORK/log" |
+    sed -n 's/^MENU: //p')
+case "|$MENU|" in *"|Desinstalar|"*) ok 0 "the menu of an installed application says Uninstall";;
+    *) ok 1 "the menu of an installed application says Uninstall ($MENU)";; esac
+case "|$MENU|" in *"|Mover a la papelera|"*|*"|Eliminar definitivamente…|"*|*"Eliminar"*) ok 1 "and not Trash or Delete ($MENU)";;
+    *) ok 0 "and not Trash or Delete";; esac
 
 # but for GVfs' volume monitors, which this bus doesn't start
 ! grep -v 'failed for remote volume monitor' "$WORK/log" | grep -E 'Traceback|Error|Warning|CRITICAL'; ok $? "with nothing to complain about"

@@ -41,7 +41,7 @@ class Install(Gtk.Dialog):
         else:
             note = _("It will be moved to Applications and allowed to run. Install only programs you trust.")
         title = Gtk.Label(xalign=0, wrap=True, max_width_chars=40)
-        title.set_markup('<span size="xx-large" weight="bold">%s</span>' %
+        title.set_markup('<span size="x-large" weight="bold">%s</span>' %
                          GLib.markup_escape_text(_("Install “%s”?") % label(name)))
         for w in (title, Gtk.Label(label=text(about).strip(), xalign=0, wrap=True, max_width_chars=60, selectable=True),
                   Gtk.Label(label=note, xalign=0, wrap=True, max_width_chars=60)):
@@ -138,7 +138,7 @@ class Uninstall(Gtk.Dialog):
         box.set_spacing(8)
         box.set_border_width(16)
         title = Gtk.Label(xalign=0, wrap=True, max_width_chars=40)
-        title.set_markup('<span size="xx-large" weight="bold">%s</span>' %
+        title.set_markup('<span size="x-large" weight="bold">%s</span>' %
                          GLib.markup_escape_text(_("Uninstall “%s”?") % label(name)))
         box.pack_start(title, False, False, 0)
         also = [n for n in apps.removed_with(package)[1:]]
