@@ -5,7 +5,7 @@ from datetime import datetime
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
 
 import lumen_files_apps as apps
-from lumen_files_install import Install
+from lumen_files_install import Install, Uninstall
 from lumen_files_dialogs import (BatchRename, Progress, Properties, archive_name, compress_dialog, name_dialog,
                                  name_problems)
 from lumen_files_layout import ZOOMS, clamp_zoom
@@ -1608,7 +1608,36 @@ class Window(Gtk.ApplicationWindow):
         elif not in_trash(tab.uri) and not any(in_trash(u) for u in uris):
             self._trash_uris(tab, uris)
 
+    def _uninstall_first(self, tab, uris):
+        """In the Applications folder, deleting an application uninstalls it, once agreed; what is left to delete
+        as files is returned."""
+        if not apps.is_apps(tab.uri):
+            return uris
+        rest = []
+        for u in uris:
+            path = Gio.File.new_for_uri(u).get_path()
+            package = apps.package_of(path) if path and apps.launchable(path) == "desktop" else None
+            if package:
+                Install_ = Uninstall(self, apps.shown(path, False)[0] or os.path.basename(path), package,
+                                     lambda p=path: self._uninstalled(tab, p))
+                Install_.present()
+                continue
+            if path and path.lower().endswith(".appimage"):
+                apps.forget_appimage(path)
+            rest.append(u)
+        return rest
+
+    def _uninstalled(self, tab, path):
+        try:
+            os.unlink(path)         # the link to what is not there any more
+        except OSError:
+            pass
+        tab.refresh()
+
     def _trash_uris(self, tab, uris):
+        uris = self._uninstall_first(tab, uris)
+        if not uris:
+            return
         confirm = (_("“%s” cannot go to the Trash there: it will be deleted for good."),
                    _("%d items cannot go to the Trash there: they will be deleted for good."), _("_Delete"))
         self._run(_("Moving to the Trash"), lambda ops, job: ops.trash(uris, job.cancellable), tab, confirm=confirm,
@@ -1621,7 +1650,10 @@ class Window(Gtk.ApplicationWindow):
         if self._trash_top(tab, tab.view.selection()):
             self._delete_from_trash(tab, uris)
         elif not in_trash(tab.uri) and not any(in_trash(u) for u in uris):
-            self._run(_("Deleting"), lambda ops, job: ops.delete(uris, job.cancellable), tab, gone=uris, crumble=True)
+            uris = self._uninstall_first(tab, uris)
+            if uris:
+                self._run(_("Deleting"), lambda ops, job: ops.delete(uris, job.cancellable), tab, gone=uris,
+                          crumble=True)
 
     @staticmethod
     def _delete_trashed(ops, job, uris):

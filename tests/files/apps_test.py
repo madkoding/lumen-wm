@@ -85,6 +85,22 @@ class Installing(unittest.TestCase):
         os.chmod(plain, 0o755)
         self.assertEqual(apps.launchable(plain), "desktop")
 
+    def test_which_package_an_application_belongs_to(self):
+        link = self.home.name + "/d.desktop"
+        os.symlink("/usr/bin/true", link)
+        self.assertIsNotNone(apps.package_of(link))          # coreutils
+        os.symlink("/nonexistent/x.desktop", self.home.name + "/e.desktop")
+        self.assertIsNone(apps.package_of(self.home.name + "/e.desktop"))
+        self.assertIsNone(apps.package_of(self.file("plain.desktop")))
+        self.assertEqual(apps.remove_command("x", have=lambda n: "/" + n)[:3], ["pkexec", "env", "DEBIAN_FRONTEND=noninteractive"])
+
+    def test_an_appimage_leaves_the_start_menu_when_forgotten(self):
+        dest = Gio.File.new_for_uri(apps.install_appimage(self.file("Z-1.0.AppImage"))).get_path()
+        entries = self.home.name + "/data/applications"
+        self.assertEqual(len(os.listdir(entries)), 1)
+        apps.forget_appimage(dest)
+        self.assertEqual(os.listdir(entries), [])
+
     def test_how_a_package_is_installed(self):
         with_pkexec = apps.deb_command("/x/a.deb", have=lambda n: "/usr/bin/" + n)
         self.assertEqual(with_pkexec[0], "pkexec")

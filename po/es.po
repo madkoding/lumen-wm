@@ -2950,3 +2950,24 @@ msgstr "No se pudo instalar: %s"
 
 msgid "Packages"
 msgstr "Paquetes"
+
+msgid "Uninstall"
+msgstr "Desinstalar"
+
+msgid "Uninstall “%s”?"
+msgstr "¿Desinstalar «%s»?"
+
+msgid "The package “%s” will be removed from the system, as administrator."
+msgstr "El paquete «%s» se quitará del sistema, como administrador."
+
+msgid "It also removes what needs it: %s."
+msgstr "También quita lo que lo necesita: %s."
+
+msgid "_Uninstall"
+msgstr "_Desinstalar"
+
+msgid "Uninstalling…"
+msgstr "Desinstalando…"
+
+msgid "It could not be uninstalled: %s"
+msgstr "No se pudo desinstalar: %s"

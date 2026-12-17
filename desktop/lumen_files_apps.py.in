@@ -85,7 +85,16 @@ def deb_info(path):
 def deb_command(path, have=shutil.which, silent_sudo=None):
     """What installs the package in path as administrator, asking for the password if one is needed. It never
     removes other packages to make room."""
-    apt = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--no-remove", os.path.abspath(path)]
+    return _as_admin(["install", "-y", "--no-remove", os.path.abspath(path)], have, silent_sudo)
+
+
+def remove_command(package, have=shutil.which, silent_sudo=None):
+    """What uninstalls package as administrator; its settings stay, as `apt remove` leaves them."""
+    return _as_admin(["remove", "-y", package], have, silent_sudo)
+
+
+def _as_admin(args, have, silent_sudo):
+    apt = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get"] + args
     if have("pkexec"):
         return ["pkexec"] + apt
     if silent_sudo is None:
@@ -150,3 +159,42 @@ def install_appimage(source):
             f.write("[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nTryExec=%s\n"
                     "Icon=application-x-executable\n" % (name, _exec_quoted(dest), dest.replace("\\", "\\\\")))
     return Gio.File.new_for_path(dest).get_uri()
+
+
+def package_of(link):
+    """The package that owns the application the link in the Applications folder points to, else None."""
+    if not os.path.islink(link):
+        return None
+    target = os.path.normpath(os.path.join(os.path.dirname(link), os.readlink(link)))
+    for path in (target, os.path.realpath(target)):
+        r = subprocess.run(["dpkg", "-S", path], capture_output=True, text=True, errors="replace")
+        name, sep, _rest = r.stdout.partition(": ")
+        if r.returncode == 0 and sep and name.strip() and "," not in name:
+            return name.strip().split(":")[0]
+    return None
+
+
+def removed_with(package):
+    """What `apt-get remove package` would remove, the package first: it may take others that need it."""
+    r = subprocess.run(["apt-get", "-s", "remove", package], capture_output=True, text=True, errors="replace",
+                       env=dict(os.environ, LC_ALL="C"))
+    found = [m[1] for line in r.stdout.splitlines() if (m := re.match(r"Remv (\S+)", line))]
+    return [package] + [n for n in found if n != package]
+
+
+def forget_appimage(path):
+    """Take out of the start menu the entry made for the AppImage at path."""
+    folder_ = os.path.join(GLib.get_user_data_dir(), "applications")
+    try:
+        names = os.listdir(folder_)
+    except OSError:
+        return
+    for name in names:
+        if name.startswith("lumen-appimage-") and name.endswith(".desktop"):
+            entry = os.path.join(folder_, name)
+            try:
+                app = Gio.DesktopAppInfo.new_from_filename(entry)
+                if app is not None and app.get_string("TryExec") == path.replace("\\", "\\\\"):
+                    os.unlink(entry)
+            except (OSError, TypeError):
+                pass
