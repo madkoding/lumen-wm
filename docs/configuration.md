@@ -213,6 +213,11 @@ Lumen does not need XFCE: its own programs do what XFCE's did.
   `-e COMMAND`, `--working-directory`, `--title`, `--hold`. Ctrl+Shift+C and V copy and paste, Ctrl+click opens a link.
   It needs `gir1.2-vte-2.91`. `sudo update-alternatives --set x-terminal-emulator /usr/bin/lumen-terminal` makes it the
   system's.
+- `lumen-thumbd` makes the thumbnails of the shared cache (the service tumbler was): it runs the programs that
+  `/usr/share/thumbnailers/*.thumbnailer` name and is started by D-Bus when `lumen-files` asks. Copy
+  `/usr/share/doc/lumen-wm/examples/org.freedesktop.thumbnails.Thumbnailer1.service` to
+  `/usr/share/dbus-1/services/` once tumbler is gone. Drives that come in are mounted by `lumen-settingsd`
+  (`/automount` = `false` in the `removable` channel turns it off).
 - `lumen-edit` (a window for each file; keeps encoding, line ends and mode), `lumen-tasks` and `lumen-shot` (`--region`,
   `--full`, `--window`, `--delay`; saved in `Pictures/Screenshots` and copied).
 

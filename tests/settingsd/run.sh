@@ -61,6 +61,9 @@ json.dump(d, open(p + ".new", "w")); os.replace(p + ".new", p)
 PY
 until_ eval '[ "$(cat "$WORK/seen" 2>/dev/null)" = "Serif 9" ]'; ok $? "a change reaches the program already running"
 
+# drives that come in are mounted (a fake volume: Xvfb has no udisks)
+python3 -B -W ignore "$(dirname "$0")/automount_test.py" "$PREFIX" >"$WORK/am" 2>&1; ok $? "a drive that comes in is mounted, unless told not to"
+
 # a second one does not fight for it
 PYTHONPATH=$PREFIX/share/lumen-wm "$PREFIX/bin/lumen-settingsd" 2>"$WORK/err2"; [ $? = 1 ] && grep -q 'another settings manager' "$WORK/err2"
 ok $? "a second daemon says so and leaves"

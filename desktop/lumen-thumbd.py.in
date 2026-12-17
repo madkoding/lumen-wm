@@ -1,0 +1,173 @@
+#!/usr/bin/python3 -I
+"""lumen-thumbd: the thumbnail service (org.freedesktop.thumbnails.Thumbnailer1), what tumbler did.
+
+It makes the pictures of the shared cache (~/.cache/thumbnails/<flavor>) with the programs that
+/usr/share/thumbnailers/*.thumbnailer name, and says so with the Ready signal. D-Bus starts it when
+lumen-files (or any file manager that speaks the same protocol) asks. Only one can own the name: tumbler
+has to be gone. Needs Python's GObject introspection."""
+import configparser, glob, hashlib, os, shlex, sys
+
+import gi
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf, Gio, GLib
+
+NAME = "org.freedesktop.thumbnails.Thumbnailer1"
+PATH = "/org/freedesktop/thumbnails/Thumbnailer1"
+SIZES = {"normal": 128, "large": 256, "x-large": 512, "xx-large": 1024}
+XML = """<node><interface name="org.freedesktop.thumbnails.Thumbnailer1">
+<method name="Queue"><arg type="as" direction="in"/><arg type="as" direction="in"/><arg type="s" direction="in"/>
+<arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="u" direction="out"/></method>
+<method name="Dequeue"><arg type="u" direction="in"/></method>
+<method name="GetSupported"><arg type="as" direction="out"/><arg type="as" direction="out"/></method>
+<method name="GetSchedulers"><arg type="as" direction="out"/></method>
+<method name="GetFlavors"><arg type="as" direction="out"/></method>
+<signal name="Started"><arg type="u"/></signal>
+<signal name="Ready"><arg type="u"/><arg type="as"/></signal>
+<signal name="Error"><arg type="u"/><arg type="as"/><arg type="i"/><arg type="s"/></signal>
+<signal name="Finished"><arg type="u"/></signal>
+</interface></node>"""
+
+
+def thumbnailers():
+    """{mime type: Exec line} from the .thumbnailer files, the user's before the system's."""
+    found = {}
+    dirs = [os.path.join(GLib.get_user_data_dir(), "thumbnailers")] + \
+           [os.path.join(d, "thumbnailers") for d in GLib.get_system_data_dirs()]
+    for d in dirs:
+        for path in sorted(glob.glob(os.path.join(d, "*.thumbnailer"))):
+            c = configparser.ConfigParser(interpolation=None, strict=False)
+            try:
+                c.read(path, encoding="utf-8")
+                exe, mimes = c["Thumbnailer Entry"]["Exec"], c["Thumbnailer Entry"]["MimeType"]
+            except (configparser.Error, KeyError, OSError, UnicodeDecodeError):
+                continue
+            for m in mimes.split(";"):
+                if m.strip():
+                    found.setdefault(m.strip(), exe)
+    return found
+
+
+def cache_path(uri, flavor):
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base, "thumbnails", flavor, hashlib.md5(uri.encode()).hexdigest() + ".png")
+
+
+def command(exe, uri, path, out, size):
+    """exe's words with the codes of the spec filled in."""
+    words = []
+    for w in shlex.split(exe):
+        for code, value in (("%u", uri), ("%i", path), ("%o", out), ("%s", str(size))):
+            w = w.replace(code, value)
+        words.append(w)
+    return words
+
+
+def stamp(png, uri, mtime):
+    """png with the text the spec asks for, so that a reader can tell it is up to date."""
+    pixbuf = GdkPixbuf.Pixbuf.new_from_file(png)
+    tmp = png + ".stamp"
+    pixbuf.savev(tmp, "png", ["tEXt::Thumb::URI", "tEXt::Thumb::MTime"], [uri, str(mtime)])
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, png)
+
+
+class Service:
+    def __init__(self, conn):
+        self.conn, self.makers, self.next, self.queue, self.busy = conn, thumbnailers(), 1, [], False
+        info = Gio.DBusNodeInfo.new_for_xml(XML)
+        conn.register_object(PATH, info.interfaces[0], self.call, None, None)
+
+    def emit(self, name, types, *values):
+        self.conn.emit_signal(None, PATH, NAME, name, GLib.Variant("(" + types + ")", values))
+
+    def call(self, conn, sender, path, iface, method, params, invoke):
+        if method == "GetSupported":
+            invoke.return_value(GLib.Variant("(asas)", (["file"], sorted(self.makers))))
+        elif method == "GetSchedulers":
+            invoke.return_value(GLib.Variant("(as)", (["default"],)))
+        elif method == "GetFlavors":
+            invoke.return_value(GLib.Variant("(as)", (list(SIZES),)))
+        elif method == "Dequeue":
+            handle = params.unpack()[0]
+            self.queue = [q for q in self.queue if q[0] != handle]
+            invoke.return_value(None)
+        elif method == "Queue":
+            uris, mimes, flavor, _scheduler, old = params.unpack()
+            if old:
+                self.queue = [q for q in self.queue if q[0] != old]
+            handle, self.next = self.next, self.next + 1
+            self.queue.append((handle, list(zip(uris, mimes)), flavor if flavor in SIZES else "large"))
+            invoke.return_value(GLib.Variant("(u)", (handle,)))
+            self.pump()
+
+    def pump(self):
+        if self.busy or not self.queue:
+            return
+        self.busy = True
+        handle, items, flavor = self.queue.pop(0)
+        self.emit("Started", "u", handle)
+        self.work(handle, list(items), flavor, [])
+
+    def work(self, handle, items, flavor, done):
+        if not items:
+            self.emit("Finished", "u", handle)
+            self.busy = False
+            self.pump()
+            return
+        uri, mime = items.pop(0)
+        path = Gio.File.new_for_uri(uri).get_path()
+        exe = self.makers.get(mime)
+
+        def fail(code, text):
+            self.emit("Error", "uasis", handle, [uri], code, text)
+            self.work(handle, items, flavor, done)
+
+        if not path or not exe or not os.path.exists(path):
+            return fail(1, "no thumbnailer for %s" % mime)
+        out = cache_path(uri, flavor)
+        os.makedirs(os.path.dirname(out), mode=0o700, exist_ok=True)
+        try:
+            mtime = int(os.stat(path).st_mtime)
+            proc = Gio.Subprocess.new(command(exe, uri, path, out, SIZES[flavor]),
+                                      Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
+        except (OSError, GLib.Error, ValueError) as e:
+            return fail(2, str(e))
+        GLib.timeout_add_seconds(30, lambda: proc.force_exit() or False)
+
+        def finished(p, result):
+            try:
+                p.wait_finish(result)
+                ok = p.get_successful() and os.path.exists(out)
+                if ok:
+                    stamp(out, uri, mtime)
+            except (GLib.Error, OSError):
+                ok = False
+            if ok:
+                self.emit("Ready", "uas", handle, [uri])
+                self.work(handle, items, flavor, done)
+            else:
+                fail(3, "the thumbnailer failed")
+        proc.wait_async(None, finished)
+
+
+def main():
+    if sys.argv[1:2] in (["-h"], ["--help"]):
+        print(__doc__.split("\n", 1)[0])
+        return 0
+    loop = GLib.MainLoop()
+    holder = {}
+
+    def acquired(conn, name):
+        holder["s"] = Service(conn)
+
+    def lost(conn, name):
+        print("lumen-thumbd: another thumbnailer is running (tumbler?)", file=sys.stderr)
+        loop.quit()
+        holder["lost"] = True
+    Gio.bus_own_name(Gio.BusType.SESSION, NAME, Gio.BusNameOwnerFlags.NONE, acquired, None, lost)
+    loop.run()
+    return 1 if holder.get("lost") else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

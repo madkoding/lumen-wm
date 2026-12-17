@@ -199,6 +199,24 @@ def apply_cursor(xs):
             pass
 
 
+def automount(volume, notify=True):
+    """Mounts a drive that has just come in (a stick, a card, a disk), as thunar-volman did; True if it was asked.
+    Drives that the system says must be left alone, ones already mounted and ones the settings forbid stay as they are."""
+    if store.get("removable", "/automount", "true") == "false":
+        return False
+    if volume.get_mount() is not None or not volume.can_mount() or not volume.should_automount():
+        return False
+
+    def mounted(vol, result):
+        try:
+            vol.mount_finish(result)
+        except GLib.Error as e:
+            if e.code != Gio.IOErrorEnum.ALREADY_MOUNTED:
+                print("lumen-settingsd: %s could not be mounted: %s" % (vol.get_name(), e.message), file=sys.stderr)
+    volume.mount(Gio.MountMountFlags.NONE, Gio.MountOperation(), None, mounted)
+    return True
+
+
 class Daemon:
     def __init__(self):
         self.xs = XSettings()
@@ -238,6 +256,10 @@ def main():
     seat = Gdk.Display.get_default().get_default_seat()
     seat.connect("device-added", daemon.soon)
     daemon.apply()
+    volumes = Gio.VolumeMonitor.get()
+    volumes.connect("volume-added", lambda m, v: automount(v))
+    for v in volumes.get_volumes():
+        automount(v)
     GLib.MainLoop().run()
     return 0
 
