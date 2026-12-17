@@ -1,0 +1,200 @@
+#!/usr/bin/python3 -I
+"""lumen-shot [--region | --full | --window] [--delay SECONDS] [--output FILE] [--no-save]: takes a screenshot.
+
+--region (the default) lets you drag the part of the screen you want, Esc cancels; --full takes all of it; --window the
+window that has the focus. The picture is kept in Pictures/Screenshots (or in FILE) and copied to the clipboard.
+Needs Python's GObject introspection and GTK 3."""
+import gettext, os, shutil, subprocess, sys, time
+
+sys.path.insert(0, "@pkgdatadir@")
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
+import cairo
+
+from lumen_theme import theme
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+
+
+def grab():
+    """All the screen, as a pixbuf."""
+    root = Gdk.get_default_root_window()
+    return Gdk.pixbuf_get_from_window(root, 0, 0, root.get_width(), root.get_height())
+
+
+def window_rect():
+    """x, y, width, height of the window with the focus, with its frame; None if there is none."""
+    screen = Gdk.Screen.get_default()
+    window = screen.get_active_window()
+    if window is None:
+        return None
+    r = window.get_frame_extents()
+    return r.x, r.y, r.width, r.height
+
+
+def crop(pixbuf, x, y, w, h):
+    x, y = max(0, x), max(0, y)
+    w, h = min(w, pixbuf.get_width() - x), min(h, pixbuf.get_height() - y)
+    if w < 1 or h < 1:
+        return None
+    return pixbuf.new_subpixbuf(x, y, w, h)
+
+
+class Picker(Gtk.Window):
+    """The screen, dimmed, where a rectangle is dragged."""
+
+    def __init__(self, pixbuf, accent, done):
+        super().__init__(type=Gtk.WindowType.POPUP)
+        self.pixbuf, self.done, self.start, self.end, self.accent = pixbuf, done, None, None, accent
+        self.set_app_paintable(True)
+        self.set_default_size(pixbuf.get_width(), pixbuf.get_height())
+        self.move(0, 0)
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
+                        Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.KEY_PRESS_MASK)
+        self.connect("draw", self._draw)
+        self.connect("button-press-event", self._pressed)
+        self.connect("motion-notify-event", self._moved)
+        self.connect("button-release-event", self._released)
+        self.connect("key-press-event", self._key)
+        self.connect("map-event", self._mapped)
+
+    def rect(self):
+        if not self.start or not self.end:
+            return None
+        x1, y1 = self.start
+        x2, y2 = self.end
+        return min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1)
+
+    def _mapped(self, *_):
+        display = Gdk.Display.get_default()
+        cursor = Gdk.Cursor.new_for_display(display, Gdk.CursorType.CROSSHAIR)
+        display.get_default_seat().grab(self.get_window(), Gdk.SeatCapabilities.ALL, False, cursor, None, None)
+
+    def _draw(self, widget, cr):
+        Gdk.cairo_set_source_pixbuf(cr, self.pixbuf, 0, 0)
+        cr.paint()
+        cr.set_source_rgba(0, 0, 0, .45)
+        cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+        cr.rectangle(0, 0, self.pixbuf.get_width(), self.pixbuf.get_height())
+        r = self.rect()
+        if r:
+            cr.rectangle(*r)
+        cr.fill()
+        if r:
+            c = Gdk.RGBA()
+            c.parse(self.accent)
+            cr.set_source_rgba(c.red, c.green, c.blue, 1)
+            cr.set_line_width(2)
+            cr.rectangle(r[0] + .5, r[1] + .5, max(0, r[2] - 1), max(0, r[3] - 1))
+            cr.stroke()
+            cr.set_source_rgba(1, 1, 1, 1)
+            cr.move_to(r[0] + 6, max(14, r[1] - 6))
+            cr.show_text("%d × %d" % (r[2], r[3]))
+        return True
+
+    def _pressed(self, w, event):
+        if event.button == 1:
+            self.start = self.end = (int(event.x), int(event.y))
+        else:
+            self.finish(None)
+
+    def _moved(self, w, event):
+        if self.start:
+            self.end = (int(event.x), int(event.y))
+            self.queue_draw()
+
+    def _released(self, w, event):
+        r = self.rect()
+        self.finish(r if r and r[2] > 3 and r[3] > 3 else None)
+
+    def _key(self, w, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.finish(None)
+
+    def finish(self, r):
+        Gdk.Display.get_default().get_default_seat().ungrab()
+        self.destroy()
+        self.done(r)
+
+
+def keep(pixbuf, path, clipboard=True):
+    """Where it is kept (or None) and on the clipboard."""
+    if path:
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        pixbuf.savev(path, "png", [], [])
+    if clipboard and shutil.which("xclip"):
+        data = pixbuf.save_to_bufferv("png", [], [])[1]
+        subprocess.run(["xclip", "-selection", "clipboard", "-t", "image/png"], input=data,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return path
+
+
+def default_path():
+    pictures = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or os.path.expanduser("~/Pictures")
+    return os.path.join(pictures, "Screenshots", time.strftime("Screenshot-%Y-%m-%d-%H%M%S.png"))
+
+
+def tell(path):
+    if shutil.which("notify-send"):
+        subprocess.run(["notify-send", "-i", "applets-screenshooter", _("Screenshot taken"),
+                        path or _("Copied to the clipboard")], capture_output=True)
+
+
+def main():
+    args = sys.argv[1:]
+    mode, delay, output, save = "region", 0.0, None, True
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("--region", "--full", "--window"):
+            mode = a[2:]
+        elif a == "--no-save":
+            save = False
+        elif a in ("--delay", "--output") and i + 1 < len(args):
+            i += 1
+            if a == "--delay":
+                try:
+                    delay = float(args[i])
+                except ValueError:
+                    return 2
+            else:
+                output = args[i]
+        elif a in ("-h", "--help"):
+            print(__doc__.split("\n", 1)[0])
+            return 0
+        else:
+            print(_("lumen-shot: unknown option %s") % a, file=sys.stderr)
+            return 2
+        i += 1
+    if delay:
+        time.sleep(delay)
+    pixbuf = grab()
+    if pixbuf is None:
+        print("lumen-shot: the screen could not be read", file=sys.stderr)
+        return 1
+    result = {}
+
+    def finish(picture):
+        if picture is not None:
+            result["path"] = keep(picture, (output or default_path()) if save or output else None)
+            print(result["path"] or "")
+            tell(result["path"])
+        Gtk.main_quit() if Gtk.main_level() else None
+
+    if mode == "full":
+        finish(pixbuf)
+    elif mode == "window":
+        r = window_rect()
+        finish(crop(pixbuf, *r) if r else pixbuf)
+    else:
+        picker = Picker(pixbuf, theme()["accent"], lambda r: finish(crop(pixbuf, *r) if r else None))
+        picker.show_all()
+        Gtk.main()
+    return 0 if result or mode == "region" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

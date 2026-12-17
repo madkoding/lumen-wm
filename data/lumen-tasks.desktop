@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Task Manager
+Name[es]=Administrador de tareas
+Comment=See what runs and end programs
+Comment[es]=Mira lo que se ejecuta y termina programas
+Exec=lumen-tasks
+Icon=utilities-system-monitor
+Terminal=false
+StartupWMClass=lumen-tasks
+Categories=System;Monitor;GTK;
+Keywords=process;cpu;memory;kill;
+Keywords[es]=procesos;memoria;terminar;

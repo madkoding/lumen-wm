@@ -1,0 +1,97 @@
+"""The processes of the machine, read from /proc, and what is done to them. No GTK."""
+import os, pwd, signal, time
+
+PAGE = os.sysconf("SC_PAGE_SIZE")
+TICKS = os.sysconf("SC_CLK_TCK")
+
+
+class Proc:
+    def __init__(self, pid, name, user, uid, cpu_time, memory, command, state):
+        self.pid, self.name, self.user, self.uid = pid, name, user, uid
+        self.cpu_time, self.memory, self.command, self.state = cpu_time, memory, command, state
+        self.cpu = 0.0          # percent of one processor since the last look
+
+
+def _read(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return b""
+
+
+def snapshot():
+    """{pid: Proc} of every process there is now."""
+    users, out = {}, {}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        stat = _read("/proc/%s/stat" % entry).decode("utf-8", "replace")
+        if ")" not in stat:
+            continue
+        head, _sep, tail = stat.rpartition(")")
+        name = head.partition("(")[2]
+        fields = tail.split()
+        try:
+            uid = os.stat("/proc/" + entry).st_uid
+            utime, stime = int(fields[11]), int(fields[12])
+            rss = int(_read("/proc/%s/statm" % entry).split()[1]) * PAGE
+        except (OSError, IndexError, ValueError):
+            continue
+        if uid not in users:
+            try:
+                users[uid] = pwd.getpwuid(uid).pw_name
+            except KeyError:
+                users[uid] = str(uid)
+        command = _read("/proc/%s/cmdline" % entry).replace(b"\0", b" ").decode("utf-8", "replace").strip()
+        out[int(entry)] = Proc(int(entry), name, users[uid], uid, (utime + stime) / TICKS, rss, command or "[%s]" % name,
+                               fields[0])
+    return out
+
+
+def with_cpu(now, before, seconds):
+    """now's processes, each with the percent of a processor used in the seconds since before."""
+    for pid, p in now.items():
+        old = before.get(pid)
+        if old is not None and seconds > 0:
+            p.cpu = max(0.0, 100.0 * (p.cpu_time - old.cpu_time) / seconds)
+    return now
+
+
+def memory_text(n):
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if n < 1024 or unit == "GiB":
+            return ("%d %s" % (n, unit)) if unit == "B" else "%.1f %s" % (n, unit)
+        n /= 1024
+
+
+def send(pid, sig=signal.SIGTERM):
+    """True if the signal was sent, else the reason, as text."""
+    try:
+        os.kill(pid, sig)
+        return True
+    except ProcessLookupError:
+        return "it is gone already"
+    except PermissionError:
+        return "it is not yours"
+    except OSError as e:
+        return e.strerror or str(e)
+
+
+def uptime_text():
+    try:
+        seconds = float(_read("/proc/uptime").split()[0])
+    except (IndexError, ValueError):
+        return ""
+    return "%dd %02d:%02d" % (seconds // 86400, seconds % 86400 // 3600, seconds % 3600 // 60)
+
+
+def totals():
+    """(memory used, memory total, load average over a minute) of the machine."""
+    info = {}
+    for line in _read("/proc/meminfo").decode().splitlines():
+        key, _sep, value = line.partition(":")
+        if value.split():
+            info[key] = int(value.split()[0]) * 1024
+    used = info.get("MemTotal", 0) - info.get("MemAvailable", 0)
+    return used, info.get("MemTotal", 0), os.getloadavg()[0]

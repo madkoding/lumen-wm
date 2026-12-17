@@ -2983,3 +2983,60 @@ msgstr "Ventana nueva"
 
 msgid "lumen-terminal: unknown option %s"
 msgstr "lumen-terminal: opción desconocida %s"
+
+msgid "User"
+msgstr "Usuario"
+
+msgid "PID"
+msgstr "PID"
+
+msgid "CPU %"
+msgstr "CPU %"
+
+msgid "Memory"
+msgstr "Memoria"
+
+msgid "Task Manager"
+msgstr "Administrador de tareas"
+
+msgid "Every user"
+msgstr "Todos los usuarios"
+
+msgid "End"
+msgstr "Terminar"
+
+msgid "Kill"
+msgstr "Matar"
+
+msgid "%(n)d processes   Memory %(used)s of %(total)s   Load %(load).2f   Up %(up)s"
+msgstr "%(n)d procesos   Memoria %(used)s de %(total)s   Carga %(load).2f   Encendido %(up)s"
+
+msgid "Process %(pid)d: %(why)s"
+msgstr "Proceso %(pid)d: %(why)s"
+
+msgid "it is gone already"
+msgstr "ya no existe"
+
+msgid "it is not yours"
+msgstr "no es tuyo"
+
+msgid "Screenshot taken"
+msgstr "Captura hecha"
+
+msgid "Copied to the clipboard"
+msgstr "Copiada al portapapeles"
+
+msgid "lumen-shot: unknown option %s"
+msgstr "lumen-shot: opción desconocida %s"
+
+msgid "What should the computer do?"
+msgstr "¿Qué debe hacer el equipo?"
+
+msgid "Battery critically low"
+msgstr "Batería casi agotada"
+
+msgid "Battery low"
+msgstr "Batería baja"
+
+msgid "%d%% left"
+msgstr "Queda un %d%%"

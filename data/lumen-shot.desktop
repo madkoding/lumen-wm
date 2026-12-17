@@ -1,0 +1,23 @@
+[Desktop Entry]
+Type=Application
+Name=Screenshot
+Name[es]=Captura de pantalla
+Comment=Take a picture of the screen
+Comment[es]=Toma una imagen de la pantalla
+Exec=lumen-shot
+Icon=applets-screenshooter
+Terminal=false
+Categories=Utility;GTK;
+Keywords=screenshot;capture;screen;
+Keywords[es]=captura;pantalla;imagen;
+Actions=full;window;
+
+[Desktop Action full]
+Name=Whole Screen
+Name[es]=Toda la pantalla
+Exec=lumen-shot --full
+
+[Desktop Action window]
+Name=Active Window
+Name[es]=Ventana activa
+Exec=lumen-shot --window
