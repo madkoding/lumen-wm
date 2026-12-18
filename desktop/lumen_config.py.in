@@ -4,6 +4,17 @@ import os, shutil
 from xml.dom import minidom
 from xml.parsers.expat import ExpatError
 
+MAX_XML = 4 * 1024 * 1024
+
+
+def _parse_xml(data):
+    """minidom, but never with a DOCTYPE or entities (billion laughs) or a huge file."""
+    if len(data) > MAX_XML:
+        raise ValueError("too big")
+    if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+        raise ValueError("DOCTYPE and entities are not allowed")
+    return minidom.parseString(data)
+
 NS = "http://openbox.org/3.4/rc"
 # what tells an application rule's window apart; the rest of a rule are children
 MATCH = ("class", "name", "groupname", "groupclass", "role", "title", "type", "machine")
@@ -55,9 +66,9 @@ class Config:
     @staticmethod
     def _parse(text):
         try:
-            dom = minidom.parseString(text.encode("utf-8"))
+            dom = _parse_xml(text.encode("utf-8"))
         except ExpatError as e:
-            raise ValueError(str(e))
+            raise ValueError(str(e)) from None
         if dom.documentElement.tagName != "openbox_config":
             raise ValueError("<openbox_config>")
         return dom
@@ -361,9 +372,9 @@ class Config:
     def set_actions_xml(self, bind, xml):
         self._current(bind)
         try:
-            new = minidom.parseString(("<x>%s</x>" % xml).encode("utf-8")).documentElement
+            new = _parse_xml(("<x>%s</x>" % xml).encode("utf-8")).documentElement
         except ExpatError as e:
-            raise ValueError(str(e))
+            raise ValueError(str(e)) from None
         nodes = _kids(new)
         if any(n.tagName != "action" or not n.getAttribute("name") for n in nodes):
             raise ValueError('<action name="…">')

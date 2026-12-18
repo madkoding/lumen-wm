@@ -408,7 +408,6 @@ class Screens:
 
     def where(self, name):
         """'2 · DP-2, in the middle': the number on the map and where it stands."""
-        out = self.output(name)
         row = [o.name for o in sorted((o for o in self.outputs if o.on), key=lambda o: (o.x, o.y))]
         places = {2: [_("left"), _("right")], 3: [_("left"), _("middle"), _("right")]}.get(len(row))
         text = "%d · %s" % (sysm.numbers(self.outputs)[name], name)
