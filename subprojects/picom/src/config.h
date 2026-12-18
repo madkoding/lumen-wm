@@ -327,6 +327,11 @@ typedef struct options {
 	bool smooth_move;
 	/// How far behind they glide: the time constant, in seconds.
 	double smooth_move_time;
+	/// Windows sampled 8x even when not deformed, for softer text and content
+	/// (Lumen; deformed windows always are).
+	bool supersample_windows;
+	/// And sharpened after, as FSR's RCAS does: 0 (none) to 1.
+	double supersample_sharpness;
 
 	// === Shadow ===
 	/// Red, green and blue tone of the shadow.

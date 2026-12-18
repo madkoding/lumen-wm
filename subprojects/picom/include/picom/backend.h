@@ -183,6 +183,9 @@ struct backend_blit_args {
 	/// Turn what is drawn to dust, in target coordinates. NULL for none; takes
 	/// the place of `wobble`. Backends that can't ignore it.
 	const struct backend_dust *dust;
+	/// What is drawn is a window's contents (not its shadow, nor the
+	/// background), which `supersample-windows` smooths (Lumen).
+	bool window_content;
 };
 
 enum backend_image_format {

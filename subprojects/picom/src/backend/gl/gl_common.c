@@ -820,6 +820,17 @@ gl_lower_blit_args(struct gl_data *gd, ivec2 origin, const struct backend_blit_a
 	// clang-format off
 	auto tex_sampler = vec2_eq(args->scale, SCALE_IDENTITY) ?
 	    gd->samplers[GL_SAMPLER_REPEAT] : gd->samplers[GL_SAMPLER_REPEAT_SCALE];
+	// clang-format on
+	bool deformed = args->wobble != NULL || args->dust != NULL;
+	// 1: sample 8x, 2: smooth the outer edge (see the blit shaders)
+	int smooth = deformed ? 3 : (gd->supersample_windows && args->window_content ? 1 : 0);
+	if (smooth) {
+		// Bent or blown apart, the window's pixels no longer fall on the screen's:
+		// nearest sampling draws its text in steps. Linear, and clamped to its
+		// edge, as repeating would blend in the opposite side (Lumen).
+		tex_sampler = gd->samplers[GL_SAMPLER_BLUR];
+	}
+	// clang-format off
 	struct gl_uniform_value from_uniforms[] = {
 	    [UNIFORM_OPACITY_LOC]        = {.type = GL_FLOAT, .f = (float)args->opacity},
 	    [UNIFORM_INVERT_COLOR_LOC]   = {.type = GL_INT, .i = args->color_inverted},
@@ -839,6 +850,10 @@ gl_lower_blit_args(struct gl_data *gd, ivec2 origin, const struct backend_blit_a
 	    [UNIFORM_MASK_OFFSET_LOC]    = {.type = GL_FLOAT_VEC2, .f2 = {0.0F, 0.0F}},
 	    [UNIFORM_MASK_INVERTED_LOC]  = {.type = GL_INT, .i = 0},
 	    [UNIFORM_MASK_CORNER_RADIUS_LOC] = {.type = GL_FLOAT, .f = 0.0F},
+	    [UNIFORM_EDGE_AA_LOC]        = {.type = GL_INT, .i = smooth},
+	    // Sharpened only at rest: on a moving cloth it would bring the steps back
+	    [UNIFORM_SHARPNESS_LOC]      = {.type = GL_FLOAT,
+	                                    .f = smooth == 1 ? gd->supersample_sharpness : 0.0F},
 	};
 	// clang-format on
 
@@ -1075,7 +1090,7 @@ static inline void gl_init_uniform_bitmask(struct gl_shader *shader) {
 		char name[32];
 		glGetActiveUniformName(shader->prog, (GLuint)i, sizeof(name), NULL, name);
 		GLint loc = glGetUniformLocation(shader->prog, name);
-		assert(loc >= 0 && loc <= UNIFORM_TEXSIZE_LOC);
+		assert(loc >= 0 && loc < NUMBER_OF_UNIFORMS);
 		shader->uniform_bitmask |= 1U << loc;
 	}
 }
@@ -1210,6 +1225,8 @@ bool gl_init(struct gl_data *gd, session_t *ps) {
 	glUseProgram(0);
 
 	gd->dithered_present = ps->o.dithered_present;
+	gd->supersample_windows = ps->o.supersample_windows;
+	gd->supersample_sharpness = (float)ps->o.supersample_sharpness;
 	gd->copy_area_prog.prog = gl_create_program_from_strv(
 	    (const char *[]){vertex_shader, NULL}, (const char *[]){copy_area_frag, NULL});
 	if (!gd->copy_area_prog.prog) {
