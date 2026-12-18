@@ -4,7 +4,7 @@ import math
 import cairo
 import gi
 gi.require_version("PangoCairo", "1.0")
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango, PangoCairo
+from gi.repository import Gdk, Gtk, Pango, PangoCairo
 
 from lumen_theme import theme
 from lumen_ui import icon_pixbuf

@@ -444,7 +444,7 @@ def _extract_tar(path, tmp, run, name):
         with tarfile.open(path, "r:*") as tf:
             tf.extractall(tmp, members=members(tf), filter="data")
     except tarfile.FilterError:
-        raise ValueError(_OUTSIDE % name)
+        raise ValueError(_OUTSIDE % name) from None
     except (tarfile.TarError, EOFError, OSError) as e:
         _fail(Gio.IOErrorEnum.FAILED, str(e))
 
@@ -540,7 +540,7 @@ class _Run:
                 return fn()
             except GLib.Error as e:
                 if _is(e, Gio.IOErrorEnum.CANCELLED) or self.cancellable.is_cancelled():
-                    raise _Stop()
+                    raise _Stop() from None
                 answer = self.cb.ask_error(uri, e.message)
             if answer == "retry":
                 continue

@@ -756,7 +756,7 @@ def main():
         print("on" if on else "off")
         return
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
-    server = Server(bus)                 # exported before the name, so no call is lost
+    _server = Server(bus)                # kept alive here; exported before the name, so no call is lost
     reply = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
                           GLib.Variant("(su)", (NAME, 4)), None, Gio.DBusCallFlags.NONE, -1, None)   # 4: do not queue
     if reply.unpack()[0] != 1:
