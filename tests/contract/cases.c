@@ -7,6 +7,7 @@
 #include "contract.h"
 
 #include <stddef.h>
+#include <unistd.h>
 
 static const ct_rect SMALL = { 100, 100, 300, 200 };
 
@@ -702,6 +703,32 @@ static void root_menu_opens_and_closes(void)
     CT_EVENTUALLY(ct_popup_count() == before);
 }
 
+/* A spin of the wheel over the desktop switches one desktop, not one for
+   every notch: until wheelDesktopTime (300 ms by default) has passed, more
+   turns of the wheel do nothing. Then the wheel switches again. */
+static void wheel_switch_waits(void)
+{
+    CT_REQUIRE(CT_CAP_DESKTOPS | CT_CAP_INPUT | CT_CAP_WHEEL_DESKTOP);
+    CT_CHECK(ct_desktop_count() >= 4);
+    ct_request_desktop(0);
+    CT_EVENTUALLY(ct_current_desktop() == 0);
+    ct_settle();
+
+    ct_input_root_click(5);
+    ct_input_root_click(5);
+    ct_input_root_click(5);
+    CT_EVENTUALLY(ct_current_desktop() == 1);
+    ct_settle();
+    CT_CHECK(ct_current_desktop() == 1);
+
+    usleep(400 * 1000);
+    ct_input_root_click(5);
+    CT_EVENTUALLY(ct_current_desktop() == 2);
+
+    ct_request_desktop(0);
+    CT_EVENTUALLY(ct_current_desktop() == 0);
+}
+
 /* Dragging a window with Alt held moves it by as much. */
 static void alt_drag_moves(void)
 {
@@ -797,6 +824,7 @@ const ct_case ct_cases[] = {
     { "click_focuses_and_passes", click_focuses_and_passes },
     { "title_double_click_maximizes", title_double_click_maximizes },
     { "root_menu_opens_and_closes", root_menu_opens_and_closes },
+    { "wheel_switch_waits", wheel_switch_waits },
     { "alt_drag_moves", alt_drag_moves },
     { "client_move_follows_pointer", client_move_follows_pointer },
     { "client_resize_follows_pointer", client_resize_follows_pointer },

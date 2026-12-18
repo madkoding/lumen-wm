@@ -183,7 +183,7 @@ ct_caps ct_driver_caps(void)
         CT_CAP_STACKING | CT_CAP_CLIENT_FOCUS | CT_CAP_OPACITY |
         CT_CAP_CLIENT_DESKTOP | CT_CAP_CLOSE_MARK
 #ifdef CT_HAVE_XTEST
-        | CT_CAP_INPUT
+        | CT_CAP_INPUT | CT_CAP_WHEEL_DESKTOP
 #endif
 #ifdef SYNC
         | CT_CAP_SYNC_RESIZE
