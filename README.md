@@ -130,7 +130,7 @@ sudo pacman -Syu --needed base-devel meson ninja gettext glib2 libxml2 pango cai
 <summary>Wayland</summary>
 
 The build includes the Wayland backend when wlroots 0.17 is found, and skips it otherwise. Debian, Ubuntu 24.04 and
-Fedora (`wlroots0.17-devel`) have it, and `tools/install-deps build` installs it; Arch's repositories have only newer
+Fedora 44 (`wlroots0.17-devel`) have it, and `tools/install-deps build` installs it there; Arch's repositories have only newer
 wlroots, so there Lumen is built for X11 alone.
 </details>
 

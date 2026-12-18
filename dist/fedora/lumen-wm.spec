@@ -2,7 +2,9 @@
 #   git archive --prefix=lumen-wm-3.7/ -o ~/rpmbuild/SOURCES/lumen-wm-3.7.tar.gz HEAD
 #   sudo dnf builddep dist/fedora/lumen-wm.spec
 #   rpmbuild -bb dist/fedora/lumen-wm.spec
-# The Wayland backend comes with it when wlroots 0.17 is there (wlroots0.17-devel).
+# The Wayland backend is built with --with wayland, where the release has wlroots 0.17 (wlroots0.17-devel: Fedora 44
+# and older); without it, Lumen is built for X11 alone.
+%bcond wayland 0
 Name:           lumen-wm
 Version:        3.7
 Release:        1%{?dist}
@@ -22,9 +24,10 @@ BuildRequires:  pkgconfig(pixman-1) pkgconfig(x11-xcb) pkgconfig(xcb) pkgconfig(
 BuildRequires:  pkgconfig(xcb-damage) pkgconfig(xcb-glx) pkgconfig(xcb-image) pkgconfig(xcb-present)
 BuildRequires:  pkgconfig(xcb-randr) pkgconfig(xcb-render) pkgconfig(xcb-renderutil) pkgconfig(xcb-shape)
 BuildRequires:  pkgconfig(xcb-sync) pkgconfig(xcb-util) pkgconfig(xcb-xfixes)
-# Wayland
+%if %{with wayland}
 BuildRequires:  pkgconfig(wlroots) pkgconfig(wayland-server) pkgconfig(wayland-client)
 BuildRequires:  pkgconfig(wayland-protocols) pkgconfig(wayland-scanner) pkgconfig(xcb-icccm) pkgconfig(xcb-ewmh)
+%endif
 BuildRequires:  systemd-rpm-macros
 
 Requires:       python3 python3-gobject python3-cairo gtk3
@@ -41,7 +44,7 @@ notifications, a start menu, one settings window, a file manager, a terminal and
 %autosetup
 
 %build
-%meson
+%meson -Dwayland=%{?with_wayland:enabled}%{!?with_wayland:disabled}
 %meson_build
 
 %check
@@ -61,7 +64,9 @@ notifications, a start menu, one settings window, a file manager, a terminal and
 %{_datadir}/%{name}/
 %{_datadir}/applications/*.desktop
 %{_datadir}/xsessions/*.desktop
+%if %{with wayland}
 %{_datadir}/wayland-sessions/*.desktop
+%endif
 %{_datadir}/gnome/wm-properties/*
 %{_datadir}/gnome-session/sessions/*
 %{_datadir}/pixmaps/*

@@ -93,7 +93,7 @@ suse)
     desktop="picom nitrogen xdotool xinput xset setxkbmap upower papirus-icon-theme python3-gobject
       python3-gobject-cairo python3-gobject-Gdk typelib-1_0-Gtk-3_0 typelib-1_0-Vte-2.91 typelib-1_0-GtkSource-4"
     tests="xorg-x11-server-Xvfb xdotool xterm xprop xwininfo xset xrandr ImageMagick dejavu-fonts hsetroot
-      dbus-1 dbus-1-x11 glib2-tools python3-gobject python3-gobject-cairo python3-gobject-Gdk typelib-1_0-Gtk-3_0
+      dbus-1 glib2-tools python3-gobject python3-gobject-cairo python3-gobject-Gdk typelib-1_0-Gtk-3_0
       xclip"
     pm_install() { $sudo zypper ${yes:+--non-interactive} install "$@"; }
     refresh() { :; }

@@ -17,11 +17,12 @@ export XDG_DATA_DIRS=$PREFIX/share:/usr/local/share:/usr/share
 mkdir -p "$HOME"
 [ -e "/tmp/.X11-unix/X${DISPLAY#:}" ] && { echo "display $DISPLAY is in use; set DISP"; exit 2; }
 "$PREFIX/bin/lumen-setup" >"$WORK/setup.log" 2>&1 || { cat "$WORK/setup.log"; exit 1; }
-Xvfb $DISPLAY -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 & xvfb=$!
+Xvfb $DISPLAY -screen 0 1280x800x24 -nolisten tcp >"$WORK/xvfb.log" 2>&1 & xvfb=$!
 for i in $(seq 50); do xprop -root >/dev/null 2>&1 && break; read -rt 0.1 <> <(:); done
 lumen-wm --sm-disable >"$WORK/wm.log" 2>&1 & wm=$!
 height=800
-for i in $(seq 60); do
+# 20 s at most: a first start may build fontconfig's cache
+for i in $(seq 200); do
     height=$(xprop -root _NET_WORKAREA 2>/dev/null | awk -F'[=,]' '{print $5 + 0}')
     [ "${height:-800}" -gt 0 ] && [ "${height:-800}" -lt 800 ] && break
     read -rt 0.1 <> <(:)
@@ -29,7 +30,11 @@ done
 if [ "${height:-800}" -gt 0 ] && [ "${height:-800}" -lt 800 ]; then
     echo "ok - Lumen starts with it and the shelf keeps $((800 - height)) px"
 else
-    echo "not ok - no room kept for the shelf"; cat "$WORK/wm.log"; exit 1
+    echo "not ok - no room kept for the shelf (work area: $(xprop -root _NET_WORKAREA 2>&1))"
+    echo "# lumen-wm:"; sed 's/^/#   /' "$WORK/wm.log"
+    echo "# Xvfb:"; sed 's/^/#   /' "$WORK/xvfb.log"
+    echo "# lumen-setup:"; sed 's/^/#   /' "$WORK/setup.log"
+    exit 1
 fi
 if grep -iE 'error|invalid|unable' "$WORK/wm.log"; then echo "not ok - Lumen complained"; exit 1; fi
 echo "ok - and complains of nothing"
