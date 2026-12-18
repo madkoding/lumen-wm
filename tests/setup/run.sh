@@ -34,6 +34,8 @@ if [ "${height:-$screen}" -gt 0 ] && [ "${height:-$screen}" -lt "$screen" ]; the
     echo "ok - Lumen starts with it and the shelf keeps $((screen - height)) px"
 else
     echo "not ok - no room kept for the shelf (work area: $(xprop -root _NET_WORKAREA 2>&1))"
+    echo "# the screen: $screen px high"; xwininfo -root 2>&1 | sed 's/^/#   /'
+    xrandr --query 2>&1 | sed 's/^/#   /'
     echo "# lumen-wm:"; sed 's/^/#   /' "$WORK/wm.log"
     echo "# Xvfb:"; sed 's/^/#   /' "$WORK/xvfb.log"
     echo "# lumen-setup:"; sed 's/^/#   /' "$WORK/setup.log"
