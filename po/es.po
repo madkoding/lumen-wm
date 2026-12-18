@@ -3029,6 +3029,63 @@ msgstr "Copiada al portapapeles"
 msgid "lumen-shot: unknown option %s"
 msgstr "lumen-shot: opción desconocida %s"
 
+msgid "Screenshot"
+msgstr "Captura de pantalla"
+
+msgid "Keep the picture in Pictures  (Enter)"
+msgstr "Guardar la imagen en Imágenes  (Enter)"
+
+msgid "Copy the picture  (Ctrl+C)"
+msgstr "Copiar la imagen al portapapeles  (Ctrl+C)"
+
+msgid "Record a video to Videos  (R)"
+msgstr "Grabar un video en Vídeos  (R)"
+
+msgid "Cancel  (Esc)"
+msgstr "Cancelar  (Esc)"
+
+msgid "The microphone is recorded"
+msgstr "Se graba el micrófono"
+
+msgid "The microphone is not recorded"
+msgstr "No se graba el micrófono"
+
+msgid "The desktop's sound is recorded"
+msgstr "Se graba el sonido del escritorio"
+
+msgid "The desktop's sound is not recorded"
+msgstr "No se graba el sonido del escritorio"
+
+msgid "Drag to choose; a click takes the monitor  ·  Esc cancels"
+msgstr "Arrastra para elegir; un clic elige el monitor  ·  Esc cancela"
+
+msgid "with the microphone and the desktop's sound"
+msgstr "con el micrófono y el sonido del escritorio"
+
+msgid "with the microphone"
+msgstr "con el micrófono"
+
+msgid "with the desktop's sound"
+msgstr "con el sonido del escritorio"
+
+msgid "without sound"
+msgstr "sin sonido"
+
+msgid "Recording"
+msgstr "Grabando"
+
+msgid "%(w)d × %(h)d, %(sound)s. Run lumen-shot again or press ⏹ to stop"
+msgstr "%(w)d × %(h)d, %(sound)s. Vuelve a abrir lumen-shot o pulsa ⏹ para terminar"
+
+msgid "Stop recording"
+msgstr "Terminar la grabación"
+
+msgid "Recording saved"
+msgstr "Grabación guardada"
+
+msgid "The recording failed"
+msgstr "La grabación falló"
+
 msgid "What should the computer do?"
 msgstr "¿Qué debe hacer el equipo?"
 
