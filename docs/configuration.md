@@ -219,7 +219,11 @@ Lumen does not need XFCE: its own programs do what XFCE's did.
   `/usr/share/dbus-1/services/` once tumbler is gone. Drives that come in are mounted by `lumen-settingsd`
   (`/automount` = `false` in the `removable` channel turns it off).
 - `lumen-edit` (a window for each file; keeps encoding, line ends and mode), `lumen-tasks` and `lumen-shot` (`--region`,
-  `--full`, `--window`, `--delay`; saved in `Pictures/Screenshots` and copied).
+  `--full`, `--window`, `--delay`; saved in `Pictures/Screenshots` and copied). After a drag (or a click, for the whole
+  monitor) `lumen-shot` shows a bar: keep the picture (Enter), copy it (Ctrl+C) or record that part of the screen (R) to
+  `Videos/Screencasts`, with the microphone and the desktop's sound or without (remembered in
+  `~/.config/lumen/shot.json`). Running it again while it records stops the recording. Recording needs `ffmpeg` (it
+  uses NVENC when there is an NVIDIA card), the sound `pactl`.
 
 ### Power and battery
 

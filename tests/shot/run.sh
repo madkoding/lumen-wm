@@ -1,13 +1,15 @@
 #!/bin/bash
-# lumen-shot on Xvfb: all the screen, a window, a dragged region (and Esc), and the clipboard.
+# lumen-shot on Xvfb: all the screen, a window, a dragged region (and Esc), the clipboard, the bar after a drag
+# and a recording (needs ffmpeg) that a second run stops.
 #
 #   tests/shot/run.sh PREFIX
 set -u
 PREFIX=${1:-/usr/local}
 WORK=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
-export HOME=$WORK/home XDG_CONFIG_HOME=$WORK/home/.config DISPLAY=${DISP:-:95} NO_AT_BRIDGE=1 PATH=$PREFIX/bin:$PATH
-mkdir -p "$HOME"
+export HOME=$WORK/home XDG_CONFIG_HOME=$WORK/home/.config XDG_RUNTIME_DIR=$WORK/run DISPLAY=${DISP:-:95} NO_AT_BRIDGE=1 PATH=$PREFIX/bin:$PATH
+mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/lumen"
+echo '{"mic": false, "desktop": false}' >"$XDG_CONFIG_HOME/lumen/shot.json"
 n=0 fails=0
 ok() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok $n - $2"; else fails=$((fails + 1)); echo "not ok $n - $2"; fi; }
 until_() { local i; for i in $(seq 60); do "$@" && return 0; sleep 0.1; done; return 1; }
@@ -34,6 +36,29 @@ until_ test -s "$WORK/region.png"; ok $? "a dragged region is taken"
 lumen-shot --region --output "$WORK/esc.png" >/dev/null 2>>"$WORK/err" &
 P=$!; sleep 1.5; xdotool key Escape; wait $P
 [ ! -e "$WORK/esc.png" ]; ok $? "Esc takes nothing"
+lumen-shot >"$WORK/bar" 2>>"$WORK/err" &
+P=$!; sleep 1.5
+xdotool mousemove 120 90 mousedown 1 mousemove 200 150 mousemove 220 170 mouseup 1
+sleep 0.5; xdotool key Return; wait $P
+[ "$(size "$(cat "$WORK/bar")")" = 100x80 ]; ok $? "after a drag, Enter keeps it in Pictures/Screenshots"
+lumen-shot >"$WORK/esc2" 2>>"$WORK/err" &
+P=$!; sleep 1.5
+xdotool mousemove 120 90 mousedown 1 mousemove 200 150 mouseup 1
+sleep 0.5; xdotool key Escape; wait $P
+[ "$(cat "$WORK/esc2")" = "" ]; ok $? "and Esc on the bar takes nothing"
+if command -v ffmpeg >/dev/null; then
+  lumen-shot >"$WORK/video" 2>>"$WORK/err" &
+  P=$!; sleep 1.5
+  xdotool mousemove 100 80 mousedown 1 mousemove 250 180 mousemove 301 231 mouseup 1
+  sleep 0.5; xdotool key r; sleep 2.5
+  lumen-shot 2>>"$WORK/err"; ok $? "a second run stops the recording"
+  until_ test -s "$WORK/video"; wait $P
+  V=$(cat "$WORK/video")
+  case $V in "$HOME/Videos/Screencasts/"*.mp4) true ;; *) false ;; esac; ok $? "the video goes to Videos/Screencasts"
+  [ "$(ffprobe -v error -select_streams v -show_entries stream=width,height -of csv=p=0 "$V" 2>/dev/null)" = 200,150 ]
+  ok $? "as big as it was dragged, even"
+  [ ! -e "$XDG_RUNTIME_DIR/lumen-shot.pid" ]; ok $? "and nothing is left running"
+fi
 lumen-shot --bogus 2>/dev/null; [ $? = 2 ]; ok $? "an unknown option is refused"
 ! grep -E 'Traceback|Error' "$WORK/err"; ok $? "with nothing to complain about"
 echo "1..$n"
