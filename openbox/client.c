@@ -567,7 +567,7 @@ void client_unmanage_all(void)
 void client_unmanage(ObClient *self)
 {
     GSList *it;
-    gulong ignore_start;
+    gulong ignore_start = 0;
 
     ob_debug("Unmanaging window: 0x%x plate 0x%x (%s) (%s)",
              self->window, self->frame->window,
@@ -2090,7 +2090,7 @@ void client_update_icons(ObClient *self)
         /* convert it to the right bit order for ObRender */
         for (j = 0; j < w*h; ++j)
             data[j] =
-                (((data[j] >> 24) & 0xff) << RrDefaultAlphaOffset) +
+                ((guint32)((data[j] >> 24) & 0xff) << RrDefaultAlphaOffset) +
                 (((data[j] >> 16) & 0xff) << RrDefaultRedOffset)   +
                 (((data[j] >>  8) & 0xff) << RrDefaultGreenOffset) +
                 (((data[j] >>  0) & 0xff) << RrDefaultBlueOffset);
@@ -2118,7 +2118,7 @@ void client_update_icons(ObClient *self)
         def.height = h = ob_rr_theme->def_win_icon_h;
         def.argb = g_new(guint32, w*h);
         for (i = 0; i < w*h; ++i)
-            def.argb[i] = (((icon[i] >> RrDefaultAlphaOffset) & 0xff) << 24) +
+            def.argb[i] = ((guint32)((icon[i] >> RrDefaultAlphaOffset) & 0xff) << 24) +
                 (((icon[i] >> RrDefaultRedOffset) & 0xff) << 16) +
                 (((icon[i] >> RrDefaultGreenOffset) & 0xff) << 8) +
                 (((icon[i] >> RrDefaultBlueOffset) & 0xff) << 0);
@@ -2177,7 +2177,7 @@ static void client_get_session_ids(ObClient *self)
 
 const gchar *client_type_to_string(ObClient *self)
 {
-    const gchar *type;
+    const gchar *type = "normal";
 
     switch (self->type) {
     case OB_CLIENT_TYPE_NORMAL:
@@ -2929,7 +2929,7 @@ void client_configure(ObClient *self, gint x, gint y, gint w, gint h,
 
     /* adjust the frame */
     if (fmoved || fresized) {
-        gulong ignore_start;
+        gulong ignore_start = 0;
         if (!user)
             ignore_start = event_start_ignore_all_enters();
 

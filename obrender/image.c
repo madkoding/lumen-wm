@@ -603,7 +603,7 @@ RsvgLoader* LoadWithRsvg(gchar *path,
                 ((r * 256 / (a + 1)) << RrDefaultRedOffset) +
                 ((g * 256 / (a + 1)) << RrDefaultGreenOffset) +
                 ((b * 256 / (a + 1)) << RrDefaultBlueOffset) +
-                (a << RrDefaultAlphaOffset);
+                ((guint32)a << RrDefaultAlphaOffset);
         }
         in_row += in_stride / 4;
         out_row += *width;
@@ -803,7 +803,7 @@ static RrImagePic* ResizeImage(RrPixel32 *src,
             *dst++ = (red   << RrDefaultRedOffset)   |
                      (green << RrDefaultGreenOffset) |
                      (blue  << RrDefaultBlueOffset)  |
-                     (alpha << RrDefaultAlphaOffset);
+                     ((guint32)alpha << RrDefaultAlphaOffset);
         }
     }
 

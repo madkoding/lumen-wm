@@ -1498,7 +1498,7 @@ static RrPixel32* read_c_image(gint width, gint height, const guint8 *data)
         *p = ((r << RrDefaultRedOffset) +
               (g << RrDefaultGreenOffset) +
               (b << RrDefaultBlueOffset) +
-              (a << RrDefaultAlphaOffset));
+              ((guint32)a << RrDefaultAlphaOffset));
         p++;
     }
 
