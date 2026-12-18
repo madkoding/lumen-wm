@@ -33,7 +33,7 @@
 - The programs that replace XFCE's, each on Xvfb: `tests/settingsd/run.sh $PREFIX` (needs `xset`), `tests/power/run.sh $PREFIX`,
   `tests/terminal/run.sh $PREFIX` (needs `gir1.2-vte-2.91`), `tests/shot/run.sh $PREFIX` (needs `xclip`, `xterm`),
   `tests/tasks/run.sh $PREFIX`, `tests/edit/run.sh $PREFIX` (needs `gir1.2-gtksource-4`), `tests/notes/run.sh $PREFIX` (Markdown: `desktop/lumen_md.py.in`), `tests/thumbd/run.sh $PREFIX`. CI runs all of them but `edit`
-  (Ctrl+S through xdotool is flaky); the file manager's (`tests/files/run.sh $PREFIX`) is not in CI.
+  (Ctrl+S through xdotool is flaky); the file manager's (`tests/files/run.sh $PREFIX`) is not in CI. Its AUR builds (`desktop/lumen_aur.py.in`): `tests/files/aur_test.py`, and `tests/files/aur_arch.sh /usr USER` in CI's Arch container (as root).
 - The first setup (`desktop/lumen-setup.py.in`): `tests/setup/run.sh $PREFIX`.
 - The pointer's stabilizer: `tests/smoothmouse/run.sh $PREFIX` (as root: it makes test mice through uinput).
 - The pictures of the README: `tools/readme-shots.sh $PREFIX` (a made-up desktop on Xvfb; `ONLY="hero snap"` shoots some).

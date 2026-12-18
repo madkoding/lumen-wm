@@ -55,7 +55,8 @@ class Installing(unittest.TestCase):
     def test_what_can_be_installed(self):
         for fam, name, kind in (("debian", "a.deb", "package"), ("debian", "b.APPIMAGE", "appimage"),
                                 ("debian", "c.txt", None), ("debian", "d.rpm", None), ("fedora", "d.rpm", "package"),
-                                ("arch", "e-1-1-x86_64.pkg.tar.zst", "package"), ("arch", "a.deb", None)):
+                                ("arch", "e-1-1-x86_64.pkg.tar.zst", "package"), ("arch", "a.deb", None),
+                                ("arch", "PKGBUILD", "aur"), ("debian", "PKGBUILD", None)):
             self.assertEqual(apps.kind(Gio.File.new_for_path(self.file(name)).get_uri(), fam), kind, (fam, name))
         self.assertIsNone(apps.kind("http://example.org/a.deb", "debian"))
         with self.assertRaises(OSError):
@@ -133,7 +134,11 @@ class Installing(unittest.TestCase):
         for argv in (with_pkexec, with_sudo, asking):
             self.assertEqual(argv[-2:], ["--no-remove", "/x/a.deb"])
         self.assertEqual(apps.install_command("/x/a.rpm", have=lambda n: "/usr/bin/" + n, fam="fedora"),
-                         ["pkexec", "dnf", "install", "-y", "/x/a.rpm"])
+                         ["pkexec", "dnf", "install", "-y", "--setopt=install_weak_deps=False", "/x/a.rpm"])
+        chosen = apps.install_command("/x/a.deb", have=lambda n: "/usr/bin/" + n, fam="debian", optional=["r"],
+                                      remove=True)
+        self.assertEqual(chosen[-2:], ["/x/a.deb", "r"])
+        self.assertNotIn("--no-remove", chosen)
 
     def test_a_terminal_where_there_is_no_x_terminal_emulator(self):
         # xterm, at least, by its program when it has no desktop file

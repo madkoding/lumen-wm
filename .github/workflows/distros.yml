@@ -84,3 +84,6 @@ jobs:
           chown -R builder /tmp/pkg /tmp/lumen.git
           su builder -c 'cd /tmp/pkg && makepkg --noconfirm'
           ls /tmp/pkg/*.pkg.tar.*
+      - name: lumen-files' AUR builds (tests/files/aur_arch.sh)
+        if: matrix.distro == 'arch'
+        run: tests/files/aur_arch.sh /usr builder

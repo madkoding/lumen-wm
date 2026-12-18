@@ -1,0 +1,335 @@
+"""Packages from the AUR, for lumen-files on Arch: what a PKGBUILD needs (read, never run, before the person has seen
+it), where each of those comes from, the order they are built in and the commands that build and install them.
+No GTK. Only aur.archlinux.org is asked, and only here."""
+import json, os, platform, re, shlex, shutil, subprocess, tarfile, urllib.parse, urllib.request
+
+AUR = "https://aur.archlinux.org"
+TIMEOUT = 20
+SNAPSHOT = 20 * 1024 * 1024         # the most a snapshot may weigh
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "lumen-files", "aur")
+FIELDS = ("pkgbase", "pkgname", "pkgver", "pkgrel", "epoch", "pkgdesc", "depends", "makedepends", "checkdepends",
+          "provides", "source", "install", "arch")
+NEEDS = ("depends", "makedepends", "checkdepends")
+
+
+class Pkg:
+    """A PKGBUILD to build: its folder, its base and the packages it makes, what they need and give."""
+
+    def __init__(self, folder, fields, target=False):
+        self.folder, self.target = folder, target
+        self.names = fields.get("pkgname") or fields.get("pkgbase") or [os.path.basename(folder)]
+        self.base = (fields.get("pkgbase") or self.names)[0]
+        epoch = (fields.get("epoch") or [""])[0]
+        self.version = (epoch + ":" if epoch else "") + "-".join(
+            v for v in ((fields.get("pkgver") or [""])[0], (fields.get("pkgrel") or [""])[0]) if v)
+        self.description = (fields.get("pkgdesc") or [""])[0]
+        self.depends = {k: fields.get(k, []) for k in NEEDS}
+        self.provides = [name_of(p) for p in fields.get("provides", [])]
+        self.install = fields.get("install", [])
+        self.sources = fields.get("source", [])
+
+    def needs(self):
+        return [d for k in NEEDS for d in self.depends[k]]
+
+    def gives(self):
+        return set(self.names) | set(self.provides)
+
+    def files(self):
+        """What to read before building: the PKGBUILD first, then its install scripts and its local files."""
+        names = ["PKGBUILD"] + [f for f in self.install + [local(s) for s in self.sources]
+                                if f and f != "PKGBUILD"]
+        return [f for f in dict.fromkeys(names) if os.path.isfile(os.path.join(self.folder, f))]
+
+
+def name_of(dep):
+    """The package a dependency names: "foo>=1.2" is foo."""
+    return re.split(r"[<>=: ]", dep.strip(), maxsplit=1)[0]
+
+
+def local(source):
+    """The file in the folder a source entry is, or None for one fetched from elsewhere."""
+    name, __, url = source.rpartition("::")
+    url = url or source
+    if "://" in url or url.startswith(("git+", "svn+", "hg+", "bzr+")):
+        return None
+    return os.path.basename(name or url)
+
+
+# ---- where a PKGBUILD comes from
+
+def source(path):
+    """"pkgbuild" for a PKGBUILD, "folder" for a folder with one, "snapshot" for the AUR's .tar.gz of one; else None."""
+    if os.path.isdir(path):
+        return "folder" if os.path.isfile(os.path.join(path, "PKGBUILD")) else None
+    if not os.path.isfile(path):
+        return None
+    if os.path.basename(path) == "PKGBUILD":
+        return "pkgbuild"
+    if path.lower().endswith((".tar.gz", ".tgz")) and os.path.getsize(path) <= SNAPSHOT:
+        try:
+            with tarfile.open(path) as t:
+                if any(re.fullmatch(r"[^/]+/PKGBUILD", m.name) for m in t.getmembers()):
+                    return "snapshot"
+        except (OSError, tarfile.TarError):
+            return None
+    return None
+
+
+def unpack(path, into):
+    """The snapshot at path unpacked in a new folder into: gives the folder with the PKGBUILD. OSError for one that
+    would write outside it, or holds links or devices."""
+    os.makedirs(into, exist_ok=True)
+    try:
+        with tarfile.open(path) as t:
+            members = t.getmembers()
+            for m in members:
+                parts = m.name.split("/")
+                if m.name.startswith("/") or ".." in parts or not (m.isfile() or m.isdir()):
+                    raise OSError("%s: %s" % (os.path.basename(path), m.name))
+            tops = {m.name.split("/")[0] for m in members}
+            if len(tops) != 1:
+                raise OSError("%s: not one folder" % os.path.basename(path))
+            target = os.path.join(into, tops.pop())
+            if os.path.exists(target):
+                shutil.rmtree(target)
+            try:
+                t.extractall(into, members=members, filter="data")
+            except TypeError:                       # a Python without filters: checked above
+                t.extractall(into, members=members)
+    except tarfile.TarError as e:
+        raise OSError(str(e)) from e
+    if not os.path.isfile(os.path.join(target, "PKGBUILD")):
+        raise OSError("%s: no PKGBUILD" % os.path.basename(path))
+    return target
+
+
+def prepare(path, cache=CACHE):
+    """A copy of what path is, in its own folder of the cache, to build in: the person's folders get no src/ nor
+    packages."""
+    kind = source(path)
+    if kind == "snapshot":
+        return unpack(path, cache)
+    folder = path if kind == "folder" else os.path.dirname(os.path.abspath(path))
+    pkg = Pkg(folder, read_fields(folder))
+    target = os.path.join(cache, pkg.base)
+    if os.path.exists(target):
+        shutil.rmtree(target)
+    os.makedirs(target)
+    for name in pkg.files() + ([".SRCINFO"] if os.path.isfile(os.path.join(folder, ".SRCINFO")) else []):
+        shutil.copy2(os.path.join(folder, name), os.path.join(target, name))
+    return target
+
+
+# ---- reading, without running
+
+def read_srcinfo(text, machine=None):
+    """{field: [values]} of a .SRCINFO, the fields of the base and of every package it makes together."""
+    machine = machine or platform.machine()
+    out = {}
+    for line in text.splitlines():
+        key, sep, value = line.strip().partition(" = ")
+        if not sep:
+            continue
+        arch = re.fullmatch(r"([a-z]+)_(\w+)", key)
+        if arch and arch.group(1) in FIELDS and arch.group(2) != machine:
+            continue
+        key = arch.group(1) if arch and arch.group(1) in FIELDS else key
+        if key in FIELDS and value not in out.setdefault(key, []):
+            out[key].append(value)
+    return out
+
+
+def read_pkgbuild(text):
+    """{field: [values]} from a PKGBUILD's assignments outside its functions, its variables put in where they are
+    plain ones. Nothing in it runs."""
+    out, scalars, depth = {}, {}, 0
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        stripped = line.strip()
+        if depth or stripped == "{" or re.match(r"[\w-]+\s*\(\)\s*\{?|function\s", stripped):
+            depth = max(0, depth + stripped.count("{") - stripped.count("}"))
+            continue
+        m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)(\+?)=(.*)$", stripped)
+        if not m:
+            continue
+        key, add, value = m.groups()
+        array = value.startswith("(")
+        if array:
+            # an array, maybe over several lines
+            while value.count("(") - value.count(")") > 0 and i < len(lines):
+                value += "\n" + lines[i]
+                i += 1
+            value = value[1:value.rfind(")")]
+        try:
+            words = shlex.split(value, comments=True)
+        except ValueError:
+            continue
+        words = [_expand(w, scalars) for w in words]
+        if not array:
+            scalars[key] = words[0] if words else ""
+        out[key] = (out.get(key, []) if add else []) + words
+    return {k: v for k, v in out.items() if k in FIELDS}
+
+
+def _expand(word, scalars):
+    return re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: scalars.get(m.group(1), m.group(0)), word)
+
+
+def read_fields(folder):
+    path = os.path.join(folder, ".SRCINFO")
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return read_srcinfo(f.read())
+    with open(os.path.join(folder, "PKGBUILD"), encoding="utf-8", errors="replace") as f:
+        return read_pkgbuild(f.read())
+
+
+# ---- what is needed, and from where
+
+def _run(cmd):
+    return subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
+                          env=dict(os.environ, LC_ALL="C"))
+
+
+def _get(url, limit=4 * 1024 * 1024):
+    req = urllib.request.Request(url, headers={"User-Agent": "lumen-files (AUR)"})
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        data = r.read(limit + 1)
+    if len(data) > limit:
+        raise OSError("%s: too big" % url)
+    return data
+
+
+class Query:
+    """The system's and the AUR's answers. Tests give their own."""
+
+    def unsatisfied(self, deps):
+        """Of deps, those nothing installed satisfies."""
+        return _run(["pacman", "-T", *deps]).stdout.split() if deps else []
+
+    def in_repos(self, name):
+        return _run(["pacman", "-Sp", "--print-format", "%n", name]).returncode == 0
+
+    def aur(self, names):
+        """{name: the AUR's info} of those of names it has."""
+        if not names:
+            return {}
+        q = urllib.parse.urlencode([("arg[]", n) for n in names])
+        found = json.loads(_get(AUR + "/rpc/v5/info?" + q)).get("results", [])
+        return {r["Name"]: r for r in found}
+
+    def provider(self, name):
+        """The AUR package that gives name, if one does: the one named so, else the most voted."""
+        found = json.loads(_get(AUR + "/rpc/v5/search/%s?by=provides" % urllib.parse.quote(name))).get("results", [])
+        found.sort(key=lambda r: (r["Name"] != name, -(r.get("NumVotes") or 0)))
+        return found[0] if found else None
+
+    def fetch(self, base, cache=CACHE):
+        """The folder of base's snapshot, downloaded and unpacked in the cache."""
+        os.makedirs(cache, exist_ok=True)
+        path = os.path.join(cache, base + ".tar.gz")
+        with open(path, "wb") as f:
+            f.write(_get(AUR + "/cgit/aur.git/snapshot/%s.tar.gz" % urllib.parse.quote(base), SNAPSHOT))
+        try:
+            return unpack(path, cache)
+        finally:
+            os.remove(path)
+
+
+class Plan:
+    def __init__(self):
+        self.builds, self.repo, self.missing = [], [], []
+        self.wanted = {}            # base: the names of its packages that something needs
+
+
+def resolve(folder, query=None):
+    """What building the PKGBUILD in folder takes: the AUR packages to build (it first), the repository ones to
+    install as dependencies, and what is nowhere."""
+    query = query or Query()
+    plan = Plan()
+    plan.builds.append(Pkg(folder, read_fields(folder), target=True))
+    todo = list(plan.builds)
+    while todo:
+        pkg = todo.pop(0)
+        given = set().union(*(b.gives() for b in plan.builds))
+        lacking = [d for d in query.unsatisfied(pkg.needs()) if name_of(d) not in given]
+        names = list(dict.fromkeys(name_of(d) for d in lacking))
+        names = [n for n in names if n not in plan.repo and n not in plan.missing]
+        from_aur = [n for n in names if not query.in_repos(n)]
+        plan.repo += [n for n in names if n not in from_aur]
+        found = query.aur(from_aur) if from_aur else {}
+        for n in from_aur:
+            info = found.get(n) or query.provider(n)
+            if not info:
+                plan.missing.append(n)
+                continue
+            base = info.get("PackageBase") or info["Name"]
+            plan.wanted.setdefault(base, set()).add(info["Name"])
+            if any(b.base == base for b in plan.builds):
+                continue
+            fetched = query.fetch(base)
+            new = Pkg(fetched, read_fields(fetched))
+            plan.builds.append(new)
+            todo.append(new)
+    return plan
+
+
+def layers(builds):
+    """The builds in groups, the first built first: each needs, of the others, only what the groups before it
+    make. ValueError naming the ones in a cycle."""
+    givers = {name: b for b in builds for name in b.gives()}
+    needs = {id(b): {id(givers[n]) for n in map(name_of, b.needs()) if n in givers and givers[n] is not b}
+             for b in builds}
+    left, done, out = list(builds), set(), []
+    while left:
+        ready = [b for b in left if needs[id(b)] <= done]
+        if not ready:
+            raise ValueError(", ".join(b.base for b in left))
+        out.append(ready)
+        done |= {id(b) for b in ready}
+        left = [b for b in left if id(b) not in done]
+    return out
+
+
+# ---- building and installing
+
+def build_args():
+    """makepkg as the person, in the package's folder: the packages go to its out/."""
+    return ["makepkg", "--force", "--clean", "--noconfirm", "--noprogressbar"]
+
+
+def build_env(folder):
+    return dict(os.environ, PKGDEST=os.path.join(folder, "out"), LC_ALL="C")
+
+
+def package_name(path):
+    """The package a built file is, by its name: name-version-release-arch.pkg.tar.*"""
+    return os.path.basename(path).split(".pkg.tar")[0].rsplit("-", 3)[0]
+
+
+def built(pkg):
+    """The package files a build made (out/, as build_env says)."""
+    out = os.path.join(pkg.folder, "out")
+    files = sorted(os.path.join(out, f) for f in os.listdir(out)
+                   if ".pkg.tar" in f and not f.endswith(".sig")) if os.path.isdir(out) else []
+    return files
+
+
+def install_args(repo=(), deps=(), targets=()):
+    """One administrator's command: the repository dependencies and the built ones as dependencies, then the
+    targets. None when there is nothing to do."""
+    steps = []
+    if repo:
+        steps.append(["pacman", "-S", "--needed", "--noconfirm", "--asdeps", *repo])
+    if deps:
+        steps.append(["pacman", "-U", "--needed", "--noconfirm", "--asdeps", *deps])
+    if targets:
+        steps.append(["pacman", "-U", "--needed", "--noconfirm", *targets])
+    if not steps:
+        return None
+    if len(steps) == 1:
+        return steps[0]
+    return ["sh", "-c", " && ".join(" ".join(shlex.quote(w) for w in s) for s in steps)]

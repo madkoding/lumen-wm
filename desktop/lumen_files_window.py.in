@@ -5,7 +5,7 @@ from datetime import datetime
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
 
 import lumen_files_apps as apps
-from lumen_files_install import Install, Uninstall
+from lumen_files_install import BuildAur, Install, Uninstall
 from lumen_files_dialogs import (BatchRename, Progress, Properties, archive_name, compress_dialog, name_dialog,
                                  name_problems)
 from lumen_files_layout import clamp_zoom
@@ -1352,7 +1352,10 @@ class Window(Gtk.ApplicationWindow):
             if plan != "link" and apps.is_apps(folder):
                 found = [(u, k) for u in uris if (k := apps.kind(u))]
                 for uri, kind in found:
-                    Install(self, uri, kind, self._installed).present()
+                    if kind == "aur":
+                        BuildAur(self, uri, self._installed).present()
+                    else:
+                        Install(self, uri, kind, self._installed).present()
                 uris = [u for u in uris if u not in {u for u, _k in found}]
             if uris:
                 self.transfer(tab, uris, folder, plan)
