@@ -16,6 +16,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
+import cairo
 
 from lumen_theme import theme
 
@@ -208,6 +209,8 @@ class Picker:
         self.width, self.height = pixbuf.get_width(), pixbuf.get_height()
         self.options = load_options()
         self.start = self.rect = self.pointer = None
+        self.bright = self.dim = None        # the screen as it is and dimmed, made once
+        self.shown = []                      # the boxes the last frame drew over the dimmed screen
         self.closed = False
 
         self.win = popup(Gdk.WindowTypeHint.DND)
@@ -284,25 +287,57 @@ class Picker:
 
     # drawing
 
+    def surfaces(self):
+        """The screen and its dimmed copy, kept on the X server: painting them is a copy there, not 30 MB sent
+        for every frame of a drag over several monitors."""
+        if self.bright is None:
+            gdkwin = self.win.get_window()
+            self.bright = gdkwin.create_similar_surface(cairo.CONTENT_COLOR, self.width, self.height)
+            cr = cairo.Context(self.bright)
+            Gdk.cairo_set_source_pixbuf(cr, self.shot, 0, 0)
+            cr.paint()
+            self.dim = gdkwin.create_similar_surface(cairo.CONTENT_COLOR, self.width, self.height)
+            cr = cairo.Context(self.dim)
+            cr.set_source_surface(self.bright, 0, 0)
+            cr.paint()
+            cr.set_source_rgba(0, 0, 0, .55)
+            cr.paint()
+        return self.bright, self.dim
+
+    def boxes(self):
+        """What a frame draws over the dimmed screen, as x, y, width, height boxes (with room for the labels)."""
+        if self.rect:
+            x, y, w, h = self.rect
+            ly = y - 8 if y > 30 else y + h + 22
+            return [(x - 3, y - 3, w + 6, h + 6), (x - 8, ly - 26, 200, 36)]
+        if self.pointer:
+            px, py = int(self.pointer[0]), int(self.pointer[1])
+            return [(px - 1, 0, 3, self.height), (0, py - 1, self.width, 3), (px + 6, py + 6, 900, 36)]
+        return []
+
+    def redraw(self):
+        """Only what changes: what the last frame drew and what this one will."""
+        new = self.boxes()
+        for x, y, w, h in self.shown + new:
+            self.area.queue_draw_area(int(x), int(y), int(w) + 1, int(h) + 1)
+        self.shown = new
+
     def draw(self, _area, cr):
-        Gdk.cairo_set_source_pixbuf(cr, self.shot, 0, 0)
+        bright, dim = self.surfaces()
+        cr.set_source_surface(dim, 0, 0)
         cr.paint()
-        cr.set_source_rgba(0, 0, 0, .55)
-        cr.rectangle(0, 0, self.width, self.height)
         if self.rect:
             x, y, w, h = self.rect
-            cr.rectangle(x, y + h, w, -h)        # the other way round: a hole
-            cr.set_fill_rule(0)                  # winding
-        cr.fill()
-        if self.rect:
-            x, y, w, h = self.rect
+            cr.set_source_surface(bright, 0, 0)
+            cr.rectangle(x, y, w, h)
+            cr.fill()
             cr.set_source_rgb(*self.accent)
             cr.set_line_width(2)
             cr.rectangle(x - 1, y - 1, w + 2, h + 2)
             cr.stroke()
             self.label(cr, "%d × %d" % (w, h), x, y - 8 if y > 30 else y + h + 22)
         elif self.pointer:
-            px, py = self.pointer
+            px, py = int(self.pointer[0]), int(self.pointer[1])
             cr.set_source_rgba(*self.accent, .7)
             cr.set_line_width(1)
             cr.move_to(px + .5, 0)
@@ -336,16 +371,21 @@ class Picker:
         self.rect = None
         self.area.queue_draw()
 
+    def stretch(self, x, y):
+        x0, y0 = self.start
+        self.rect = (int(min(x0, x)), int(min(y0, y)), int(abs(x - x0)), int(abs(y - y0)))
+
     def motion(self, _w, ev):
         self.pointer = (ev.x, ev.y)
         if self.start:
-            x0, y0 = self.start
-            self.rect = (int(min(x0, ev.x)), int(min(y0, ev.y)), int(abs(ev.x - x0)), int(abs(ev.y - y0)))
-        self.area.queue_draw()
+            self.stretch(ev.x, ev.y)
+        self.redraw()
 
     def release(self, _w, ev):
         if ev.button != 1 or not self.start:
             return
+        # where the button was let go, not where the last motion drawn was: under load the frames lag behind
+        self.stretch(ev.x, ev.y)
         self.start = None
         if not self.rect or self.rect[2] < 4 or self.rect[3] < 4:
             self.rect = monitor_box(ev.x, ev.y)       # a click: the whole monitor
