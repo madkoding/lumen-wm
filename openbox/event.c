@@ -1001,7 +1001,15 @@ void event_end_ignore_all_enters(gulong start)
        movement will be ignored until we create some further network traffic.
        Instead ignore up to NextRequest-1, then when we increment the serial,
        we will be *past* the range of ignored serials */
-    event_ignore_enter_range(start, ob_backend->request_serial()-1);
+    gulong end = ob_backend->request_serial() - 1;
+
+    /* nothing was requested since start (the Wayland backend's serial starts
+       at 1), so there is no range to ignore: just bump the serial */
+    if (end < start) {
+        ob_backend->request_serial_bump();
+        return;
+    }
+    event_ignore_enter_range(start, end);
 }
 
 static gboolean is_enter_focus_event_ignored(gulong serial)
