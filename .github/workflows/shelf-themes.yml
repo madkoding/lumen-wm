@@ -136,6 +136,43 @@ jobs:
             tests/contract/run-wayland.sh "$PREFIX"
           fi
 
+  # the programs that replace XFCE's, each on Xvfb. Not in this list: the
+  # settings window pages (2 cases fail without a full desktop session), the
+  # editor (Ctrl+S via xdotool is flaky) and the notifier (slow, needs picom
+  # timing), which stay manual (see CLAUDE.md).
+  desktop-apps:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: lumen-build
+          path: lumen-build
+      - uses: ./.github/actions/deps
+        timeout-minutes: 10
+        with:
+          runtime: lumen-build/runtime-packages
+      - name: Tools of these tests
+        run: |
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            gir1.2-vte-2.91 gir1.2-gtksource-4 gir1.2-gdkpixbuf-2.0 libgdk-pixbuf2.0-bin python3-gi-cairo xclip x11-utils
+      - name: Unpack the build
+        run: |
+          mkdir -p "$(dirname "$PREFIX")"
+          tar -xf lumen-build/prefix.tar -C "$(dirname "$PREFIX")"
+      - name: The programs
+        timeout-minutes: 8
+        run: |
+          fail=0
+          for t in settingsd power terminal shot tasks thumbd setup; do
+            echo "::group::$t"
+            tests/$t/run.sh "$PREFIX" || { echo "::error::tests/$t failed"; fail=1; }
+            echo "::endgroup::"
+          done
+          exit $fail
+
   themes:
     needs: [changes, build]
     # runs (and fails) when the build failed too, so a required themes
