@@ -317,6 +317,20 @@ Dropping a package of the system's own (a `.deb` on Debian and Ubuntu, an `.rpm`
 `zypper` or `pacman`, as administrator (through `pkexec`, or `sudo`), leaving a link to its application there; the AppImage is moved there, allowed
 to run and added to the start menu. In that folder applications show by their name alone, and a double click runs them.
 
+Before a package is installed, its window says what else comes with it and what it would remove (on Debian and Arch;
+on Fedora and openSUSE, which can't tell without being administrator, the installed packages it says it conflicts
+with). Nothing is removed unless you tick *Remove them to install it*. Its optional dependencies not installed yet show
+with boxes: Debian's Recommends and the weak dependencies rpm recommends ticked, as they were installed before, the
+suggested ones and Arch's optdepends not. The ticked ones are installed with it, as dependencies.
+
+On Arch, a `PKGBUILD`, a folder with one (a `git clone` of an AUR package) or the AUR's snapshot of one (the `.tar.gz`
+of its page) dropped on `~/Applications` is built and installed. Its `.SRCINFO` (or, lacking it, the PKGBUILD's
+arrays, read without running anything) says what it needs: what isn't installed comes from the repositories, or else
+from the AUR (aur.archlinux.org, asked only then). Each PKGBUILD shows in a tab, with its install script and its
+local files; *Build and Install* stays off until every tab was seen. Then the repositories' packages are installed as
+dependencies, the AUR ones are built with `makepkg` as you, in `~/.cache/lumen-files/aur`, those that others need
+first, and each group is installed with `pacman -U` (the AUR dependencies as dependencies). It needs `base-devel`.
+
 `lumen-files --set-default` makes it your file manager, for you alone: folders open in it
 (`inode/directory` in `~/.config/mimeapps.list`), and "show in folder" from browsers and other applications
 (`org.freedesktop.FileManager1`) opens it with the file selected, through a service file in

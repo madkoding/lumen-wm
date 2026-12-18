@@ -135,13 +135,184 @@ def package_info(path, fam):
     return out
 
 
-def install_args(path, fam):
-    """What installs the package file at path, as administrator; it never removes others to make room."""
+def install_args(path, fam, optional=(), remove=False):
+    """What installs the package file at path, as administrator, with the optional dependencies chosen (by name).
+    It removes other packages to make room only with remove; the optional ones not chosen are left out."""
+    path, optional = os.path.abspath(path), list(optional)
+    if fam == "debian":
+        return ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--no-install-recommends"] + \
+            ([] if remove else ["--no-remove"]) + [path] + optional
+    if fam == "fedora":
+        return ["dnf", "install", "-y", "--setopt=install_weak_deps=False"] + \
+            (["--allowerasing"] if remove else []) + [path] + optional
+    if fam == "suse":
+        return ["zypper", "--non-interactive", "install", "--allow-unsigned-rpm", "--no-recommends"] + \
+            (["--force-resolution"] if remove else []) + [path] + optional
+    if fam == "arch":
+        # 4: pacman's question about removing a package that conflicts, answered yes
+        first = ["pacman", "-U", "--noconfirm", "--needed"] + (["--ask=4"] if remove else []) + [path]
+        if not optional:
+            return first
+        return ["sh", "-c", 'p=$1; shift; %s "$p" && pacman -S --noconfirm --needed --asdeps "$@"'
+                % " ".join(first[:-1]), "sh", path] + optional
+    raise KeyError(fam)
+
+
+def dependency_name(dep):
+    """The package a dependency names: "a (>= 1) | b" is a, "foo>=1.2: why" is foo; None for a rich rpm one."""
+    dep = dep.strip().split("|")[0].strip()
+    if not dep or dep.startswith("("):
+        return None
+    # up to a space, a version, Debian's arch qualifier ("foo:any") or an optdepend's reason
+    m = re.match(r"[A-Za-z0-9@_+/][A-Za-z0-9@._+/-]*", dep)
+    return m.group(0) if m else None
+
+
+def _deb_fields(path, *fields):
+    """{field: text} of a .deb's control fields, their lines joined."""
+    out, key = {}, None
+    for line in _run(["dpkg-deb", "-f", path, *fields]).stdout.splitlines():
+        k, sep, value = line.partition(": ")
+        if sep and not line.startswith(" "):
+            key = k
+            out[key] = value.strip()
+        elif key and line.startswith(" "):
+            out[key] += " " + line.strip()
+    return out
+
+
+def _rpm_list(path, tag):
+    r = _run(["rpm", "-qp", "--nosignature", "--nodigest", "--" + tag, path])
+    return [line.strip() for line in r.stdout.splitlines() if line.strip()] if r.returncode == 0 else []
+
+
+def _arch_fields(path):
+    """{field: [values]} of pacman -Qip; Optional Deps keeps "name: why" values, one a line."""
+    out, key = {}, None
+    for line in _run(["pacman", "-Qip", path]).stdout.splitlines():
+        k, sep, value = line.partition(" : ")
+        if sep and not line.startswith(" "):
+            key = k.strip()
+            out[key] = [] if value.strip() == "None" else [value.strip()]
+        elif key and line.strip():
+            out[key].append(line.strip())
+    for key in ("Depends On", "Conflicts With", "Provides", "Replaces"):
+        out[key] = " ".join(out.get(key, [])).split()
+    return out
+
+
+def missing(names, fam):
+    """The names of names that are not installed."""
+    names = [n for n in names if n]
+    if not names:
+        return []
+    if fam == "debian":
+        r = _run(["dpkg-query", "-W", "-f", "${Package} ${db:Status-Abbrev}\n", *names])
+        have = {line.split()[0] for line in r.stdout.splitlines() if line.split()[1:2] == ["ii"]}
+        return [n for n in names if n not in have]
+    if fam in ("fedora", "suse"):
+        return [n for n in names if _run(["rpm", "-q", "--whatprovides", n]).returncode != 0]
+    if fam == "arch":
+        r = _run(["pacman", "-T", *names])       # what is not satisfied, one a line
+        return [n for n in names if n in set(r.stdout.split())]
+    return names
+
+
+def optional_deps(path, fam):
+    """The optional dependencies of a package file not installed yet: [(name, what it is for, ticked at first)].
+    Debian's Recommends and the weak dependencies that rpm recommends are ticked: they were installed before."""
     path = os.path.abspath(path)
-    return {"debian": ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--no-remove", path],
-            "fedora": ["dnf", "install", "-y", path],
-            "suse": ["zypper", "--non-interactive", "install", "--allow-unsigned-rpm", path],
-            "arch": ["pacman", "-U", "--noconfirm", "--needed", path]}[fam]
+    found = []          # (name, why, ticked)
+    if fam == "debian":
+        fields = _deb_fields(path, "Recommends", "Suggests")
+        for key, ticked in (("Recommends", True), ("Suggests", False)):
+            for dep in fields.get(key, "").split(","):
+                found.append((dependency_name(dep), "", ticked))
+    elif fam in ("fedora", "suse"):
+        for tag, ticked in (("recommends", True), ("suggests", False)):
+            for dep in _rpm_list(path, tag):
+                found.append((dependency_name(dep), "", ticked))
+    elif fam == "arch":
+        for line in _arch_fields(path).get("Optional Deps", []):
+            name, __, why = line.partition(":")
+            found.append((dependency_name(name), why.replace("[installed]", "").strip(), False))
+    seen, out = set(), []
+    for name, why, ticked in found:
+        if name and name not in seen:
+            seen.add(name)
+            out.append((name, why, ticked))
+    lacking = set(missing([n for n, __, __ in out], fam))
+    out = [o for o in out if o[0] in lacking]
+    if fam == "debian" and out:
+        whys = _apt_descriptions([n for n, __, __ in out])
+        out = [(n, whys.get(n, why), t) for n, why, t in out]
+    return out
+
+
+def _apt_descriptions(names):
+    out, name = {}, None
+    for line in _run(["apt-cache", "show", "--no-all-versions", *names]).stdout.splitlines():
+        if line.startswith("Package: "):
+            name = line[9:].strip()
+        elif line.startswith(("Description: ", "Description-en: ")) and name and name not in out:
+            out[name] = line.partition(": ")[2].strip()
+    return out
+
+
+def declared_conflicts(path, fam):
+    """The installed packages the package file says it conflicts with."""
+    path = os.path.abspath(path)
+    names = []
+    if fam == "debian":
+        fields = _deb_fields(path, "Conflicts", "Breaks")
+        names = [dependency_name(d) for key in ("Conflicts", "Breaks") for d in fields.get(key, "").split(",")]
+    elif fam in ("fedora", "suse"):
+        names = [dependency_name(d) for d in _rpm_list(path, "conflicts")]
+    elif fam == "arch":
+        names = [dependency_name(d) for d in _arch_fields(path).get("Conflicts With", [])]
+    names = list(dict.fromkeys(n for n in names if n))
+    if not names:
+        return []
+    lacking = set(missing(names, fam))
+    return [n for n in names if n not in lacking]
+
+
+def preview_args(path, fam, optional=()):
+    """What tells, without changing anything nor being administrator, what installing would do; None where the
+    family's tool can't (dnf and zypper want to be administrator for it)."""
+    path = os.path.abspath(path)
+    if fam == "debian":
+        return ["apt-get", "install", "-s", "--no-install-recommends", path, *optional]
+    if fam == "arch":
+        return ["pacman", "-U", "--print", "--print-format", "%n", path]
+    return None
+
+
+def read_preview(text, fam):
+    """{"install": names, "remove": names} from what preview_args printed."""
+    install, remove = [], []
+    if fam == "debian":
+        for line in text.splitlines():
+            m = re.match(r"(Inst|Remv) (\S+)", line)
+            if m:
+                (install if m.group(1) == "Inst" else remove).append(m.group(2))
+    elif fam == "arch":
+        install = [line.strip() for line in text.splitlines()
+                   if re.fullmatch(r"[A-Za-z0-9@_+][A-Za-z0-9@._+-]*", line.strip())]
+    elif fam in ("fedora", "suse"):
+        # dnf's transaction table: sections "Installing:", "Installing dependencies:", "Removing:"...
+        section = None
+        for line in text.splitlines():
+            head = line.strip().lower()
+            if head.endswith(":") and not line.startswith(" "):
+                section = ("remove" if head.startswith(("removing", "erasing")) else
+                           "install" if head.startswith(("installing", "upgrading", "downgrading")) else None)
+                continue
+            if section and line.startswith(" ") and line.split():
+                (install if section == "install" else remove).append(line.split()[0])
+            elif not line.strip():
+                section = None
+    return {"install": install, "remove": remove}
 
 
 def remove_args(package, fam):

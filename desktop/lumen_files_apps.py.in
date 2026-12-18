@@ -4,6 +4,7 @@ import os, re, shutil, subprocess
 
 from gi.repository import Gio, GLib
 
+import lumen_aur
 import lumen_distro
 
 # the system's family of packages (lumen_distro), found once
@@ -24,9 +25,14 @@ def is_apps(uri):
 
 
 def kind(uri, fam=None):
-    """"package" for a package of the system's own, "appimage", or None for what cannot be installed."""
+    """"package" for a package of the system's own, "appimage", "aur" for a PKGBUILD (on Arch: the file, a folder
+    with one or the AUR's snapshot of one), or None for what cannot be installed."""
     path = Gio.File.new_for_uri(uri).get_path()
-    if path is None or not os.path.isfile(path):
+    if path is None:
+        return None
+    if (fam or FAMILY) == "arch" and lumen_aur.source(path):
+        return "aur"
+    if not os.path.isfile(path):
         return None
     if lumen_distro.is_package_file(path, fam or FAMILY):
         return "package"
@@ -80,10 +86,47 @@ def package_info(path, fam=None):
     return lumen_distro.package_info(path, fam or FAMILY)
 
 
-def install_command(path, have=shutil.which, silent_sudo=None, fam=None):
-    """What installs the package in path as administrator, asking for the password if one is needed. It never
-    removes other packages to make room."""
-    return _as_admin(lumen_distro.install_args(path, fam or FAMILY), have, silent_sudo)
+def install_command(path, have=shutil.which, silent_sudo=None, fam=None, optional=(), remove=False):
+    """What installs the package in path as administrator, asking for the password if one is needed, with the
+    optional dependencies chosen. It removes other packages to make room only with remove."""
+    return _as_admin(lumen_distro.install_args(path, fam or FAMILY, optional, remove), have, silent_sudo)
+
+
+def as_admin(cmd, have=shutil.which, silent_sudo=None):
+    """cmd as administrator, asking for the password if one is needed."""
+    return _as_admin(cmd, have, silent_sudo)
+
+
+def what_it_changes(path, optional=(), fam=None):
+    """{"install": names, "remove": names, "error": text or None} that installing the package file would do, with
+    the optional dependencies chosen. Where the system can't tell without being administrator: the installed
+    packages the file says it conflicts with."""
+    fam = fam or FAMILY
+    out = {"install": [], "remove": [], "error": None}
+    argv = lumen_distro.preview_args(path, fam, optional)
+    if argv:
+        try:
+            r = subprocess.run(argv, capture_output=True, encoding="utf-8", errors="replace", timeout=60,
+                               env=dict(os.environ, LC_ALL="C"))
+        except (OSError, subprocess.SubprocessError) as e:
+            r = None
+            out["error"] = str(e)
+        if r is not None:
+            out.update(lumen_distro.read_preview(r.stdout, fam))
+            if r.returncode:
+                lines = [line for line in (r.stderr or r.stdout).strip().splitlines() if line.strip()]
+                out["error"] = "\n".join(lines[-4:])
+    if fam == "arch" or not argv:
+        # pacman's preview and dnf's/zypper's lack of one leave out what conflicts
+        out["remove"] += [n for n in lumen_distro.declared_conflicts(path, fam) if n not in out["remove"]]
+        if fam == "arch" and out["error"] and out["remove"]:
+            out["error"] = None             # it failed on the conflict that is shown
+    return out
+
+
+def optional_deps(path, fam=None):
+    """[(name, what it is for, ticked at first)] of the package file, the ones not installed."""
+    return lumen_distro.optional_deps(path, fam or FAMILY)
 
 
 def remove_command(package, have=shutil.which, silent_sudo=None, fam=None):

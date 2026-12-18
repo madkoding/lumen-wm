@@ -3232,3 +3232,76 @@ msgstr "Lista de tareas"
 #, c-format
 msgid "lumen-notes: unknown option %s"
 msgstr "lumen-notes: opción desconocida %s"
+
+#: desktop/lumen_files_install.py.in
+msgid "Remove them to install it"
+msgstr "Quitarlos para instalarlo"
+
+msgid "Looking at what it changes…"
+msgstr "Revisando qué cambia…"
+
+msgid "Optional dependencies"
+msgstr "Dependencias opcionales"
+
+#, c-format
+msgid "It also installs: %s"
+msgstr "También instala: %s"
+
+#, c-format
+msgid "To install it, these are removed: %s"
+msgstr "Para instalarlo se quitan: %s"
+
+#, c-format
+msgid "It can't be installed as it is: %s"
+msgstr "No se puede instalar así: %s"
+
+msgid "It needs nothing else."
+msgstr "No necesita nada más."
+
+msgid "Build from the AUR"
+msgstr "Compilar desde el AUR"
+
+#, c-format
+msgid "Build “%s”?"
+msgstr "¿Compilar «%s»?"
+
+msgid "Read each PKGBUILD before building it: building runs it as you, and what it installs runs as administrator. Build stays off until every tab was seen."
+msgstr "Lee cada PKGBUILD antes de compilarlo: compilar lo ejecuta como tú, y lo que instala se ejecuta como administrador. «Compilar» no se activa hasta que hayas visto todas las pestañas."
+
+msgid "What it says"
+msgstr "Lo que dice"
+
+msgid "_Build and Install"
+msgstr "_Compilar e instalar"
+
+msgid "Looking for what it needs…"
+msgstr "Buscando lo que necesita…"
+
+#, c-format
+msgid "These need each other to be built: %s"
+msgstr "Estos se necesitan entre sí para compilarse: %s"
+
+#, c-format
+msgid "Also built from the AUR: %s"
+msgstr "También se compila desde el AUR: %s"
+
+#, c-format
+msgid "Installed from the repositories: %s"
+msgstr "Se instala desde los repositorios: %s"
+
+#, c-format
+msgid "Not found in the repositories nor in the AUR: %s"
+msgstr "No está en los repositorios ni en el AUR: %s"
+
+msgid "makepkg is not installed: install base-devel."
+msgstr "makepkg no está instalado: instala base-devel."
+
+msgid "Installing what it needs from the repositories…"
+msgstr "Instalando lo que necesita de los repositorios…"
+
+#, python-format
+msgid "Building %(name)s (%(n)d of %(count)d)…"
+msgstr "Compilando %(name)s (%(n)d de %(count)d)…"
+
+msgid "It stopped."
+msgstr "Se detuvo."
