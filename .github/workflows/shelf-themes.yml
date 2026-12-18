@@ -208,3 +208,58 @@ jobs:
         with:
           name: shelf-themes
           path: ${{ runner.temp }}/shelf-themes*.png
+
+  # the contract tests again on a build with AddressSanitizer and UBSan, on
+  # both backends. It reports but does not block yet: the first runs will say
+  # what it finds, and a required check can follow once it is clean.
+  sanitize:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [x11, wayland]
+    env:
+      ASAN_OPTIONS: detect_leaks=0:abort_on_error=0:halt_on_error=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=0
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/deps
+        timeout-minutes: 10
+      - name: Build with sanitizers
+        run: |
+          meson setup build-san --prefix="$PREFIX" -Dwayland=enabled \
+            -Db_sanitize=address,undefined -Db_lundef=false -Dbuildtype=debug
+          meson compile -C build-san
+          meson install -C build-san
+      - name: Contract tests on ${{ matrix.backend }}
+        timeout-minutes: 10
+        run: |
+          if [ "${{ matrix.backend }}" = x11 ]; then
+            CONTRACT=build-san/contract-x11 tests/contract/run.sh "$PREFIX"
+          else
+            CONTRACT=build-san/contract-wayland tests/contract/run-wayland.sh "$PREFIX"
+          fi
+
+  # ruff over the Python of desktop/ (the .py.in files, with their @names@
+  # filled in), where it finds real mistakes: undefined names, unused code,
+  # raises that hide their cause.
+  lint:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Ruff on desktop/*.py.in
+        run: |
+          dir=$RUNNER_TEMP/py
+          mkdir -p "$dir"
+          for f in desktop/*.py.in; do
+            b=$(basename "$f" .in)
+            sed -E "s/@([A-Za-z_]+)@/'\1'/g" "$f" > "$dir/$(echo "$b" | tr - _)"
+          done
+          pipx run ruff==0.8.6 check --select E9,F,B904 --output-format github "$dir"
