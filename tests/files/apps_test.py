@@ -53,11 +53,13 @@ class Installing(unittest.TestCase):
             self.assertEqual(f.read(), b"old")
 
     def test_what_can_be_installed(self):
-        for name, kind in (("a.deb", "deb"), ("b.APPIMAGE", "appimage"), ("c.txt", None)):
-            self.assertEqual(apps.kind(Gio.File.new_for_path(self.file(name)).get_uri()), kind)
-        self.assertIsNone(apps.kind("http://example.org/a.deb"))
+        for fam, name, kind in (("debian", "a.deb", "package"), ("debian", "b.APPIMAGE", "appimage"),
+                                ("debian", "c.txt", None), ("debian", "d.rpm", None), ("fedora", "d.rpm", "package"),
+                                ("arch", "e-1-1-x86_64.pkg.tar.zst", "package"), ("arch", "a.deb", None)):
+            self.assertEqual(apps.kind(Gio.File.new_for_path(self.file(name)).get_uri(), fam), kind, (fam, name))
+        self.assertIsNone(apps.kind("http://example.org/a.deb", "debian"))
         with self.assertRaises(OSError):
-            apps.deb_info(self.file("bad.deb"))
+            apps.package_info(self.file("bad.deb"), "debian")
 
     @unittest.skipUnless(shutil.which("dpkg-deb"), "no dpkg-deb")
     def test_a_packages_name_and_version(self):
@@ -67,7 +69,7 @@ class Installing(unittest.TestCase):
             f.write("Package: lumen-probe\nVersion: 1.2\nArchitecture: all\nMaintainer: x\nDescription: A probe\n")
         subprocess.run(["dpkg-deb", "--root-owner-group", "-b", os.path.dirname(root), self.home.name + "/p.deb"],
                        check=True, capture_output=True)
-        self.assertEqual(apps.deb_info(self.home.name + "/p.deb"),
+        self.assertEqual(apps.package_info(self.home.name + "/p.deb", "debian"),
                          {"Package": "lumen-probe", "Version": "1.2", "Description": "A probe", "More": ""})
 
     def test_a_link_to_an_installed_application_runs_even_if_that_links_on(self):
@@ -92,7 +94,10 @@ class Installing(unittest.TestCase):
         os.symlink("/nonexistent/x.desktop", self.home.name + "/e.desktop")
         self.assertIsNone(apps.package_of(self.home.name + "/e.desktop"))
         self.assertIsNone(apps.package_of(self.file("plain.desktop")))
-        self.assertEqual(apps.remove_command("x", have=lambda n: "/" + n)[:3], ["pkexec", "env", "DEBIAN_FRONTEND=noninteractive"])
+        self.assertEqual(apps.remove_command("x", have=lambda n: "/" + n, fam="debian")[:3],
+                         ["pkexec", "env", "DEBIAN_FRONTEND=noninteractive"])
+        self.assertEqual(apps.remove_command("x", have=lambda n: "/" + n, fam="arch"),
+                         ["pkexec", "pacman", "-R", "--noconfirm", "x"])
 
     def test_an_appimage_leaves_the_start_menu_when_forgotten(self):
         dest = Gio.File.new_for_uri(apps.install_appimage(self.file("Z-1.0.AppImage"))).get_path()
@@ -112,19 +117,29 @@ class Installing(unittest.TestCase):
         subprocess.run(["dpkg-deb", "--root-owner-group", "-b", os.path.dirname(root), self.home.name + "/u.deb"],
                        check=True, capture_output=True, env=dict(os.environ, LC_ALL="C"))
         with mock.patch.dict(os.environ, {"LC_ALL": "C", "LANG": "C"}):
-            info = apps.deb_info(self.home.name + "/u.deb")
+            info = apps.package_info(self.home.name + "/u.deb", "debian")
         self.assertEqual(info["Description"], "Reproductor de vídeo — 日本語 ñ")
         self.assertEqual(info["More"], "Segunda línea con acentos: áéíóú ¿qué?\n\nY un párrafo más.")
 
     def test_how_a_package_is_installed(self):
-        with_pkexec = apps.deb_command("/x/a.deb", have=lambda n: "/usr/bin/" + n)
+        with_pkexec = apps.install_command("/x/a.deb", have=lambda n: "/usr/bin/" + n, fam="debian")
         self.assertEqual(with_pkexec[0], "pkexec")
-        with_sudo = apps.deb_command("/x/a.deb", have=lambda n: n == "sudo" or None, silent_sudo=True)
+        with_sudo = apps.install_command("/x/a.deb", have=lambda n: n == "sudo" or None, silent_sudo=True,
+                                         fam="debian")
         self.assertEqual(with_sudo[:2], ["sudo", "-n"])
-        asking = apps.deb_command("/x/a.deb", have=lambda n: None, silent_sudo=False)
-        self.assertEqual(asking[0], "x-terminal-emulator")
+        asking = apps.install_command("/x/a.deb", have=lambda n: "/usr/bin/x-terminal-emulator"
+                                      if n == "x-terminal-emulator" else None, silent_sudo=False, fam="debian")
+        self.assertEqual(asking[:2], ["/usr/bin/x-terminal-emulator", "-e"])
         for argv in (with_pkexec, with_sudo, asking):
             self.assertEqual(argv[-2:], ["--no-remove", "/x/a.deb"])
+        self.assertEqual(apps.install_command("/x/a.rpm", have=lambda n: "/usr/bin/" + n, fam="fedora"),
+                         ["pkexec", "dnf", "install", "-y", "/x/a.rpm"])
+
+    def test_a_terminal_where_there_is_no_x_terminal_emulator(self):
+        # xterm, at least, by its program when it has no desktop file
+        program, flag = apps.terminal(have=lambda n: "/usr/bin/xterm" if n == "xterm" else None)
+        self.assertEqual((program, flag), ("/usr/bin/xterm", "-e"))
+        self.assertEqual(apps.terminal(have=lambda n: None), (None, None))
 
 
 if __name__ == "__main__":

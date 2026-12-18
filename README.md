@@ -83,28 +83,55 @@ The shelf and the menus take their colours from the theme, with text at 4.5:1 co
 
 ## Install
 
+Lumen builds on any Linux with X11 (and wlroots 0.17 for Wayland). `tools/install-deps` installs what it needs with
+your distribution's own package manager: Debian, Ubuntu and Mint (`apt`), Fedora and RHEL (`dnf`), openSUSE
+(`zypper`), Arch, Manjaro and EndeavourOS (`pacman`). CI builds and tests it on Debian/Ubuntu, Fedora, Arch and openSUSE.
+
+```sh
+git clone https://github.com/madkoding/lumen-wm && cd lumen-wm
+tools/install-deps build
+meson setup build --prefix=/usr --sysconfdir=/etc
+meson compile -C build && sudo meson install -C build
+```
+
 Or let an AI agent do it: [two prompts to copy and paste](docs/install-with-ai.md), one for only the dock and one for
 the full suite.
+
+<details>
+<summary>As a package: Arch, Fedora, Debian</summary>
+
+- **Arch** (and Manjaro, EndeavourOS…): `cd dist/arch && makepkg -si` builds `lumen-wm-git` from this repository.
+- **Fedora** (and RHEL, Rocky, Alma…): the steps are at the top of [`dist/fedora/lumen-wm.spec`](dist/fedora/lumen-wm.spec)
+  (`git archive`, `dnf builddep`, `rpmbuild -bb`).
+- **Debian and Ubuntu**: `dpkg-buildpackage` with [`debian/`](debian/).
+</details>
+
+<details>
+<summary>The packages by hand</summary>
+
+`tools/install-deps` lists them for each distribution. On Fedora and openSUSE, the build's are meson's pkg-config names,
+as `sudo dnf install 'pkgconfig(x11)' 'pkgconfig(pangocairo)' …`. On Debian and Ubuntu:
 
 ```sh
 sudo apt-get install build-essential meson ninja-build pkg-config gettext \
   libglib2.0-dev libxml2-dev libpango1.0-dev libcairo2-dev libx11-dev libxft-dev \
   libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libsm-dev librsvg2-dev libimlib2-dev
-
-git clone https://github.com/madkoding/lumen-wm && cd lumen-wm
-meson setup build --prefix=/usr --sysconfdir=/etc
-meson compile -C build && sudo meson install -C build
 ```
 
-<details>
-<summary>Wayland build</summary>
+On Arch:
 
 ```sh
-sudo apt-get install libwlroots-dev libwayland-dev wayland-protocols libxkbcommon-dev \
-  libxcb-icccm4-dev libxcb-ewmh-dev
+sudo pacman -Syu --needed base-devel meson ninja gettext glib2 libxml2 pango cairo libx11 libxext \
+  libxrandr libxinerama libxcursor libxkbcommon imlib2 librsvg libsm libice libxtst
 ```
+</details>
 
-The build includes the Wayland backend when wlroots 0.17 is found, and skips it otherwise.
+<details>
+<summary>Wayland</summary>
+
+The build includes the Wayland backend when wlroots 0.17 is found, and skips it otherwise. Debian, Ubuntu 24.04 and
+Fedora 44 (`wlroots0.17-devel`) have it, and `tools/install-deps build` installs it there; Arch's repositories have only newer
+wlroots, so there Lumen is built for X11 alone.
 </details>
 
 ## First run
@@ -115,10 +142,13 @@ and as a Wayland compositor otherwise; `LUMEN_BACKEND=x11` or `wayland` forces o
 For the desktop in the pictures, install what it uses and run `lumen-setup` once, as your user:
 
 ```sh
-sudo apt-get install picom nitrogen xcape xdotool xinput x11-xserver-utils x11-xkb-utils upower \
-  papirus-icon-theme python3-gi gir1.2-gtk-3.0 gir1.2-vte-2.91 gir1.2-gtksource-4
+tools/install-deps desktop
 lumen-setup
 ```
+
+`lumen-setup` says what is still missing, by the names your distribution gives those packages. Not every one is in
+every distribution: Fedora has no `xcape` (the Super key alone then does not open the start menu; a shortcut still
+does), and Arch has `nitrogen`, which sets the wallpaper, in the AUR only.
 
 It turns the shelf on with a terminal, a file manager and a browser pinned, picks Lumen-Mocha, puts the start menu on
 the Super key, and writes the autostart, the menu and picom's configuration, using only what is installed. A

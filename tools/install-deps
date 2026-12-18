@@ -1,0 +1,141 @@
+#!/bin/sh
+# Install what Lumen needs, with this distribution's own package manager:
+# Debian and Ubuntu (apt), Fedora (dnf), openSUSE (zypper) or Arch (pacman),
+# and the distributions made from them.
+#
+#   tools/install-deps [-y] [build] [desktop] [tests]
+#
+#   build    what builds it, the compositor and the Wayland backend included
+#            (the backend wants wlroots 0.17: Fedora and Debian have it, Arch
+#            does not, and then Lumen is built for X11 alone)
+#   desktop  what the desktop in the README's pictures runs: picom, nitrogen,
+#            the icons, GTK for Python…
+#   tests    what tests/*/run.sh run besides Lumen: Xvfb, xdotool, xterm…
+#
+# With none, build and desktop. -y answers yes to the package manager.
+# LUMEN_DISTRO=debian|fedora|suse|arch says which family this is when
+# /etc/os-release does not tell.
+set -eu
+
+yes=
+want=
+for a in "$@"; do
+    case $a in
+        -y|--yes) yes=1 ;;
+        build|desktop|tests) want="$want $a" ;;
+        -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;;
+        *) echo "install-deps: unknown $a (see --help)" >&2; exit 2 ;;
+    esac
+done
+[ -n "$want" ] || want=" build desktop"
+
+family=${LUMEN_DISTRO:-}
+if [ -z "$family" ]; then
+    ids=$( (. /etc/os-release 2>/dev/null || . /usr/lib/os-release; echo "$ID ${ID_LIKE:-}") | tr 'A-Z' 'a-z')
+    for id in $ids; do
+        case $id in
+            debian|ubuntu|linuxmint|pop|elementary|raspbian|kali|zorin|neon|devuan) family=debian ;;
+            fedora|rhel|centos|rocky|almalinux|nobara|ultramarine) family=fedora ;;
+            opensuse*|suse|sles|sle*) family=suse ;;
+            arch|manjaro|endeavouros|cachyos|garuda|artix|archarm) family=arch ;;
+        esac
+        [ -n "$family" ] && break
+    done
+fi
+if [ -z "$family" ]; then
+    for pm in apt-get:debian dnf:fedora zypper:suse pacman:arch; do
+        command -v "${pm%%:*}" >/dev/null 2>&1 && { family=${pm#*:}; break; }
+    done
+fi
+[ -n "$family" ] || { echo "install-deps: unknown distribution; set LUMEN_DISTRO" >&2; exit 2; }
+
+# Fedora and openSUSE take pkg-config's names, as meson asks for them
+pc() { for n in "$@"; do printf " pkgconfig(%s)" "$n"; done; }
+PC_BUILD="libstartup-notification-1.0 glib-2.0 gio-2.0 libxml-2.0 pango pangocairo cairo cairo-xlib x11 xext xrandr xinerama xcursor xau
+  xkbcommon imlib2 librsvg-2.0 sm ice xtst"
+PC_COMPOSITOR="libconfig epoxy libpcre2-8 dbus-1 libdrm pixman-1 x11-xcb xcb xcb-composite xcb-damage xcb-glx
+  xcb-image xcb-present xcb-randr xcb-render xcb-renderutil xcb-shape xcb-sync xcb-util xcb-xfixes"
+PC_WAYLAND="wlroots wayland-server wayland-client wayland-protocols wayland-scanner xcb-icccm xcb-ewmh"
+
+case $family in
+debian)
+    build="build-essential meson ninja-build pkg-config gettext cmake libglib2.0-dev libxml2-dev
+      libpango1.0-dev libcairo2-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev
+      libxau-dev libxkbcommon-dev libstartup-notification0-dev libimlib2-dev librsvg2-dev libsm-dev libice-dev libxtst-dev
+      libev-dev libconfig-dev libepoxy-dev libpcre2-dev uthash-dev libdbus-1-dev libdrm-dev libpixman-1-dev
+      libx11-xcb-dev libxcb1-dev libxcb-composite0-dev libxcb-damage0-dev libxcb-glx0-dev libxcb-image0-dev
+      libxcb-present-dev libxcb-randr0-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-shape0-dev
+      libxcb-sync-dev libxcb-util-dev libxcb-xfixes0-dev libxcb-icccm4-dev libxcb-ewmh-dev"
+    wayland="libwlroots-dev libwayland-dev wayland-protocols"
+    desktop="picom nitrogen xcape xdotool xinput x11-xserver-utils x11-xkb-utils upower papirus-icon-theme
+      python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-vte-2.91 gir1.2-gtksource-4"
+    tests="xvfb xdotool xterm x11-utils x11-xserver-utils imagemagick fonts-dejavu-core hsetroot
+      dbus-daemon dbus-x11 libglib2.0-bin python3-gi python3-gi-cairo gir1.2-gtk-3.0 xclip"
+    pm_install() { $sudo env DEBIAN_FRONTEND=noninteractive apt-get install ${yes:+-y} --no-install-recommends "$@"; }
+    refresh() { $sudo apt-get update; }
+    ;;
+fedora)
+    build="gcc meson ninja-build pkgconf-pkg-config gettext cmake uthash-devel libev-devel
+      $(pc $PC_BUILD $PC_COMPOSITOR)"
+    wayland="$(pc $PC_WAYLAND)"
+    # Fedora has no xcape: the Super key alone then does not open the start menu
+    desktop="picom nitrogen xdotool xinput xset setxkbmap upower papirus-icon-theme python3-gobject python3-cairo
+      gtk3 vte291 gtksourceview4"
+    tests="xorg-x11-server-Xvfb xdotool xterm xprop xwininfo xset xrandr ImageMagick dejavu-sans-fonts hsetroot
+      dbus-daemon dbus-x11 glib2 python3-gobject python3-cairo gtk3 xclip"
+    pm_install() { $sudo dnf install ${yes:+-y} "$@"; }
+    refresh() { :; }
+    ;;
+suse)
+    build="gcc meson ninja pkgconf gettext-tools cmake uthash-devel libev-devel
+      $(pc $PC_BUILD $PC_COMPOSITOR)"
+    wayland="$(pc $PC_WAYLAND)"
+    desktop="picom nitrogen xdotool xinput xset setxkbmap upower papirus-icon-theme python3-gobject
+      python3-gobject-cairo python3-gobject-Gdk typelib-1_0-Gtk-3_0 typelib-1_0-Vte-2.91 typelib-1_0-GtkSource-4"
+    tests="xorg-x11-server-Xvfb xdotool xterm xprop xwininfo xset xrandr ImageMagick dejavu-fonts hsetroot
+      dbus-1 glib2-tools python3-gobject python3-gobject-cairo python3-gobject-Gdk typelib-1_0-Gtk-3_0
+      xclip"
+    pm_install() { $sudo zypper ${yes:+--non-interactive} install "$@"; }
+    refresh() { :; }
+    ;;
+arch)
+    build="base-devel meson ninja pkgconf gettext cmake glib2 libxml2 pango cairo libx11 libxext libxrandr
+      libxinerama libxcursor libxau libxkbcommon startup-notification imlib2 librsvg libsm libice libxtst libev libconfig libepoxy
+      pcre2 uthash dbus libdrm pixman libxcb xcb-util xcb-util-image xcb-util-renderutil xcb-util-wm"
+    # no wlroots 0.17 in Arch's repositories: Lumen is built for X11 alone
+    wayland=
+    # nitrogen is in the AUR only
+    desktop="picom xcape xdotool xorg-xinput xorg-xset xorg-setxkbmap upower papirus-icon-theme python-gobject
+      python-cairo gtk3 vte3 gtksourceview4"
+    tests="xorg-server-xvfb xdotool xterm xorg-xprop xorg-xwininfo xorg-xset xorg-xrandr imagemagick ttf-dejavu
+      hsetroot dbus python-gobject python-cairo gtk3 xclip"
+    # -Syu: Arch upgrades the whole system with what it installs, never a part of it
+    pm_install() { $sudo pacman -Syu --needed ${yes:+--noconfirm} "$@"; }
+    refresh() { :; }
+    ;;
+*)
+    echo "install-deps: LUMEN_DISTRO is debian, fedora, suse or arch" >&2; exit 2 ;;
+esac
+
+sudo=
+[ "$(id -u)" -eq 0 ] || sudo=sudo
+pkgs=
+for w in $want; do
+    case $w in
+        build) pkgs="$pkgs $build" ;;
+        desktop) pkgs="$pkgs $desktop" ;;
+        tests) pkgs="$pkgs $tests" ;;
+    esac
+done
+echo "install-deps: $family:$want"
+refresh
+# shellcheck disable=SC2086 # the lists are split on purpose
+pm_install $pkgs
+case $want in
+    *build*)
+        # the Wayland backend is optional: where this wlroots is not 0.17, or missing, the build leaves it out
+        if [ -n "$wayland" ]; then
+            # shellcheck disable=SC2086
+            pm_install $wayland || echo "install-deps: no Wayland backend's packages; Lumen will be built for X11 alone"
+        fi ;;
+esac
