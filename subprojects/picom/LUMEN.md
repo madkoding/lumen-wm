@@ -42,6 +42,15 @@ installed with Lumen as `lumen-compositor`. It reads picom's configuration
   vertex; once let go it glides back flat in a second. "sheet" is a net of
   springs held where the window was grabbed.
 
+- **Damage with the effects.** With `use-damage`, a window that wobbles or turns
+  to dust (and its wobbling shadow) is damaged over all it can reach, its
+  rectangle grown by the largest deformation (`layer_drawn_box`,
+  `src/renderer/layout.c`), every frame it is deformed, even where it stays; and
+  its blit isn't cut to the damage, as its mask says what of it is drawn before
+  it moves (`src/renderer/damage.c`). Before, both left trails. Tests:
+  `LUMEN_TEST_BUFFER_AGE` gives the GLX backend a buffer age where there is none
+  (Mesa on Xvfb keeps the last frame), so `tests/compositor/damage.sh` can try it.
+
 Building it as a subproject: `add_global_*` became `add_project_*`, its
 `libconfig.wrap` (cloned and built with cmake when the system's libconfig is
 older than 1.7) moved to Lumen's `subprojects/`, and three options were added: `exe_name`,
