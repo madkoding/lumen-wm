@@ -55,10 +55,12 @@ static WlrSurface *surface(ObSurfaceId id)
     WlrNodeData *d = (WlrNodeData*)id;
 
     if (!id) return NULL;
-    if (d->kind == WLR_NODE_CANVAS)
+    /* the id may be of a surface or canvas already freed, as a focus
+       reported after the client went away: look it up before reading it */
+    if (g_hash_table_contains(alive, d)) return (WlrSurface*)id;
+    if (lw_canvas_alive(id) && d->kind == WLR_NODE_CANVAS)
         return ((WlrCanvas*)id)->dialog;
-    if (!g_hash_table_contains(alive, d)) return NULL;
-    return (WlrSurface*)id;
+    return NULL;
 }
 
 /*! The id the core knows s by: the canvas, for a dialog. */
@@ -268,6 +270,10 @@ void lw_surface_free(WlrSurface *s)
     lw_state_forget(id_of(s));
     lw_input_forget((guintptr)s);
     focus_reverted(s);
+    /* a focus report still to come must not name it: its memory may be
+       another surface's by then */
+    if (focus_from == id_of(s)) focus_from = 0;
+    if (focus_to == id_of(s)) focus_to = 0;
     mapped = g_list_remove(mapped, s);
     if (s->ping_check) wl_event_source_remove(s->ping_check);
     g_hash_table_remove(alive, s);
