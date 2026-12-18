@@ -50,6 +50,13 @@ installed with Lumen as `lumen-compositor`. It reads picom's configuration
   it moves (`src/renderer/damage.c`). Before, both left trails. Tests:
   `LUMEN_TEST_BUFFER_AGE` gives the GLX backend a buffer age where there is none
   (Mesa on Xvfb keeps the last frame), so `tests/compositor/damage.sh` can try it.
+- **Deformed windows drawn smooth.** While the curtain bends a window, or it turns
+  to dust, its pixels no longer fall on the screen's: it is sampled 8x (eight
+  linear samples over each pixel's footprint, at the positions of 8x MSAA) and
+  its outer edge covers each pixel by how far inside it is, so text and edges
+  come out smooth instead of in steps (`blit_shader_default` and the blit
+  shader in `src/backend/gl/shaders.c`, `edge_aa`). Windows that aren't
+  deformed are drawn as before, pixel for pixel.
 
 Building it as a subproject: `add_global_*` became `add_project_*`, its
 `libconfig.wrap` (cloned and built with cmake when the system's libconfig is

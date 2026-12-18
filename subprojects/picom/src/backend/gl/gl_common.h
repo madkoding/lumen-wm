@@ -33,6 +33,8 @@ struct gl_blur_context;
 #define UNIFORM_MASK_OFFSET_LOC 15
 #define UNIFORM_MASK_CORNER_RADIUS_LOC 16
 #define UNIFORM_MASK_INVERTED_LOC 17
+/// Smooth the outer edge of a deformed window (Lumen)
+#define UNIFORM_EDGE_AA_LOC 20
 
 // Vertex shader uniforms
 #define UNIFORM_SCALE_LOC 18

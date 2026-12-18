@@ -820,6 +820,15 @@ gl_lower_blit_args(struct gl_data *gd, ivec2 origin, const struct backend_blit_a
 	// clang-format off
 	auto tex_sampler = vec2_eq(args->scale, SCALE_IDENTITY) ?
 	    gd->samplers[GL_SAMPLER_REPEAT] : gd->samplers[GL_SAMPLER_REPEAT_SCALE];
+	// clang-format on
+	bool deformed = args->wobble != NULL || args->dust != NULL;
+	if (deformed) {
+		// Bent or blown apart, the window's pixels no longer fall on the screen's:
+		// nearest sampling draws its text in steps. Linear, and clamped to its
+		// edge, as repeating would blend in the opposite side (Lumen).
+		tex_sampler = gd->samplers[GL_SAMPLER_BLUR];
+	}
+	// clang-format off
 	struct gl_uniform_value from_uniforms[] = {
 	    [UNIFORM_OPACITY_LOC]        = {.type = GL_FLOAT, .f = (float)args->opacity},
 	    [UNIFORM_INVERT_COLOR_LOC]   = {.type = GL_INT, .i = args->color_inverted},
@@ -839,6 +848,7 @@ gl_lower_blit_args(struct gl_data *gd, ivec2 origin, const struct backend_blit_a
 	    [UNIFORM_MASK_OFFSET_LOC]    = {.type = GL_FLOAT_VEC2, .f2 = {0.0F, 0.0F}},
 	    [UNIFORM_MASK_INVERTED_LOC]  = {.type = GL_INT, .i = 0},
 	    [UNIFORM_MASK_CORNER_RADIUS_LOC] = {.type = GL_FLOAT, .f = 0.0F},
+	    [UNIFORM_EDGE_AA_LOC]        = {.type = GL_INT, .i = deformed},
 	};
 	// clang-format on
 
