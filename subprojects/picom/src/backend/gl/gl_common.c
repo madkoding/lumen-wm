@@ -851,6 +851,9 @@ gl_lower_blit_args(struct gl_data *gd, ivec2 origin, const struct backend_blit_a
 	    [UNIFORM_MASK_INVERTED_LOC]  = {.type = GL_INT, .i = 0},
 	    [UNIFORM_MASK_CORNER_RADIUS_LOC] = {.type = GL_FLOAT, .f = 0.0F},
 	    [UNIFORM_EDGE_AA_LOC]        = {.type = GL_INT, .i = smooth},
+	    // Sharpened only at rest: on a moving cloth it would bring the steps back
+	    [UNIFORM_SHARPNESS_LOC]      = {.type = GL_FLOAT,
+	                                    .f = smooth == 1 ? gd->supersample_sharpness : 0.0F},
 	};
 	// clang-format on
 
@@ -1087,7 +1090,7 @@ static inline void gl_init_uniform_bitmask(struct gl_shader *shader) {
 		char name[32];
 		glGetActiveUniformName(shader->prog, (GLuint)i, sizeof(name), NULL, name);
 		GLint loc = glGetUniformLocation(shader->prog, name);
-		assert(loc >= 0 && loc <= UNIFORM_TEXSIZE_LOC);
+		assert(loc >= 0 && loc < NUMBER_OF_UNIFORMS);
 		shader->uniform_bitmask |= 1U << loc;
 	}
 }
@@ -1223,6 +1226,7 @@ bool gl_init(struct gl_data *gd, session_t *ps) {
 
 	gd->dithered_present = ps->o.dithered_present;
 	gd->supersample_windows = ps->o.supersample_windows;
+	gd->supersample_sharpness = (float)ps->o.supersample_sharpness;
 	gd->copy_area_prog.prog = gl_create_program_from_strv(
 	    (const char *[]){vertex_shader, NULL}, (const char *[]){copy_area_frag, NULL});
 	if (!gd->copy_area_prog.prog) {

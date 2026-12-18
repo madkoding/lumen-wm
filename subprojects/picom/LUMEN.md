@@ -58,7 +58,12 @@ installed with Lumen as `lumen-compositor`. It reads picom's configuration
   shader in `src/backend/gl/shaders.c`, `edge_aa`). Windows that aren't
   deformed are drawn as before, pixel for pixel, unless
   **`supersample-windows`** (default false) is set: then every window's contents
-  are sampled 8x too, a slightly softer look for text and pictures.
+  are sampled 8x too, a slightly softer look for text and pictures; and
+  **`supersample-sharpness`** (0 to 1, default 0) sharpens them after, as AMD
+  FidelityFX FSR 1's RCAS does: each pixel pushed from its four neighbours as far
+  as it can go without passing the darkest or brightest of them, so without
+  halos. Not while deformed. (Don't call `clamp()` on vectors in the shaders:
+  picom's C macro of that name turns it into a `?:`.)
 
 Building it as a subproject: `add_global_*` became `add_project_*`, its
 `libconfig.wrap` (cloned and built with cmake when the system's libconfig is

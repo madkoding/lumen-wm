@@ -40,7 +40,9 @@ struct gl_blur_context;
 #define UNIFORM_SCALE_LOC 18
 #define UNIFORM_PROJECTION_LOC 19
 #define UNIFORM_TEXSIZE_LOC 21
-#define NUMBER_OF_UNIFORMS (UNIFORM_TEXSIZE_LOC + 1)
+/// How much to sharpen a supersampled window (Lumen)
+#define UNIFORM_SHARPNESS_LOC 22
+#define NUMBER_OF_UNIFORMS (UNIFORM_SHARPNESS_LOC + 1)
 
 struct gl_shader {
 	GLuint prog;
@@ -88,6 +90,8 @@ struct gl_data {
 	bool is_nvidia;
 	/// Sample windows 8x even when they aren't deformed (Lumen)
 	bool supersample_windows;
+	/// And sharpen them after, 0 to 1 (Lumen)
+	float supersample_sharpness;
 	// If ARB_robustness extension is present
 	bool has_robustness;
 	// If EXT_EGL_image_storage extension is present
