@@ -63,6 +63,11 @@ struct layer {
 	/// Whether the window is turning to dust, and how far (Lumen).
 	bool dusting;
 	struct backend_dust dust;
+	/// Where a wobbling or dusting window can draw, in screen coordinates: its
+	/// rectangle grown by as far as the deformation can take any part of it
+	/// (Lumen). Damage covers it, as the commands' masks only say what of the
+	/// window is drawn, not where it lands.
+	struct ibox drawn;
 
 	// TODO(yshui) make opaqueness/blur finer grained maybe? to support
 	// things like blur-background-frame

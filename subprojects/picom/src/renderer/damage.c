@@ -18,6 +18,12 @@ layer_compare(const struct layer *past_layer, const struct backend_command *past
 		// Window moved or size changed
 		return false;
 	}
+	if (past_layer->wobbling || past_layer->dusting || curr_layer->wobbling ||
+	    curr_layer->dusting) {
+		// A wobble or dust changes how the window is drawn every frame, even
+		// where it stays (Lumen)
+		return false;
+	}
 
 	// TODO(yshui) consider window body and shadow separately.
 	if (!vec2_eq(past_layer->scale, curr_layer->scale) ||
@@ -60,6 +66,13 @@ static inline void region_union_render_layer(region_t *region, const struct laye
                                              const struct backend_command *cmds) {
 	for (auto i = cmds; i < &cmds[layer->number_of_commands]; i++) {
 		pixman_region32_union(region, region, &i->target_mask);
+	}
+	if (layer->wobbling || layer->dusting) {
+		// Deformed, it lands outside its masks (Lumen)
+		pixman_region32_union_rect(region, region, layer->drawn.origin.x,
+		                           layer->drawn.origin.y,
+		                           (unsigned)layer->drawn.size.width,
+		                           (unsigned)layer->drawn.size.height);
 	}
 }
 
@@ -317,7 +330,14 @@ void commands_cull_with_damage(struct layout *layout, const region_t *damage,
 	for (int i = to_int_checked(layout->number_of_commands - 1); i >= 0; i--) {
 		auto cmd = &layout->commands[i];
 		pixman_region32_copy(&culled_mask[i], &cmd->target_mask);
-		pixman_region32_intersect(&culled_mask[i], &culled_mask[i], &scratch_region);
+		if (cmd->op != BACKEND_COMMAND_BLIT ||
+		    (cmd->blit.wobble == NULL && cmd->blit.dust == NULL)) {
+			pixman_region32_intersect(&culled_mask[i], &culled_mask[i],
+			                          &scratch_region);
+		}
+		// else a deformed window: its mask says what of it is drawn, which then
+		// moves; cut by the damage, parts of it that land in the damage would
+		// go missing. All it can reach is damaged (Lumen).
 		switch (cmd->op) {
 		case BACKEND_COMMAND_BLIT:
 			pixman_region32_subtract(&scratch_region, &scratch_region,

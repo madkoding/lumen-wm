@@ -457,7 +457,10 @@ static bool glx_present(backend_t *base) {
 
 static int glx_buffer_age(backend_t *base) {
 	if (!glxext.has_GLX_EXT_buffer_age) {
-		return -1;
+		// For tests (Lumen): on Xvfb, Mesa's software GLX has no buffer age but
+		// keeps the last frame in the back buffer, so damage can be tried there
+		const char *age = getenv("LUMEN_TEST_BUFFER_AGE");
+		return age && atoi(age) > 0 ? atoi(age) : -1;
 	}
 
 	struct _glx_data *gd = (void *)base;

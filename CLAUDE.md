@@ -40,6 +40,8 @@
 - Snap layouts and the gap around maximised windows (`openbox/snap.c`): `tests/snap/run.sh $PREFIX` (the zones alone:
   `meson test -C build`).
 - Notifications (`desktop/lumen-notify.py.in`): `tests/notify/run.sh $PREFIX` (its position over the shelf needs picom; HTML in them: `markup_test.py`).
+- The compositor's partial repaints (`use-damage`) under the curtain wobble and the dust:
+  `tests/compositor/damage.sh $PREFIX` (Xvfb with Mesa's GLX; `KEEP=dir` keeps the screenshots).
 - Shelf and menus: `tools/shelf-themes.sh $PREFIX` shoots every bundled theme and checks contrast;
   `COMPOSITOR=1` runs picom so the menus take the cairo path. CI runs it
   (`.github/workflows/shelf-themes.yml`).

@@ -43,6 +43,59 @@ struct layout_manager {
 static_assert(WIN_CLOTH_COLS <= BACKEND_WOBBLE_MAX_COLS && WIN_CLOTH_ROWS <= BACKEND_WOBBLE_MAX_ROWS,
               "cloth grid too large for the backend");
 
+/// How far a speck of dust can be from where it started, at `progress`, on each side:
+/// bounds of the displacement in `gl_dust_coords` (src/backend/gl/gl_common.c), for
+/// any speck still drawn. A speck starts at 0.5 * its key (0 or more) and lives at
+/// least 0.32, so none has gone further than progress / 0.32; one gone all the way
+/// (1) is no longer drawn. Keep the two in step.
+static void dust_reach(double progress, double *left, double *right, double *up,
+                       double *down) {
+	double f = progress <= 0 ? 0 : progress / 0.32;
+	f = f > 1 ? 1 : f;
+	double e = pow(f, 1.6);
+	*right = (140 + 380) * e + 0.5 * 120 * e + 18 * f;
+	*left = 0.5 * 120 * e + 18 * f;
+	*up = (70 + 260) * e + 0.5 * 70 * e + 14 * f;
+	*down = 0.5 * 70 * e + 14 * f;
+}
+
+/// Where a layer's window, and its shadow, can land on the screen once deformed:
+/// `window_scaled` (with the shadow's box, which wobbles with it) grown by how far
+/// its wobble or its dust can move any part of them.
+static struct ibox layer_drawn_box(const struct layer *layer, struct ibox window_scaled) {
+	double left = 0, right = 0, up = 0, down = 0;
+	if (layer->dusting) {
+		dust_reach(layer->dust.progress, &left, &right, &up, &down);
+	} else if (layer->wobbling) {
+		// Catmull-Rom weights add up to at most 1.25 in absolute value along
+		// each axis, so between grid points the deformation reaches at most
+		// 1.25 * 1.25 times the largest offset on the grid
+		double most = 0;
+		for (int i = 0; i < layer->wobble.cols * layer->wobble.rows; i++) {
+			most = max2(most, fabs(layer->wobble.offset[i].x));
+			most = max2(most, fabs(layer->wobble.offset[i].y));
+		}
+		left = right = up = down = most * 1.5625;
+	} else {
+		return window_scaled;
+	}
+	int x0 = window_scaled.origin.x, y0 = window_scaled.origin.y;
+	int x1 = x0 + window_scaled.size.width, y1 = y0 + window_scaled.size.height;
+	if (layer->options.shadow) {
+		ivec2 size = ivec2_scale_floor(layer->shadow.size, layer->shadow_scale);
+		x0 = min2(x0, layer->shadow.origin.x);
+		y0 = min2(y0, layer->shadow.origin.y);
+		x1 = max2(x1, layer->shadow.origin.x + size.width);
+		y1 = max2(y1, layer->shadow.origin.y + size.height);
+	}
+	// a pixel more for rounding and for the edges' antialiasing
+	x0 -= (int)ceil(left) + 2;
+	x1 += (int)ceil(right) + 2;
+	y0 -= (int)ceil(up) + 2;
+	y1 += (int)ceil(down) + 2;
+	return (struct ibox){.origin = {x0, y0}, .size = {x1 - x0, y1 - y0}};
+}
+
 static bool layer_from_window(struct layer *out_layer, struct win *w, ivec2 size) {
 	bool to_paint = false;
 	auto w_opts = win_options(w);
@@ -168,6 +221,7 @@ static bool layer_from_window(struct layer *out_layer, struct win *w, ivec2 size
 		out_layer->opacity *= (float)seen;
 		out_layer->shadow_opacity *= (float)seen;
 	}
+	out_layer->drawn = layer_drawn_box(out_layer, window_scaled);
 	out_layer->next_rank = -1;
 	out_layer->prev_rank = -1;
 	out_layer->key = wm_ref_treeid(w->tree_ref);
