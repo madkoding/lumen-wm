@@ -708,7 +708,7 @@ static void root_menu_opens_and_closes(void)
    turns of the wheel do nothing. Then the wheel switches again. */
 static void wheel_switch_waits(void)
 {
-    CT_REQUIRE(CT_CAP_DESKTOPS | CT_CAP_INPUT);
+    CT_REQUIRE(CT_CAP_DESKTOPS | CT_CAP_INPUT | CT_CAP_WHEEL_DESKTOP);
     CT_CHECK(ct_desktop_count() >= 4);
     ct_request_desktop(0);
     CT_EVENTUALLY(ct_current_desktop() == 0);

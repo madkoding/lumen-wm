@@ -507,6 +507,9 @@ ct_caps ct_driver_caps(void)
 
     if (layer_shell) caps |= CT_CAP_STRUTS;
     if (vkbd && vptr && pointer) caps |= CT_CAP_INPUT;
+    /* not CT_CAP_WHEEL_DESKTOP: a notch of the wheel over the desktop (axis
+       events, the backend's buttons 4 and 5) doesn't switch desktops yet, not
+       even the first one, which wheelDesktopTime never holds back */
     return caps;
 }
 
