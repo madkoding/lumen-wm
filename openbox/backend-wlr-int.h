@@ -149,6 +149,7 @@ ObCanvasId lw_canvas_new(ObCanvasLayer layer, ObSurfaceId owner,
                           ObCanvasFlags flags);
 ObCanvasId lw_canvas_new_child(ObCanvasId parent, ObCanvasFlags flags);
 void lw_canvas_free(ObCanvasId c);
+gboolean lw_canvas_alive(gconstpointer id);
 gboolean lw_canvas_has_alpha(ObCanvasId c);
 void lw_canvas_place(ObCanvasId c, const Rect *outer, const Rect *inner);
 void lw_canvas_move(ObCanvasId c, gint x, gint y);

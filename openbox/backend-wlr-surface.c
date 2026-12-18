@@ -55,10 +55,11 @@ static WlrSurface *surface(ObSurfaceId id)
     WlrNodeData *d = (WlrNodeData*)id;
 
     if (!id) return NULL;
-    if (d->kind == WLR_NODE_CANVAS)
-        return ((WlrCanvas*)id)->dialog;
-    if (!g_hash_table_contains(alive, d)) return NULL;
-    return (WlrSurface*)id;
+    /* ids the core kept may be freed already: look them up before reading
+       through them */
+    if (g_hash_table_contains(alive, d)) return (WlrSurface*)id;
+    if (lw_canvas_alive(d)) return ((WlrCanvas*)id)->dialog;
+    return NULL;
 }
 
 /*! The id the core knows s by: the canvas, for a dialog. */
