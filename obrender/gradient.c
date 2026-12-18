@@ -447,7 +447,7 @@ void RrRenderSolidRelief(RrAppearance *l, RrPixel32 *out, gint w, gint h)
         if (!bigslope##x[i]) {                            \
             /* Y (color) is dependant on X */             \
             error##x[i] += cdelta##x[i];                  \
-            if ((error##x[i] << 1) >= len##x) {           \
+            if ((error##x[i] * 2) >= len##x) {            \
                 color##x[i] += INCREMENT(x, i);           \
                 error##x[i] -= len##x;                    \
             }                                             \
@@ -456,7 +456,7 @@ void RrRenderSolidRelief(RrAppearance *l, RrPixel32 *out, gint w, gint h)
             while (1) {                                   \
                 color##x[i] += INCREMENT(x, i);           \
                 error##x[i] += len##x;                    \
-                if ((error##x[i] << 1) >= cdelta##x[i]) { \
+                if ((error##x[i] * 2) >= cdelta##x[i]) {  \
                     error##x[i] -= cdelta##x[i];          \
                     break;                                \
                 }                                         \
