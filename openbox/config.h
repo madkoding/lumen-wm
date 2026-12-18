@@ -301,6 +301,10 @@ extern gint config_mouse_dclicktime;
 /*! Number of milliseconds that the mouse has to be on the screen edge before
   a screen edge event is triggered */
 extern gint config_mouse_screenedgetime;
+/*! After the wheel switches desktops, turns of the wheel that would switch
+  them again are ignored for this long, in milliseconds (0: never), so a spin
+  of a free-turning wheel switches one desktop */
+extern guint config_mouse_wheeldesktoptime;
 /*! When TRUE, the mouse is warped to the other side of the desktop after
   switching desktops from bumping the screen edge */
 extern gboolean config_mouse_screenedgewarp;

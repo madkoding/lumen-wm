@@ -179,6 +179,9 @@ class Preferences(unittest.TestCase):
             self.assertEqual(Prefs(self.path).get("file:///a"), View(), text[:20])
         Prefs(self.path).set("file:///a", View("list"))
         self.assertEqual(Prefs(self.path).get("file:///a").mode, "list")
+        p = Prefs(self.path)
+        p.set("file:///m", View(mode="masonry"))
+        self.assertEqual(Prefs(self.path).get("file:///m").mode, "masonry")
 
     def test_prefs_bad_values_give_defaults(self):
         self.write(json.dumps({"file:///a": {"mode": "x", "sort": [], "descending": "no", "group": {},

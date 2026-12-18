@@ -1,6 +1,6 @@
 """The file area of lumen-files: one drawing area that paints only what shows, with its own scrollbar.
 
-Grid and list, group heads that fold, selection by click, Ctrl, Shift and rubber band, the keyboard (what is
+Grid, list and masonry, group heads that fold, selection by click, Ctrl, Shift and rubber band, the keyboard (what is
 typed is told, to be searched for), and dragging files out of it and into it (also from and to other programs)."""
 import gettext, itertools, os
 from datetime import datetime
@@ -14,7 +14,7 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango, PangoC
 
 import cairo
 import lumen_files_dust as dust
-from lumen_files_layout import LINE, clamp_zoom, hit, icon_size, layout, neighbor, visible
+from lumen_files_layout import LINE, MPAD, clamp_zoom, hit, icon_size, layout, neighbor, picture_height, visible
 from lumen_files_model import folder_icon
 from lumen_files_model import label   # noqa: F401 (also for those that take it from here)
 
@@ -206,6 +206,9 @@ class FileView(Gtk.Box):
         self.thumbs = None          # a Thumbs, to draw thumbnails in place of icons
         self.drawn = None           # called after each draw, to tell where items are
         self._thumbs = {}           # (uri, mtime, size, scale) -> surface
+        self._shadows = {}          # what an icon or a thumbnail was drawn from -> its soft shadow
+        self._aspects = {}          # masonry: URI -> the shape its box was laid out with
+        self._reshape = 0           # masonry: a layout again, when thumbnails change shapes
         self._zoom_step = 0.0       # smooth scrolling with Ctrl, until it makes a step
         self._index = {}            # URI -> index
         self.adj = Gtk.Adjustment(value=0, lower=0, upper=1, step_increment=48, page_increment=400, page_size=1)
@@ -266,7 +269,8 @@ class FileView(Gtk.Box):
 
     def _relayout(self):
         self._width = self.area.get_allocated_width()
-        self.lay = layout(self.groups, self.collapsed, max(self._width, 1), self.mode, self.zoom)
+        self._aspects = {}
+        self.lay = layout(self.groups, self.collapsed, max(self._width, 1), self.mode, self.zoom, self._aspect)
         page = max(self.area.get_allocated_height(), 1)
         self.adj.configure(min(self.adj.get_value(), max(self.lay.height - page, 0)), 0, max(self.lay.height, page),
                            48, page * 0.9, page)
@@ -340,8 +344,26 @@ class FileView(Gtk.Box):
         return self.entries[i] if i is not None and self._shown(i) else None
 
     def thumb_ready(self, uri):
-        if uri in self._index:
-            self.area.queue_draw()
+        if uri not in self._index:
+            return
+        if self.mode == "masonry" and uri in self._aspects and \
+                self._aspects[uri] != self._aspect(self.entries[self._index[uri]], False) and not self._reshape:
+            # its box was laid out square, before its thumbnail came: the column moves, once for all that came
+            self._reshape = GLib.idle_add(self._reshaped, priority=GLib.PRIORITY_LOW)
+        self.area.queue_draw()
+
+    def _reshaped(self):
+        self._reshape = 0
+        self._relayout()
+        return False
+
+    def _aspect(self, entry, keep=True):
+        """The height over the width of entry's thumbnail, if it is at hand (none is asked for); else None."""
+        pixbuf = self.thumbs.known(entry) if self.thumbs is not None else None
+        aspect = pixbuf.get_height() / pixbuf.get_width() if pixbuf is not None and pixbuf.get_width() else None
+        if keep:
+            self._aspects[entry.uri] = aspect
+        return aspect
 
     def label(self, entry):
         """How entry's name is shown."""
@@ -823,17 +845,120 @@ class FileView(Gtk.Box):
             surface = self._thumbs[key] = Gdk.cairo_surface_create_from_pixbuf(pixbuf, scale, None)
         return surface
 
+    _SOFT = 6           # how far a shadow spreads around what casts it
+    _SHRINK = 4         # it is drawn that many times smaller, then stretched back: a blur for little
+
+    def _shadow(self, surface, w, h):
+        """A soft shadow of surface (w × h), as a smaller surface, _SOFT bigger on every side."""
+        key = (id(surface), w, h)
+        shadow = self._shadows.get(key)
+        if shadow is None or shadow[0] is not surface:
+            s, pad = self._SHRINK, self._SOFT
+            small = cairo.ImageSurface(cairo.FORMAT_A8, max(int((w + 2 * pad) / s) + 1, 1),
+                                       max(int((h + 2 * pad) / s) + 1, 1))
+            c = cairo.Context(small)
+            c.scale(1 / s, 1 / s)
+            if isinstance(surface, tuple):      # a rectangle: (w, h) of it
+                c.rectangle(pad, pad, w, h)
+                c.fill()
+            else:
+                c.set_source_rgba(0, 0, 0, 1)
+                c.mask_surface(surface, pad, pad)
+            if len(self._shadows) > 800:
+                self._shadows.clear()
+            shadow = self._shadows[key] = (surface, small)
+        return shadow[1]
+
+    def _paint_shadow(self, cr, surface, x, y, w, h, alpha):
+        """Under what is painted at x, y (w × h): a light shadow, a little below it."""
+        cr.save()
+        cr.translate(x - self._SOFT, y - self._SOFT + 1.5)
+        cr.scale(self._SHRINK, self._SHRINK)
+        cr.set_source_rgba(0, 0, 0, .22 * alpha)
+        pattern = cairo.SurfacePattern(self._shadow(surface, w, h))
+        pattern.set_filter(cairo.FILTER_GOOD)
+        cr.mask(pattern)
+        cr.restore()
+
+    def _paint_icon(self, cr, surface, x, y, alpha):
+        scale = self.area.get_scale_factor()
+        self._paint_shadow(cr, surface, x, y, surface.get_width() / scale, surface.get_height() / scale, alpha)
+        cr.set_source_surface(surface, x, y)
+        cr.paint_with_alpha(alpha)
+
     def _paint_thumb(self, cr, surface, x, y, size, alpha):
         """surface centred in the size × size square at x, y, with a hairline around it."""
         scale = self.area.get_scale_factor()
         w, h = surface.get_width() / scale, surface.get_height() / scale
         x, y = round(x + (size - w) / 2), round(y + (size - h) / 2)
+        self._paint_shadow(cr, self._box_of(w, h), x, y, w, h, alpha)
         cr.set_source_surface(surface, x, y)
         cr.paint_with_alpha(alpha)
         cr.rectangle(x - .5, y - .5, w + 1, h + 1)
         cr.set_source_rgba(*_rgba(self.colours["fg"], .18 * alpha))
         cr.set_line_width(1)
         cr.stroke()
+
+    _rects = {}
+
+    @classmethod
+    def _box_of(cls, w, h):
+        """A rectangle w × h, as one thing, for _shadow to keep."""
+        return cls._rects.setdefault((w, h), (w, h))
+
+    def _picture(self, entry, w, h):
+        """entry's thumbnail covering w × h (what overflows is cut later), as a surface; None while there is none."""
+        if self.thumbs is None or entry.is_dir:
+            return None
+        pixbuf = self.thumbs.get(entry)
+        if pixbuf is None:
+            return None
+        scale = self.area.get_scale_factor()
+        key = (entry.uri, entry.mtime, "cover", w, h, scale)
+        surface = self._thumbs.get(key)
+        if surface is None:
+            pw, ph = pixbuf.get_width(), pixbuf.get_height()
+            f = max(w * scale / pw, h * scale / ph)
+            pixbuf = pixbuf.scale_simple(max(round(pw * f), 1), max(round(ph * f), 1), GdkPixbuf.InterpType.HYPER)
+            if len(self._thumbs) > 800:
+                self._thumbs.clear()
+            surface = self._thumbs[key] = Gdk.cairo_surface_create_from_pixbuf(pixbuf, scale, None)
+        return surface
+
+    def _draw_tile(self, cr, text, b, e, icon, alpha, fg, place, dim):
+        """An entry in the masonry: its picture as wide as the column, rounded, its name under it."""
+        w = b.w - 2 * MPAD
+        h = picture_height(w, self._aspects.get(e.uri), self.zoom)
+        x, y = b.x + MPAD, b.y + MPAD
+        picture = self._picture(e, w, h)
+        if picture is not None:
+            scale = self.area.get_scale_factor()
+            pw, ph = picture.get_width() / scale, picture.get_height() / scale
+            self._paint_shadow(cr, self._box_of(w, h), x, y, w, h, alpha)
+            cr.save()
+            self._round(cr, x, y, w, h, 6)
+            cr.clip()
+            cr.set_source_surface(picture, x + (w - pw) / 2, y + (h - ph) / 2)
+            cr.paint_with_alpha(alpha)
+            cr.restore()
+        else:
+            surface = self._icon(e, icon)
+            if surface:
+                self._paint_icon(cr, surface, round(x + (w - icon) / 2), round(y + (h - icon) / 2), alpha)
+        text.set_width((b.w - 8) * Pango.SCALE)
+        text.set_height(-1)
+        text.set_wrap(Pango.WrapMode.WORD_CHAR)
+        text.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        text.set_alignment(Pango.Alignment.CENTER)
+        cr.move_to(b.x + 4, y + h + MPAD - 2)
+        cr.set_source_rgba(*fg)
+        PangoCairo.show_layout(cr, text)
+        if place is not None:
+            text.set_text(place, -1)
+            text.set_ellipsize(Pango.EllipsizeMode.START)
+            cr.move_to(b.x + 4, y + h + MPAD - 2 + LINE)
+            cr.set_source_rgba(*dim)
+            PangoCairo.show_layout(cr, text)
 
     def _draw(self, area, cr):
         c = self.colours
@@ -928,19 +1053,21 @@ class FileView(Gtk.Box):
             cr.set_source_rgba(*_rgba(c["on"] if chosen else c["accent"], .9))
             cr.set_line_width(1)
             cr.stroke()
-        thumb = self._thumb(e, icon)
-        surface = None if thumb else self._icon(e, icon)
         alpha = .6 if e.hidden else 1
         fg = _rgba(c["on"] if chosen else c["fg"], .6 if e.hidden and not chosen else 1)
         text.set_text(self.label(e), -1)
         place = self.place(e)
         dim = fg[:3] + (fg[3] * .7,)
+        if self.mode == "masonry":
+            self._draw_tile(cr, text, b, e, icon, alpha, fg, place, dim)
+            return
+        thumb = self._thumb(e, icon)
+        surface = None if thumb else self._icon(e, icon)
         if self.mode == "grid":
             if thumb:
                 self._paint_thumb(cr, thumb, b.x + (b.w - icon) / 2, b.y + 6, icon, alpha)
             elif surface:
-                cr.set_source_surface(surface, b.x + (b.w - icon) / 2, b.y + 6)
-                cr.paint_with_alpha(alpha)
+                self._paint_icon(cr, surface, round(b.x + (b.w - icon) / 2), b.y + 6, alpha)
             text.set_width((b.w - 8) * Pango.SCALE)
             text.set_height(-1 if place is not None else -2)     # a line for the name, one for where it is
             text.set_wrap(Pango.WrapMode.WORD_CHAR)
@@ -959,8 +1086,7 @@ class FileView(Gtk.Box):
         if thumb:
             self._paint_thumb(cr, thumb, b.x + 8, b.y + (b.h - icon) / 2, icon, alpha)
         elif surface:
-            cr.set_source_surface(surface, b.x + 8, b.y + (b.h - icon) / 2)
-            cr.paint_with_alpha(alpha)
+            self._paint_icon(cr, surface, b.x + 8, round(b.y + (b.h - icon) / 2), alpha)
         size_w, date_w = 110, 160
         name_w = max(b.w - icon - 24 - size_w - date_w, 40)
         place_w = name_w * 2 // 5 if place is not None else 0     # where it is, after its name

@@ -507,6 +507,9 @@ ct_caps ct_driver_caps(void)
 
     if (layer_shell) caps |= CT_CAP_STRUTS;
     if (vkbd && vptr && pointer) caps |= CT_CAP_INPUT;
+    /* not CT_CAP_WHEEL_DESKTOP: a notch of the wheel over the desktop (axis
+       events, the backend's buttons 4 and 5) doesn't switch desktops yet, not
+       even the first one, which wheelDesktopTime never holds back */
     return caps;
 }
 
@@ -1074,6 +1077,18 @@ static void button(int b, bool press)
 {
     static const uint32_t codes[] = { 0, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT };
 
+    if (b >= 4 && b <= 7) {
+        /* buttons 4 to 7 are the wheel, as on X: a notch of it when pressed */
+        if (press) {
+            int sign = b % 2 ? 1 : -1;
+            zwlr_virtual_pointer_v1_axis_discrete(vptr, now_ms(),
+                b < 6 ? WL_POINTER_AXIS_VERTICAL_SCROLL : WL_POINTER_AXIS_HORIZONTAL_SCROLL,
+                wl_fixed_from_int(10 * sign), sign);
+            zwlr_virtual_pointer_v1_frame(vptr);
+            input_sync();
+        }
+        return;
+    }
     zwlr_virtual_pointer_v1_button(vptr, now_ms(),
                                    b > 0 && b < 4 ? codes[b] : BTN_LEFT,
                                    press ? WL_POINTER_BUTTON_STATE_PRESSED :

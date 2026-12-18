@@ -431,7 +431,7 @@ static void calc_resize(gboolean keyboard, gint keydist, gint *dw, gint *dh,
                         ObDirection dir)
 {
     gint resist, x = 0, y = 0, lw, lh, ow, oh, nw, nh;
-    gint trydw, trydh;
+    gint trydw = 0, trydh = 0;
 
     ow = cur_w;
     oh = cur_h;

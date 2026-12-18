@@ -402,6 +402,9 @@
        screen while moving a window, in milliseconds (1000 = 1 second).
        Set this to 0 to disable warping -->
   <screenEdgeWarpMouse>false</screenEdgeWarpMouse>
+  <wheelDesktopTime>300</wheelDesktopTime>
+  <!-- After the wheel switches desktops, more turns of it are ignored for this
+       long, in milliseconds, so a spin switches one desktop. 0: every notch -->
   <!-- Set this to TRUE to move the mouse pointer across the desktop when
        switching due to hitting the edge of the screen -->
 

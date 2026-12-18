@@ -42,6 +42,29 @@ installed with Lumen as `lumen-compositor`. It reads picom's configuration
   vertex; once let go it glides back flat in a second. "sheet" is a net of
   springs held where the window was grabbed.
 
+- **Damage with the effects.** With `use-damage`, a window that wobbles or turns
+  to dust (and its wobbling shadow) is damaged over all it can reach, its
+  rectangle grown by the largest deformation (`layer_drawn_box`,
+  `src/renderer/layout.c`), every frame it is deformed, even where it stays; and
+  its blit isn't cut to the damage, as its mask says what of it is drawn before
+  it moves (`src/renderer/damage.c`). Before, both left trails. Tests:
+  `LUMEN_TEST_BUFFER_AGE` gives the GLX backend a buffer age where there is none
+  (Mesa on Xvfb keeps the last frame), so `tests/compositor/damage.sh` can try it.
+- **Deformed windows drawn smooth.** While the curtain bends a window, or it turns
+  to dust, its pixels no longer fall on the screen's: it is sampled 8x (eight
+  linear samples over each pixel's footprint, at the positions of 8x MSAA) and
+  its outer edge covers each pixel by how far inside it is, so text and edges
+  come out smooth instead of in steps (`blit_shader_default` and the blit
+  shader in `src/backend/gl/shaders.c`, `edge_aa`). Windows that aren't
+  deformed are drawn as before, pixel for pixel, unless
+  **`supersample-windows`** (default false) is set: then every window's contents
+  are sampled 8x too, a slightly softer look for text and pictures; and
+  **`supersample-sharpness`** (0 to 1, default 0) sharpens them after, as AMD
+  FidelityFX FSR 1's RCAS does: each pixel pushed from its four neighbours as far
+  as it can go without passing the darkest or brightest of them, so without
+  halos. Not while deformed. (Don't call `clamp()` on vectors in the shaders:
+  picom's C macro of that name turns it into a `?:`.)
+
 Building it as a subproject: `add_global_*` became `add_project_*`, its
 `libconfig.wrap` (cloned and built with cmake when the system's libconfig is
 older than 1.7) moved to Lumen's `subprojects/`, and three options were added: `exe_name`,

@@ -6,7 +6,7 @@
 #
 # PREFIX is where Lumen is installed (default /usr/local). Needs Xvfb,
 # dbus-run-session, dbus-daemon, gdbus, gio, xdotool, xwininfo, xclip, picom, hsetroot, ImageMagick, 7z,
-# gettext, desktop-file-validate and GTK 3 for Python (python3-gi); thumbnails are checked if tumbler is there.
+# gettext, desktop-file-validate and GTK 3 for Python (python3-gi); thumbnails are checked with lumen-thumbd (or tumbler).
 # mpv is a stand-in: nothing plays.
 set -u
 PREFIX=${1:-/usr/local}
@@ -199,8 +199,8 @@ sleep 1
 convert -size 16x16 xc:'#ff0000' -fill '#0000ff' -draw 'rectangle 8,0 15,15' "$WORK/stripes.png"
 hsetroot -tile "$WORK/stripes.png" >/dev/null
 
-# the thumbnailer, on this bus, which starts nothing by itself
-TUMBLERD=$(sed -n 's/^Exec=//p' /usr/share/dbus-1/services/org.xfce.Tumbler.Thumbnailer1.service 2>/dev/null)
+# the thumbnailer, on this bus, which starts nothing by itself: Lumen's own, else tumbler
+TUMBLERD=$(command -v lumen-thumbd || sed -n 's/^Exec=//p' /usr/share/dbus-1/services/org.xfce.Tumbler.Thumbnailer1.service 2>/dev/null)
 if [ -x "${TUMBLERD:-}" ]; then
     "$TUMBLERD" >/dev/null 2>&1 &
     until_ eval 'gdbus introspect --session --dest org.freedesktop.thumbnails.Thumbnailer1 \

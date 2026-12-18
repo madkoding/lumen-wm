@@ -1,10 +1,14 @@
 #!/usr/bin/python3 -I
-"""lumen-shot [--region | --full | --window] [--delay SECONDS] [--output FILE] [--no-save]: takes a screenshot.
+"""lumen-shot [--region | --full | --window] [--delay SECONDS] [--output FILE] [--no-save]: takes a screenshot or records the screen.
 
---region (the default) lets you drag the part of the screen you want, Esc cancels; --full takes all of it; --window the
-window that has the focus. The picture is kept in Pictures/Screenshots (or in FILE) and copied to the clipboard.
-Needs Python's GObject introspection and GTK 3."""
-import gettext, os, shutil, subprocess, sys, time
+--region (the default) lets you drag the part of the screen you want (a click takes the whole monitor, Esc cancels),
+then a bar keeps it in Pictures/Screenshots (Enter), copies it (Ctrl+C) or records it to Videos (R), with the
+microphone and the desktop's sound or without. Running lumen-shot again while it records stops the recording.
+With --output or --no-save the dragged region is taken as soon as the button is let go. --full takes all the screen;
+--window the window that has the focus. A picture is kept in Pictures/Screenshots (or in FILE) and copied to the
+clipboard. Needs Python's GObject introspection and GTK 3; ffmpeg to record (and to see the screen as the compositor
+draws it), xclip for the clipboard and pactl for the sound."""
+import gettext, json, os, shutil, signal, subprocess, sys, time
 
 sys.path.insert(0, "@pkgdatadir@")
 import gi
@@ -18,17 +22,131 @@ from lumen_theme import theme
 
 _ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
 
+RUN = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+PIDFILE = os.path.join(RUN, "lumen-shot.pid")
+LOG = os.path.join(RUN, "lumen-shot.log")
+OPTIONS = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "lumen", "shot.json")
+RED = "#e5484d"
+
+CSS = """
+.shotbar { background: alpha(%(bg)s,.96); border-radius: 12px; padding: 5px; border: 1px solid alpha(%(accent)s,.45); }
+.shotbar button { background: none; border: none; box-shadow: none; border-radius: 8px; padding: 7px;
+                  min-width: 20px; min-height: 20px; color: %(fg)s; }
+.shotbar button:hover { background: alpha(%(accent)s,.22); }
+.shotbar button.off { color: alpha(%(fg)s,.4); }
+.shotbar button.rec { color: %(red)s; }
+.shotbar separator { background: alpha(%(fg)s,.18); min-width: 1px; margin: 6px 5px; }
+.recbar { background: alpha(%(bg)s,.96); border-radius: 10px; padding: 3px 4px 3px 12px;
+          border: 1px solid alpha(%(red)s,.6); color: %(fg)s; }
+.recbar .dot { color: %(red)s; }
+.recbar button { background: none; border: none; box-shadow: none; border-radius: 7px; padding: 5px; color: %(red)s; }
+.recbar button:hover { background: alpha(%(red)s,.2); }
+"""
+
+
+# ---- small things
+
+def run(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def rgb(colour):
+    c = Gdk.RGBA()
+    c.parse(colour)
+    return c.red, c.green, c.blue
+
+
+def notify(title, body="", icon="applets-screenshooter", urgent=False):
+    if not shutil.which("notify-send"):
+        return
+    cmd = ["notify-send", "-a", _("Screenshot"), "-i", icon] + (["-u", "critical"] if urgent else [])
+    subprocess.run(cmd + [title, body], capture_output=True)
+
+
+def user_dir(kind, fallback):
+    path = GLib.get_user_special_dir(kind) or os.path.expanduser("~/" + fallback)
+    return path if path != os.path.expanduser("~") else os.path.expanduser("~/" + fallback)
+
+
+def default_path():
+    return os.path.join(user_dir(GLib.UserDirectory.DIRECTORY_PICTURES, "Pictures"), "Screenshots",
+                        time.strftime("Screenshot-%Y-%m-%d-%H%M%S.png"))
+
+
+def video_path():
+    return os.path.join(user_dir(GLib.UserDirectory.DIRECTORY_VIDEOS, "Videos"), "Screencasts",
+                        time.strftime("Screencast-%Y-%m-%d-%H%M%S.mp4"))
+
+
+def load_options():
+    options = {"mic": False, "desktop": True}
+    try:
+        with open(OPTIONS) as f:
+            options.update({k: bool(v) for k, v in json.load(f).items() if k in options})
+    except (OSError, ValueError, AttributeError):
+        pass
+    return options
+
+
+def save_options(options):
+    try:
+        os.makedirs(os.path.dirname(OPTIONS), exist_ok=True)
+        with open(OPTIONS, "w") as f:
+            json.dump(options, f)
+    except OSError:
+        pass
+
+
+def desktop_source():
+    sink = run("pactl", "get-default-sink")
+    return sink + ".monitor" if sink else None
+
+
+def mic_source():
+    """The default source when it is a microphone, else the first microphone."""
+    default = run("pactl", "get-default-source")
+    if default and not default.endswith(".monitor"):
+        return default
+    for line in run("pactl", "list", "short", "sources").splitlines():
+        parts = line.split("\t")
+        if len(parts) > 1 and not parts[1].endswith(".monitor"):
+            return parts[1]
+    return None
+
+
+def has_nvenc():
+    return subprocess.run(["ffmpeg", "-hide_banner", "-f", "lavfi", "-i", "color=s=256x256", "-frames:v", "1",
+                           "-c:v", "h264_nvenc", "-f", "null", "-"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
 
 def grab():
-    """All the screen, as a pixbuf."""
+    """All the screen as it looks. Under a compositor GDK's copy of the root window can come out black or stale;
+    ffmpeg's (XShm) does not, so it is used when it is there."""
     root = Gdk.get_default_root_window()
-    return Gdk.pixbuf_get_from_window(root, 0, 0, root.get_width(), root.get_height())
+    width, height = root.get_width(), root.get_height()
+    if shutil.which("ffmpeg"):
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-f", "x11grab", "-video_size", "%dx%d" % (width, height),
+                              "-i", os.environ.get("DISPLAY", ":0"), "-frames:v", "1",
+                              "-f", "image2pipe", "-c:v", "ppm", "-"], capture_output=True).stdout
+        if raw:
+            try:
+                loader = GdkPixbuf.PixbufLoader.new_with_type("pnm")
+                loader.write(raw)
+                loader.close()
+                if loader.get_pixbuf():
+                    return loader.get_pixbuf()
+            except GLib.Error:
+                pass
+    return Gdk.pixbuf_get_from_window(root, 0, 0, width, height)
 
 
 def window_rect():
     """x, y, width, height of the window with the focus, with its frame; None if there is none."""
-    screen = Gdk.Screen.get_default()
-    window = screen.get_active_window()
+    window = Gdk.Screen.get_default().get_active_window()
     if window is None:
         return None
     r = window.get_frame_extents()
@@ -43,81 +161,9 @@ def crop(pixbuf, x, y, w, h):
     return pixbuf.new_subpixbuf(x, y, w, h)
 
 
-class Picker(Gtk.Window):
-    """The screen, dimmed, where a rectangle is dragged."""
-
-    def __init__(self, pixbuf, accent, done):
-        super().__init__(type=Gtk.WindowType.POPUP)
-        self.pixbuf, self.done, self.start, self.end, self.accent = pixbuf, done, None, None, accent
-        self.set_app_paintable(True)
-        self.set_default_size(pixbuf.get_width(), pixbuf.get_height())
-        self.move(0, 0)
-        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
-                        Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.KEY_PRESS_MASK)
-        self.connect("draw", self._draw)
-        self.connect("button-press-event", self._pressed)
-        self.connect("motion-notify-event", self._moved)
-        self.connect("button-release-event", self._released)
-        self.connect("key-press-event", self._key)
-        self.connect("map-event", self._mapped)
-
-    def rect(self):
-        if not self.start or not self.end:
-            return None
-        x1, y1 = self.start
-        x2, y2 = self.end
-        return min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1)
-
-    def _mapped(self, *_):
-        display = Gdk.Display.get_default()
-        cursor = Gdk.Cursor.new_for_display(display, Gdk.CursorType.CROSSHAIR)
-        display.get_default_seat().grab(self.get_window(), Gdk.SeatCapabilities.ALL, False, cursor, None, None)
-
-    def _draw(self, widget, cr):
-        Gdk.cairo_set_source_pixbuf(cr, self.pixbuf, 0, 0)
-        cr.paint()
-        cr.set_source_rgba(0, 0, 0, .45)
-        cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
-        cr.rectangle(0, 0, self.pixbuf.get_width(), self.pixbuf.get_height())
-        r = self.rect()
-        if r:
-            cr.rectangle(*r)
-        cr.fill()
-        if r:
-            c = Gdk.RGBA()
-            c.parse(self.accent)
-            cr.set_source_rgba(c.red, c.green, c.blue, 1)
-            cr.set_line_width(2)
-            cr.rectangle(r[0] + .5, r[1] + .5, max(0, r[2] - 1), max(0, r[3] - 1))
-            cr.stroke()
-            cr.set_source_rgba(1, 1, 1, 1)
-            cr.move_to(r[0] + 6, max(14, r[1] - 6))
-            cr.show_text("%d × %d" % (r[2], r[3]))
-        return True
-
-    def _pressed(self, w, event):
-        if event.button == 1:
-            self.start = self.end = (int(event.x), int(event.y))
-        else:
-            self.finish(None)
-
-    def _moved(self, w, event):
-        if self.start:
-            self.end = (int(event.x), int(event.y))
-            self.queue_draw()
-
-    def _released(self, w, event):
-        r = self.rect()
-        self.finish(r if r and r[2] > 3 and r[3] > 3 else None)
-
-    def _key(self, w, event):
-        if event.keyval == Gdk.KEY_Escape:
-            self.finish(None)
-
-    def finish(self, r):
-        Gdk.Display.get_default().get_default_seat().ungrab()
-        self.destroy()
-        self.done(r)
+def monitor_box(x, y):
+    m = Gdk.Display.get_default().get_monitor_at_point(int(x), int(y)).get_geometry()
+    return m.x, m.y, m.width, m.height
 
 
 def keep(pixbuf, path, clipboard=True):
@@ -126,33 +172,495 @@ def keep(pixbuf, path, clipboard=True):
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         pixbuf.savev(path, "png", [], [])
     if clipboard and shutil.which("xclip"):
+        # xclip stays behind to hand the picture over, until something else is copied
         data = pixbuf.save_to_bufferv("png", [], [])[1]
         subprocess.run(["xclip", "-selection", "clipboard", "-t", "image/png"], input=data,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return path
 
 
-def default_path():
-    pictures = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or os.path.expanduser("~/Pictures")
-    return os.path.join(pictures, "Screenshots", time.strftime("Screenshot-%Y-%m-%d-%H%M%S.png"))
+def popup(hint):
+    """A window of ours the window manager leaves alone. DND: picom gives it no shadow nor round corners."""
+    win = Gtk.Window(type=Gtk.WindowType.POPUP)
+    win.set_type_hint(hint)
+    return win
 
 
-def tell(path):
-    if shutil.which("notify-send"):
-        subprocess.run(["notify-send", "-i", "applets-screenshooter", _("Screenshot taken"),
-                        path or _("Copied to the clipboard")], capture_output=True)
+def icon_button(icon, tip, on_click, css=None):
+    b = Gtk.Button()
+    b.set_image(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.LARGE_TOOLBAR))
+    b.set_tooltip_text(tip)
+    b.set_can_focus(False)
+    if css:
+        b.get_style_context().add_class(css)
+    b.connect("clicked", lambda *_: on_click())
+    return b
+
+
+# ---- picking a part of the screen
+
+class Picker:
+    """The screen, dimmed, where a rectangle is dragged; then, unless `done` takes it at once, a bar of what to do
+    with it."""
+
+    def __init__(self, app, pixbuf, colours, done=None):
+        self.app, self.shot, self.colours, self.done = app, pixbuf, colours, done
+        self.accent = rgb(colours["accent"])
+        self.width, self.height = pixbuf.get_width(), pixbuf.get_height()
+        self.options = load_options()
+        self.start = self.rect = self.pointer = None
+        self.bright = self.dim = None        # the screen as it is and dimmed, made once
+        self.shown = []                      # the boxes the last frame drew over the dimmed screen
+        self.closed = False
+
+        self.win = popup(Gdk.WindowTypeHint.DND)
+        # a visual with alpha, so picom never takes it for a fullscreen window and stops compositing
+        visual = self.win.get_screen().get_rgba_visual()
+        if visual:
+            self.win.set_visual(visual)
+        self.win.set_app_paintable(True)
+        self.win.move(0, 0)
+        self.win.set_default_size(self.width, self.height)
+        overlay = Gtk.Overlay()
+        self.area = Gtk.DrawingArea()
+        self.area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
+                             Gdk.EventMask.POINTER_MOTION_MASK)
+        self.area.connect("draw", self.draw)
+        self.area.connect("button-press-event", self.press)
+        self.area.connect("motion-notify-event", self.motion)
+        self.area.connect("button-release-event", self.release)
+        overlay.add(self.area)
+        self.fixed = Gtk.Fixed()
+        overlay.add_overlay(self.fixed)
+        overlay.set_overlay_pass_through(self.fixed, True)
+        self.bar = self.make_bar()
+        self.fixed.put(self.bar, 0, 0)
+        self.win.add(overlay)
+        self.win.connect("key-press-event", self.key)
+        self.win.connect("map-event", self.take_pointer)
+        self.win.show_all()
+        self.bar.hide()
+
+    def make_bar(self):
+        bar = Gtk.Box(spacing=2)
+        bar.get_style_context().add_class("shotbar")
+        bar.add(icon_button("camera-photo-symbolic", _("Keep the picture in Pictures  (Enter)"), self.save))
+        bar.add(icon_button("edit-copy-symbolic", _("Copy the picture  (Ctrl+C)"), self.copy))
+        if shutil.which("ffmpeg"):
+            bar.add(icon_button("media-record-symbolic", _("Record a video to Videos  (R)"), self.record, "rec"))
+            bar.add(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+            self.mic = icon_button("", "", lambda: self.toggle("mic"))
+            self.desk = icon_button("", "", lambda: self.toggle("desktop"))
+            bar.add(self.mic)
+            bar.add(self.desk)
+            self.show_options()
+        bar.add(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+        bar.add(icon_button("window-close-symbolic", _("Cancel  (Esc)"), self.cancel))
+        return bar
+
+    def show_options(self):
+        mic, desk = self.options["mic"], self.options["desktop"]
+        self.mic.set_image(Gtk.Image.new_from_icon_name(
+            "audio-input-microphone-symbolic" if mic else "microphone-sensitivity-muted-symbolic",
+            Gtk.IconSize.LARGE_TOOLBAR))
+        self.mic.set_tooltip_text(_("The microphone is recorded") if mic else _("The microphone is not recorded"))
+        self.desk.set_image(Gtk.Image.new_from_icon_name(
+            "audio-volume-high-symbolic" if desk else "audio-volume-muted-symbolic", Gtk.IconSize.LARGE_TOOLBAR))
+        self.desk.set_tooltip_text(_("The desktop's sound is recorded") if desk else
+                                   _("The desktop's sound is not recorded"))
+        for button, on in ((self.mic, mic), (self.desk, desk)):
+            ctx = button.get_style_context()
+            (ctx.remove_class if on else ctx.add_class)("off")
+
+    def toggle(self, key):
+        self.options[key] = not self.options[key]
+        save_options(self.options)
+        self.show_options()
+
+    def take_pointer(self, *_):
+        display = Gdk.Display.get_default()
+        cursor = Gdk.Cursor.new_from_name(display, "crosshair")
+        self.win.get_window().set_cursor(cursor)
+        # owner_events: the bar's buttons still get their clicks
+        display.get_default_seat().grab(self.win.get_window(), Gdk.SeatCapabilities.ALL, True, cursor,
+                                        None, None, None)
+
+    # drawing
+
+    def surfaces(self):
+        """The screen and its dimmed copy, kept on the X server: painting them is a copy there, not 30 MB sent
+        for every frame of a drag over several monitors."""
+        if self.bright is None:
+            gdkwin = self.win.get_window()
+            self.bright = gdkwin.create_similar_surface(cairo.CONTENT_COLOR, self.width, self.height)
+            cr = cairo.Context(self.bright)
+            Gdk.cairo_set_source_pixbuf(cr, self.shot, 0, 0)
+            cr.paint()
+            self.dim = gdkwin.create_similar_surface(cairo.CONTENT_COLOR, self.width, self.height)
+            cr = cairo.Context(self.dim)
+            cr.set_source_surface(self.bright, 0, 0)
+            cr.paint()
+            cr.set_source_rgba(0, 0, 0, .55)
+            cr.paint()
+        return self.bright, self.dim
+
+    def boxes(self):
+        """What a frame draws over the dimmed screen, as x, y, width, height boxes (with room for the labels)."""
+        if self.rect:
+            x, y, w, h = self.rect
+            ly = y - 8 if y > 30 else y + h + 22
+            return [(x - 3, y - 3, w + 6, h + 6), (x - 8, ly - 26, 200, 36)]
+        if self.pointer:
+            px, py = int(self.pointer[0]), int(self.pointer[1])
+            return [(px - 1, 0, 3, self.height), (0, py - 1, self.width, 3), (px + 6, py + 6, 900, 36)]
+        return []
+
+    def redraw(self):
+        """Only what changes: what the last frame drew and what this one will."""
+        new = self.boxes()
+        for x, y, w, h in self.shown + new:
+            self.area.queue_draw_area(int(x), int(y), int(w) + 1, int(h) + 1)
+        self.shown = new
+
+    def draw(self, _area, cr):
+        bright, dim = self.surfaces()
+        cr.set_source_surface(dim, 0, 0)
+        cr.paint()
+        if self.rect:
+            x, y, w, h = self.rect
+            cr.set_source_surface(bright, 0, 0)
+            cr.rectangle(x, y, w, h)
+            cr.fill()
+            cr.set_source_rgb(*self.accent)
+            cr.set_line_width(2)
+            cr.rectangle(x - 1, y - 1, w + 2, h + 2)
+            cr.stroke()
+            self.label(cr, "%d × %d" % (w, h), x, y - 8 if y > 30 else y + h + 22)
+        elif self.pointer:
+            px, py = int(self.pointer[0]), int(self.pointer[1])
+            cr.set_source_rgba(*self.accent, .7)
+            cr.set_line_width(1)
+            cr.move_to(px + .5, 0)
+            cr.line_to(px + .5, self.height)
+            cr.move_to(0, py + .5)
+            cr.line_to(self.width, py + .5)
+            cr.stroke()
+            self.label(cr, _("Drag to choose; a click takes the monitor  ·  Esc cancels"), px + 14, py + 30)
+
+    def label(self, cr, text, x, y):
+        cr.select_font_face("Sans")
+        cr.set_font_size(13)
+        ext = cr.text_extents(text)
+        bg = rgb(self.colours["bg"])
+        cr.set_source_rgba(*bg, .9)
+        cr.rectangle(x - 6, y - ext.height - 6, ext.x_advance + 12, ext.height + 11)
+        cr.fill()
+        cr.set_source_rgb(*rgb(self.colours["fg"]))
+        cr.move_to(x, y)
+        cr.show_text(text)
+
+    # the mouse and keys
+
+    def press(self, _w, ev):
+        if ev.button != 1:
+            if not self.rect:
+                self.cancel()
+            return
+        self.bar.hide()
+        self.start = (ev.x, ev.y)
+        self.rect = None
+        self.area.queue_draw()
+
+    def stretch(self, x, y):
+        x0, y0 = self.start
+        self.rect = (int(min(x0, x)), int(min(y0, y)), int(abs(x - x0)), int(abs(y - y0)))
+
+    def motion(self, _w, ev):
+        self.pointer = (ev.x, ev.y)
+        if self.start:
+            self.stretch(ev.x, ev.y)
+        self.redraw()
+
+    def release(self, _w, ev):
+        if ev.button != 1 or not self.start:
+            return
+        # where the button was let go, not where the last motion drawn was: under load the frames lag behind
+        self.stretch(ev.x, ev.y)
+        self.start = None
+        if not self.rect or self.rect[2] < 4 or self.rect[3] < 4:
+            self.rect = monitor_box(ev.x, ev.y)       # a click: the whole monitor
+        if self.done:
+            self.close()
+            self.done(self.rect)
+            return
+        self.place_bar()
+        self.area.queue_draw()
+
+    def place_bar(self):
+        self.bar.show_all()
+        size = self.bar.get_preferred_size()[1]
+        bw, bh = size.width, size.height
+        x, y, w, h = self.rect
+        mx, my, mw, mh = monitor_box(x + w / 2, y + h / 2)
+        bx = min(max(x + (w - bw) / 2, mx + 8), mx + mw - bw - 8)
+        if y + h + 12 + bh <= my + mh:
+            by = y + h + 12
+        elif y - 12 - bh >= my:
+            by = y - 12 - bh
+        else:
+            by = y + h - bh - 12
+        self.fixed.move(self.bar, int(bx), int(by))
+
+    def key(self, _w, ev):
+        name = Gdk.keyval_name(ev.keyval)
+        if name == "Escape":
+            self.cancel()
+        elif self.rect and not self.start and not self.done:
+            if name in ("Return", "KP_Enter"):
+                self.save()
+            elif name in ("c", "C") and ev.state & Gdk.ModifierType.CONTROL_MASK:
+                self.copy()
+            elif name in ("r", "R") and shutil.which("ffmpeg"):
+                self.record()
+
+    # what to do with it
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        Gdk.Display.get_default().get_default_seat().ungrab()
+        self.win.destroy()
+        self.app.picker = None
+
+    def cancel(self):
+        self.close()
+        Gtk.main_quit()
+
+    def picture(self):
+        return crop(self.shot, *self.rect)
+
+    def save(self):
+        picture = self.picture()
+        self.close()
+        path = keep(picture, default_path())
+        print(path)
+        notify(_("Screenshot taken"), path)
+        Gtk.main_quit()
+
+    def copy(self):
+        picture = self.picture()
+        self.close()
+        keep(picture, None)
+        print("")
+        notify(_("Screenshot taken"), _("Copied to the clipboard"))
+        Gtk.main_quit()
+
+    def record(self):
+        rect, options = self.rect, dict(self.options)
+        self.close()
+        # let the screen show what is under the picker again first
+        GLib.timeout_add(250, lambda: (setattr(self.app, "recorder", Recorder(rect, options, self.colours)), False)[1])
+
+
+# ---- recording
+
+class Recorder:
+    def __init__(self, rect, options, colours):
+        x, y, w, h = rect
+        w, h = max(16, w - w % 2), max(16, h - h % 2)      # H.264 wants even sizes
+        self.rect = (x, y, w, h)
+        self.path = video_path()
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+               "-thread_queue_size", "1024", "-f", "x11grab", "-framerate", "60",
+               "-video_size", "%dx%d" % (w, h), "-i", "%s+%d,%d" % (os.environ.get("DISPLAY", ":0"), x, y)]
+        desk = options["desktop"] and desktop_source()
+        mic = options["mic"] and mic_source()
+        sources = [s for s in (desk, mic) if s]
+        for s in sources:
+            cmd += ["-thread_queue_size", "1024", "-f", "pulse", "-i", s]
+        if has_nvenc():
+            cmd += ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "23", "-b:v", "0"]
+        else:
+            cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
+        cmd += ["-pix_fmt", "yuv420p", "-map", "0:v"]
+        if len(sources) == 2:
+            cmd += ["-filter_complex", "[1:a][2:a]amix=inputs=2:duration=longest:normalize=0[a]", "-map", "[a]"]
+        elif sources:
+            cmd += ["-map", "1:a"]
+        if sources:
+            cmd += ["-c:a", "aac", "-b:a", "160k"]
+        cmd += ["-movflags", "+faststart", self.path]
+        self.log = open(LOG, "w")
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=self.log, stderr=self.log)
+        self.started = GLib.get_monotonic_time()
+        self.stopping = self.finished = False
+        sound = (_("with the microphone and the desktop's sound") if mic and desk else
+                 _("with the microphone") if mic else _("with the desktop's sound") if desk else _("without sound"))
+        notify(_("Recording"), _("%(w)d × %(h)d, %(sound)s. Run lumen-shot again or press ⏹ to stop") %
+               {"w": w, "h": h, "sound": sound}, icon="media-record")
+        self.red = rgb(RED)
+        self.windows = self.frame() + [self.indicator()]
+        GLib.timeout_add(500, self.tick)
+
+    def frame(self):
+        """A red line around what is recorded, outside it."""
+        x, y, w, h = self.rect
+        root = Gdk.get_default_root_window()
+        sw, sh = root.get_width(), root.get_height()
+        wins = []
+        for bx, by, bw, bh in ((x - 3, y - 3, w + 6, 3), (x - 3, y + h, w + 6, 3),
+                               (x - 3, y, 3, h), (x + w, y, 3, h)):
+            if bx < 0 or by < 0 or bx + bw > sw or by + bh > sh:
+                continue
+            win = popup(Gdk.WindowTypeHint.DND)
+            win.move(bx, by)
+            win.set_default_size(bw, bh)
+            area = Gtk.DrawingArea()
+            area.connect("draw", lambda _a, cr: (cr.set_source_rgb(*self.red), cr.paint()))
+            win.add(area)
+            win.show_all()
+            wins.append(win)
+        return wins
+
+    def indicator(self):
+        win = popup(Gdk.WindowTypeHint.NOTIFICATION)
+        box = Gtk.Box(spacing=8)
+        box.get_style_context().add_class("recbar")
+        dot = Gtk.Label(label="●")
+        dot.get_style_context().add_class("dot")
+        self.clock = Gtk.Label(label="0:00")
+        box.add(dot)
+        box.add(self.clock)
+        box.add(icon_button("media-playback-stop-symbolic", _("Stop recording"), self.stop))
+        win.add(box)
+        box.show_all()
+        size = box.get_preferred_size()[1]
+        bw, bh = size.width, size.height
+        x, y, w, h = self.rect
+        mx, my, mw, mh = monitor_box(x + w / 2, y + h / 2)
+        bx = min(max(x + w - bw, mx + 8), mx + mw - bw - 8)
+        if y + h + 10 + bh <= my + mh:          # below, outside the video
+            by = y + h + 10
+        elif y - 10 - bh >= my:                 # above
+            by = y - 10 - bh
+        else:                                   # nowhere outside: its corner
+            by = y + 10
+        win.move(int(bx), int(by))
+        win.show_all()
+        return win
+
+    def tick(self):
+        if self.stopping:
+            return False
+        if self.proc.poll() is not None:
+            self.finish()
+            return False
+        secs = (GLib.get_monotonic_time() - self.started) // 1000000
+        self.clock.set_text("%d:%02d" % (secs // 60, secs % 60))
+        for win in self.windows:
+            if win.get_window():
+                win.get_window().raise_()
+        return True
+
+    def stop(self, *_):
+        if self.stopping:
+            return False
+        self.stopping = True
+        for win in self.windows:
+            win.destroy()
+        try:
+            self.proc.stdin.write(b"q")       # ffmpeg finishes the file
+            self.proc.stdin.flush()
+        except (BrokenPipeError, OSError):
+            pass
+        GLib.child_watch_add(GLib.PRIORITY_DEFAULT, self.proc.pid, lambda *_: self.finish())
+        GLib.timeout_add_seconds(15, lambda: (self.proc.poll() is None and self.proc.kill(), False)[1])
+        return False
+
+    def finish(self):
+        if self.finished:
+            return
+        self.finished = True
+        self.proc.wait()
+        self.log.close()
+        for win in self.windows:
+            win.destroy()
+        if os.path.exists(self.path) and os.path.getsize(self.path):
+            print(self.path)
+            notify(_("Recording saved"), self.path, icon="media-record")
+        else:
+            with open(LOG, errors="replace") as f:
+                notify(_("The recording failed"), f.read()[-300:], icon="media-record", urgent=True)
+        Gtk.main_quit()
+
+
+# ---- one at a time
+
+class App:
+    def __init__(self, pixbuf, colours, done=None):
+        self.recorder = None
+        self.picker = Picker(self, pixbuf, colours, done)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self.again)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.again)
+
+    def again(self):
+        """Run again: stop the recording, or leave the picker."""
+        if self.recorder:
+            self.recorder.stop()
+        elif self.picker:
+            self.picker.cancel()
+        else:
+            Gtk.main_quit()
+        return True
+
+
+def running():
+    """The pid of a lumen-shot that is picking or recording, or None."""
+    try:
+        with open(PIDFILE) as f:
+            pid = int(f.read())
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            return pid if pid != os.getpid() and b"lumen-shot" in f.read() else None
+    except (OSError, ValueError):
+        return None
+
+
+def interactive(pixbuf, colours):
+    """The region picker with its bar, and the recording that may follow."""
+    pid = running()
+    if pid:
+        os.kill(pid, signal.SIGUSR1)
+        return 0
+    with open(PIDFILE, "w") as f:
+        f.write(str(os.getpid()))
+    try:
+        provider = Gtk.CssProvider()
+        provider.load_from_data((CSS % dict(colours, red=RED)).encode())
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        App(pixbuf, colours)
+        Gtk.main()
+    finally:
+        if running() is None:
+            try:
+                os.remove(PIDFILE)
+            except OSError:
+                pass
+    return 0
 
 
 def main():
     args = sys.argv[1:]
-    mode, delay, output, save = "region", 0.0, None, True
+    mode, delay, output, save, scripted = "region", 0.0, None, True, False
     i = 0
     while i < len(args):
         a = args[i]
         if a in ("--region", "--full", "--window"):
             mode = a[2:]
         elif a == "--no-save":
-            save = False
+            save, scripted = False, True
         elif a in ("--delay", "--output") and i + 1 < len(args):
             i += 1
             if a == "--delay":
@@ -161,7 +669,7 @@ def main():
                 except ValueError:
                     return 2
             else:
-                output = args[i]
+                output, scripted = args[i], True
         elif a in ("-h", "--help"):
             print(__doc__.split("\n", 1)[0])
             return 0
@@ -169,6 +677,8 @@ def main():
             print(_("lumen-shot: unknown option %s") % a, file=sys.stderr)
             return 2
         i += 1
+    if mode == "region" and not scripted and running():
+        return interactive(None, None)           # stops the one that runs
     if delay:
         time.sleep(delay)
     pixbuf = grab()
@@ -181,18 +691,20 @@ def main():
         if picture is not None:
             result["path"] = keep(picture, (output or default_path()) if save or output else None)
             print(result["path"] or "")
-            tell(result["path"])
-        Gtk.main_quit() if Gtk.main_level() else None
+            notify(_("Screenshot taken"), result["path"] or _("Copied to the clipboard"))
+        if Gtk.main_level():
+            Gtk.main_quit()
 
     if mode == "full":
         finish(pixbuf)
     elif mode == "window":
         r = window_rect()
         finish(crop(pixbuf, *r) if r else pixbuf)
-    else:
-        picker = Picker(pixbuf, theme()["accent"], lambda r: finish(crop(pixbuf, *r) if r else None))
-        picker.show_all()
+    elif scripted:
+        App(pixbuf, theme(), lambda r: finish(crop(pixbuf, *r)))
         Gtk.main()
+    else:
+        return interactive(pixbuf, theme())
     return 0 if result or mode == "region" else 1
 
 

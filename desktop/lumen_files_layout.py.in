@@ -1,4 +1,4 @@
-"""Where lumen-files puts each group head and each entry, in the grid and in the list (no GTK)."""
+"""Where lumen-files puts each group head and each entry, in the grid, the list and the masonry (no GTK)."""
 from bisect import bisect_right
 from dataclasses import dataclass, field
 
@@ -8,6 +8,11 @@ MARGIN = 12         # around the whole
 HEAD = 38           # a group head's height
 LINE = 17           # a line of text
 GAP = 4             # between rows of the grid, and after a group
+# masonry: a column's least width per zoom level, the room between columns, around a picture and under it
+MASONRY = (150, 190, 250, 330)
+MGAP = 10
+MPAD = 6
+TALLEST = 2.5       # a picture's height, at most, in widths of it (and at least one over TALLEST)
 
 
 def clamp_zoom(zoom):
@@ -35,8 +40,9 @@ class Layout:
     height: int
     boxes: list
     rows: list = field(default_factory=list, repr=False)        # the item boxes, row by row
-    _bottoms: list = field(default_factory=list, repr=False)
+    _bottoms: list = field(default_factory=list, repr=False)    # the lowest bottom so far, box after box
     _where: dict = field(default_factory=dict, repr=False)      # index -> (row, column)
+    _stack: dict = field(default_factory=dict, repr=False)      # masonry: index -> the indexes of its column
 
 
 def cell(mode, zoom, width):
@@ -47,8 +53,73 @@ def cell(mode, zoom, width):
     return icon * 3 // 2 + 24, icon + 2 * LINE + 18
 
 
-def layout(groups, collapsed, width, mode, zoom):
+def picture_height(width, aspect, zoom):
+    """The height of a picture width wide in the masonry: of its thumbnail, aspect being its height over its width,
+    within reason; None (no thumbnail yet, or none) a square around its icon."""
+    if aspect is None:
+        return min(icon_size("grid", zoom) + 2 * MPAD, width)
+    return round(width * min(max(aspect, 1 / TALLEST), TALLEST))
+
+
+def masonry(groups, collapsed, width, zoom, aspect):
+    """Columns as wide as fit, each entry under the shortest one so far, as tall as its picture: aspect(entry)
+    is its height over its width, or None."""
+    inner = max(width - 2 * MARGIN, MASONRY[clamp_zoom(zoom)])
+    cols = max((inner + MGAP) // (MASONRY[clamp_zoom(zoom)] + MGAP), 1)
+    w = (inner - MGAP * (cols - 1)) // cols
+    label = LINE + MPAD
+    boxes, rows, where, stack = [], [], {}, {}
+    y = MARGIN
+    index = 0
+    for g in groups:
+        count = len(g.entries)
+        if g.title:
+            boxes.append(Box("head", MARGIN, y, inner, HEAD, g.id, -1))
+            y += HEAD
+        if g.id in collapsed and g.title:
+            index += count
+            continue
+        tops = [y] * cols
+        columns = [[] for _ in range(cols)]
+        row = []
+        for e in g.entries:
+            # the shortest column: its top only grows, so the boxes come top to bottom
+            col = min(range(cols), key=lambda c: (tops[c], c))
+            h = MPAD + picture_height(w - 2 * MPAD, aspect(e), zoom) + MPAD + label
+            b = Box("item", MARGIN + col * (w + MGAP), tops[col], w, h, g.id, index)
+            tops[col] += h + MGAP
+            columns[col].append(index)
+            where[index] = (len(rows), len(row))
+            row.append(b)
+            boxes.append(b)
+            if len(row) == cols:        # rows, for Home, End and the page keys: cols at a time, in order
+                rows.append(row)
+                row = []
+            index += 1
+        if row:
+            rows.append(row)
+        for c in columns:
+            for i in c:
+                stack[i] = c
+        if count:
+            y = max(tops) - MGAP + GAP + (GAP if g.title else 0)
+    return _done(Layout(y + MARGIN, boxes, rows), where, stack)
+
+
+def _done(lay, where, stack=None):
+    lowest = 0
+    for b in lay.boxes:
+        lowest = max(lowest, b.y + b.h)
+        lay._bottoms.append(lowest)
+    lay._where = where
+    lay._stack = stack or {}
+    return lay
+
+
+def layout(groups, collapsed, width, mode, zoom, aspect=lambda e: None):
     """The boxes of groups (each with id, title and entries) laid out width pixels wide, top to bottom."""
+    if mode == "masonry":
+        return masonry(groups, collapsed, width, zoom, aspect)
     w, h = cell(mode, zoom, width)
     inner = max(width - 2 * MARGIN, w)
     cols = 1 if mode == "list" else max(inner // w, 1)
@@ -78,10 +149,7 @@ def layout(groups, collapsed, width, mode, zoom):
             y += h + gap
         if count and g.title:
             y += GAP
-    lay = Layout(y + MARGIN, boxes, rows)
-    lay._bottoms = [b.y + b.h for b in boxes]
-    lay._where = where
-    return lay
+    return _done(Layout(y + MARGIN, boxes, rows), where)
 
 
 def visible(lay, top, bottom):
@@ -91,7 +159,8 @@ def visible(lay, top, bottom):
         b = lay.boxes[i]
         if b.y >= bottom:
             break
-        out.append(b)
+        if b.y + b.h > top:     # in the masonry, a short box may end above while the one before reaches in
+            out.append(b)
     return out
 
 
@@ -109,6 +178,11 @@ def neighbor(lay, index, direction):
     if index not in lay._where:
         return lay.rows[0][0].index if lay.rows else index
     r, c = lay._where[index]
+    if direction in ("up", "down") and index in lay._stack:
+        # the masonry: up and down its column
+        column = lay._stack[index]
+        to = column.index(index) + (-1 if direction == "up" else 1)
+        return column[to] if 0 <= to < len(column) else index
     if direction in ("left", "right"):
         # along the order, to the row before or after at its ends
         to = c - 1 if direction == "left" else c + 1

@@ -82,7 +82,9 @@ class Service:
 
     def call(self, conn, sender, path, iface, method, params, invoke):
         if method == "GetSupported":
-            invoke.return_value(GLib.Variant("(asas)", (["file"], sorted(self.makers))))
+            # two lists side by side, a scheme for each type: one "file" alone paired with the first type only
+            types = sorted(self.makers)
+            invoke.return_value(GLib.Variant("(asas)", (["file"] * len(types), types)))
         elif method == "GetSchedulers":
             invoke.return_value(GLib.Variant("(as)", (["default"],)))
         elif method == "GetFlavors":

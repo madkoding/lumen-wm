@@ -2,6 +2,7 @@
 #include "openbox/screen.h"
 #include "openbox/client.h"
 #include "openbox/openbox.h"
+#include "openbox/config.h"
 
 typedef enum {
     LAST,
@@ -166,10 +167,32 @@ static void free_func(gpointer o)
     g_slice_free(Options, o);
 }
 
+/*! Whether this is a turn of the wheel that comes too soon after the one
+  that switched desktops last */
+static gboolean wheel_too_soon(ObActionsData *data)
+{
+    static gint64 last = 0;
+    gint64 now;
+
+    if (!config_mouse_wheeldesktoptime || data->button < 4 || data->button > 7)
+        return FALSE;
+    if (data->uact < OB_USER_ACTION_MOUSE_PRESS ||
+        data->uact > OB_USER_ACTION_MOUSE_DOUBLE_CLICK)
+        return FALSE;
+    now = g_get_monotonic_time();
+    if (last && now - last < (gint64)config_mouse_wheeldesktoptime * 1000)
+        return TRUE;
+    last = now;
+    return FALSE;
+}
+
 static gboolean run_func(ObActionsData *data, gpointer options)
 {
     Options *o = options;
     guint d;
+
+    if (wheel_too_soon(data))
+        return FALSE;
 
     switch (o->type) {
     case LAST:
