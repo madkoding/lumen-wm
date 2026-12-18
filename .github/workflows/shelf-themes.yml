@@ -166,7 +166,7 @@ jobs:
         timeout-minutes: 8
         run: |
           fail=0
-          for t in settingsd power terminal shot tasks thumbd setup; do
+          for t in settingsd power terminal shot tasks thumbd setup notes; do
             echo "::group::$t"
             tests/$t/run.sh "$PREFIX" || { echo "::error::tests/$t failed"; fail=1; }
             echo "::endgroup::"

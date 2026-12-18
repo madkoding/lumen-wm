@@ -60,7 +60,7 @@ Steps:
 ```text
 Install Lumen Window Manager (https://github.com/madkoding/lumen-wm), an Openbox fork, with its full desktop: the
 shelf (dock), start menu, notifications, lumen-compositor, lumen-settings and the session's programs (lumen-files,
-lumen-terminal, lumen-edit, lumen-tasks, lumen-shot, lumen-power, lumen-settingsd). Follow the README's "Install" and
+lumen-terminal, lumen-edit, lumen-notes, lumen-tasks, lumen-shot, lumen-power, lumen-settingsd). Follow the README's "Install" and
 "First run" sections.
 
 Rules:

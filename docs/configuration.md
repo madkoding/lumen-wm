@@ -218,6 +218,12 @@ Lumen does not need XFCE: its own programs do what XFCE's did.
   `/usr/share/doc/lumen-wm/examples/org.freedesktop.thumbnails.Thumbnailer1.service` to
   `/usr/share/dbus-1/services/` once tumbler is gone. Drives that come in are mounted by `lumen-settingsd`
   (`/automount` = `false` in the `removable` channel turns it off).
+- `lumen-notes` opens Markdown (`.md`) to be read: only the text, formatted, with its pictures (local ones; nothing is
+  downloaded), tables, links that open on a click and task boxes that tick. Ctrl+E (or the pencil) edits on that same
+  text: Markdown's signs show on the cursor's line only, and a toolbar adds headings, bold, italic, strikethrough,
+  code, links, pictures, lists, tasks, quotes, code blocks and separators (Ctrl+B, Ctrl+I, Ctrl+K). It saves plain
+  Markdown and keeps the encoding, line ends and mode. It is the default for Markdown; *Default applications* in
+  lumen-settings changes that.
 - `lumen-edit` (a window for each file; keeps encoding, line ends and mode), `lumen-tasks` and `lumen-shot` (`--region`,
   `--full`, `--window`, `--delay`; saved in `Pictures/Screenshots` and copied). After a drag (or a click, for the whole
   monitor) `lumen-shot` shows a bar: keep the picture (Enter), copy it (Ctrl+C) or record that part of the screen (R) to

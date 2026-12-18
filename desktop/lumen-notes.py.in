@@ -1,0 +1,669 @@
+#!/usr/bin/python3 -I
+"""lumen-notes [FILE...]: Lumen's Markdown notes. A file opens to be read: only its text, formatted. Ctrl+E (or the
+pencil) edits it on that same formatted text, with a toolbar; Markdown's signs show on the line of the cursor.
+
+Ctrl+B bold, Ctrl+I italic, Ctrl+K link, Ctrl+S saves, Ctrl+Shift+S saves as, Ctrl+O opens, Ctrl+N opens another
+window, Ctrl+W closes. In the reader a click on a link opens it and one on a task's box ticks it. The encoding, the
+line ends and the mode of a file are kept. Needs Python's GObject introspection, GTK 3 and GtkSourceView 4."""
+import gettext, json, os, sys
+from urllib.parse import unquote, urlparse
+
+sys.path.insert(0, "@pkgdatadir@")
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+gi.require_version("GtkSource", "4")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, GtkSource, Pango
+
+import lumen_md as md
+import lumen_store as store
+import lumen_textio as tio
+from lumen_theme import theme
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+
+COLUMN = 760            # the widest the text gets, in pixels
+SIDE = 28               # the least room at each side
+INDENT = 26             # a list's step, a quote's and a code block's room
+MAX = 20 * 1024 * 1024
+CSS = """
+.notes headerbar, .notes .toolbar { background: %(bg)s; color: %(fg)s; box-shadow: none; border: none; }
+.notes .toolbar { padding: 4px 8px; border-bottom: 1px solid alpha(%(fg)s,.08); }
+.notes .toolbar button { background: transparent; color: %(fg)s; border: none; border-radius: 8px; min-width: 30px;
+  padding: 3px 6px; box-shadow: none; }
+.notes .toolbar button:hover { background: alpha(%(fg)s,.10); }
+.notes .toolbar separator { background: alpha(%(fg)s,.12); margin: 4px 6px; min-width: 1px; }
+.notes headerbar button { background: transparent; }
+.notes headerbar button:checked { background: %(accent)s; color: %(on)s; }
+.notes textview, .notes textview text { background: %(bg)s; color: %(fg)s; }
+.notes .table { border: 1px solid alpha(%(fg)s,.18); border-radius: 8px; }
+.notes .table label { padding: 5px 12px; color: %(fg)s; }
+.notes .table .head { font-weight: bold; background: alpha(%(fg)s,.06); }
+.notes .rule { min-height: 1px; background: alpha(%(fg)s,.18); margin: 8px 0; }
+"""
+ACCELS = {"win.open": ["<Control>o"], "win.save": ["<Control>s"], "win.save-as": ["<Control><Shift>s"],
+          "win.close": ["<Control>w"], "win.mode": ["<Control>e"], "win.bold": ["<Control>b"],
+          "win.italic": ["<Control>i"], "win.link": ["<Control>k"], "app.new": ["<Control>n"],
+          "app.quit": ["<Control>q"]}
+# the toolbar: (icon or None, label, tooltip, action)
+TOOLS = (("edit-undo-symbolic", None, _("Undo"), "undo"), ("edit-redo-symbolic", None, _("Redo"), "redo"), None,
+         (None, "H1", _("Heading 1"), "h1"), (None, "H2", _("Heading 2"), "h2"), (None, "H3", _("Heading 3"), "h3"),
+         None,
+         ("format-text-bold-symbolic", None, _("Bold"), "bold"),
+         ("format-text-italic-symbolic", None, _("Italic"), "italic"),
+         ("format-text-strikethrough-symbolic", None, _("Strikethrough"), "strike"),
+         (None, "</>", _("Code"), "code"), None,
+         ("insert-link-symbolic", None, _("Link"), "link"), ("insert-image-symbolic", None, _("Picture"), "image"),
+         None,
+         ("view-list-bullet-symbolic", None, _("List"), "list"),
+         ("view-list-ordered-symbolic", None, _("Numbered list"), "numbered"),
+         (None, "☑", _("Task list"), "tasks"), (None, "❝", _("Quote"), "quote"),
+         (None, "{ }", _("Code block"), "codeblock"), (None, "—", _("Separator"), "rule"))
+EDITS = {"bold": ("wrap", "**"), "italic": ("wrap", "*"), "strike": ("wrap", "~~"), "code": ("wrap", "`"),
+         "h1": ("prefix", "# "), "h2": ("prefix", "## "), "h3": ("prefix", "### "), "list": ("prefix", "- "),
+         "numbered": ("prefix", "1. "), "tasks": ("prefix", "- [ ] "), "quote": ("prefix", "> "),
+         "codeblock": ("block", "code"), "rule": ("block", "rule"), "link": ("block", "link")}
+SCALES = {"h1": 1.9, "h2": 1.55, "h3": 1.3, "h4": 1.15, "h5": 1.05, "h6": 1.0}
+OURS = ("h1", "h2", "h3", "h4", "h5", "h6", "bold", "italic", "strike", "code", "codeblock", "quote", "link", "image",
+        "mark", "hidden", "task", "table", "hr") + tuple("list%d" % d for d in range(6))
+
+
+def rgba(colour, alpha=1.0):
+    c = Gdk.RGBA()
+    c.parse(colour)
+    c.alpha = alpha
+    return c
+
+
+def tags(buffer, colours):
+    """Our tags in a buffer; their left margins are set by the window, which centres the text."""
+    table = buffer.get_tag_table()
+    dim = rgba(colours["fg"], .45)
+    shade = rgba(colours["fg"], .07)
+    for kind, scale in SCALES.items():
+        t = buffer.create_tag(kind, weight=Pango.Weight.BOLD, scale=scale, pixels_above_lines=int(14 * scale - 6),
+                              pixels_below_lines=4)
+        if kind == "h6":
+            t.set_property("foreground-rgba", dim)
+    buffer.create_tag("bold", weight=Pango.Weight.BOLD)
+    buffer.create_tag("italic", style=Pango.Style.ITALIC)
+    buffer.create_tag("strike", strikethrough=True)
+    buffer.create_tag("code", family="Monospace", background_rgba=shade)
+    buffer.create_tag("codeblock", family="Monospace", paragraph_background_rgba=shade)
+    buffer.create_tag("quote", foreground_rgba=rgba(colours["fg"], .75), style=Pango.Style.ITALIC)
+    buffer.create_tag("link", foreground_rgba=rgba(colours["accent"]), underline=Pango.Underline.SINGLE)
+    buffer.create_tag("image", foreground_rgba=rgba(colours["accent"]))
+    buffer.create_tag("mark", foreground_rgba=dim, weight=Pango.Weight.NORMAL, style=Pango.Style.NORMAL)
+    buffer.create_tag("hidden", invisible=True)
+    buffer.create_tag("task", foreground_rgba=rgba(colours["accent"]), scale=1.15)
+    buffer.create_tag("table", family="Monospace")
+    buffer.create_tag("hr", foreground_rgba=dim)
+    for d in range(6):
+        buffer.create_tag("list%d" % d, indent=-20)
+    # what the marks hide over: the more particular last, so it wins
+    table.lookup("mark").set_priority(table.get_size() - 2)
+    table.lookup("hidden").set_priority(table.get_size() - 1)
+
+
+def picture(path, width):
+    try:
+        info = GdkPixbuf.Pixbuf.get_file_info(path)
+        if not info[0]:
+            return None
+        w = min(width, info[1])
+        return GdkPixbuf.Pixbuf.new_from_file_at_scale(path, w, -1, True)
+    except GLib.Error:
+        return None
+
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app, path=None):
+        super().__init__(application=app, icon_name="text-x-generic")
+        self.set_role("lumen-notes")
+        self.set_default_size(900, 700)
+        self.get_style_context().add_class("notes")
+        self.colours = app.colours
+        self.path, self.encoding, self.newline, self.bom = None, "utf-8", "\n", False
+        self.reading, self.pending, self.spans, self.margin = False, None, [], SIDE
+        self.links, self.tasks = [], []          # in the reader: (start, end, url), (offset, origin in the source)
+        self.source = GtkSource.Buffer(highlight_syntax=False, highlight_matching_brackets=False)
+        self.page = GtkSource.Buffer(highlight_syntax=False, highlight_matching_brackets=False, max_undo_levels=0)
+        for b in (self.source, self.page):
+            tags(b, self.colours)
+        self.view = GtkSource.View(buffer=self.source, wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=24,
+                                   bottom_margin=48, pixels_below_lines=3, pixels_inside_wrap=1)
+        self.view.get_style_context().add_class("page")
+        name = store.get("xsettings", "/Gtk/FontName", "") or "Sans 11"
+        font = Pango.FontDescription(name)
+        font.set_size(int(font.get_size() * 1.12))
+        self.view.override_font(font)
+        self.source.connect("changed", self._changed)
+        self.source.connect("modified-changed", lambda *_a: self._title())
+        self.source.connect("notify::cursor-position", lambda *_a: self._reveal())
+        self.view.connect("size-allocate", self._centre)
+        self.view.connect("button-release-event", self._click)
+        self.view.connect("motion-notify-event", self._hover)
+
+        self.header = Gtk.HeaderBar(show_close_button=True)
+        self.set_titlebar(self.header)
+        for icon, tip, action in (("document-open-symbolic", _("Open"), "win.open"),
+                                  ("document-save-symbolic", _("Save"), "win.save")):
+            b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+            b.set_tooltip_text(tip)
+            b.set_action_name(action)
+            self.header.pack_start(b)
+        menu = Gio.Menu()
+        for text, action in ((_("Save As…"), "win.save-as"), (_("New Window"), "app.new")):
+            menu.append(text, action)
+        more = Gtk.MenuButton(menu_model=menu, image=Gtk.Image.new_from_icon_name("open-menu-symbolic",
+                                                                                  Gtk.IconSize.BUTTON))
+        self.header.pack_end(more)
+        self.pencil = Gtk.ToggleButton(image=Gtk.Image.new_from_icon_name("document-edit-symbolic",
+                                                                          Gtk.IconSize.BUTTON),
+                                       tooltip_text=_("Edit (Ctrl+E)"))
+        self.pencil.connect("toggled", lambda b: self.set_mode(not b.get_active()))
+        self.header.pack_end(self.pencil)
+
+        bar = Gtk.Box(spacing=2)
+        bar.get_style_context().add_class("toolbar")
+        inner = Gtk.Box(spacing=2, halign=Gtk.Align.CENTER, hexpand=True)
+        for tool in TOOLS:
+            if tool is None:
+                inner.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
+                continue
+            icon, text, tip, action = tool
+            b = Gtk.Button(tooltip_text=tip, can_focus=False, relief=Gtk.ReliefStyle.NONE)
+            if icon and Gtk.IconTheme.get_default().has_icon(icon):
+                b.set_image(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON))
+            else:
+                b.set_label(text or tip)
+            b.set_action_name("win." + action)
+            inner.pack_start(b, False, False, 0)
+        bar.pack_start(inner, True, True, 0)
+        self.tools = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN, transition_duration=150)
+        self.tools.add(bar)
+        scroll = self.scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroll.add(self.view)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.pack_start(self.tools, False, False, 0)
+        box.pack_start(scroll, True, True, 0)
+        self.add(box)
+        self._actions()
+        self.connect("delete-event", self._delete)
+        self.show_all()
+        reading = bool(path and self.load(path) and self.source.get_char_count())
+        self.set_mode(reading)
+        self._title()
+
+    # ---- the file
+
+    def load(self, path):
+        path = os.path.abspath(path)
+        try:
+            if os.path.exists(path):
+                if os.path.getsize(path) > MAX:
+                    raise OSError(_("The file is too big."))
+                with open(path, "rb") as f:
+                    if b"\0" in f.read(8192):
+                        raise OSError(_("It is not a text file."))
+                text, self.encoding, self.newline, self.bom = tio.read_text(path)
+            else:
+                text = ""       # a name that is not there yet: the file is made when it is saved
+        except OSError as e:
+            self._error(_("“%(name)s” could not be opened: %(why)s") % {"name": os.path.basename(path),
+                                                                         "why": e.strerror or str(e)})
+            return False
+        self.path = path
+        self.source.begin_not_undoable_action()
+        self.source.set_text(text)
+        self.source.end_not_undoable_action()
+        self.source.set_modified(False)
+        self.source.place_cursor(self.source.get_start_iter())
+        self._restyle()
+        return True
+
+    def text(self):
+        return self.source.get_text(self.source.get_start_iter(), self.source.get_end_iter(), True)
+
+    def save(self):
+        if self.path is None:
+            return self.save_as()
+        try:
+            self.encoding = tio.write_text(self.path, self.text(), self.encoding, self.newline, self.bom)
+        except OSError as e:
+            self._error(_("It could not be saved: %s") % (e.strerror or str(e)))
+            return False
+        self.source.set_modified(False)
+        return True
+
+    def save_as(self):
+        d = Gtk.FileChooserNative.new(_("Save As"), self, Gtk.FileChooserAction.SAVE, _("_Save"), _("_Cancel"))
+        d.set_do_overwrite_confirmation(True)
+        if self.path:
+            d.set_filename(self.path)
+        else:
+            d.set_current_name(_("Notes") + ".md")
+        answer = d.run()
+        name = d.get_filename()
+        d.destroy()
+        if answer != Gtk.ResponseType.ACCEPT or not name:
+            return False
+        self.path = name
+        ok = self.save()
+        self._title()
+        return ok
+
+    def _open_dialog(self):
+        d = Gtk.FileChooserNative.new(_("Open"), self, Gtk.FileChooserAction.OPEN, _("_Open"), _("_Cancel"))
+        d.set_select_multiple(True)
+        f = Gtk.FileFilter()
+        f.set_name(_("Markdown"))
+        for pattern in ("*.md", "*.markdown", "*.mkd", "*.txt"):
+            f.add_pattern(pattern)
+        d.add_filter(f)
+        answer = d.run()
+        names = d.get_filenames()
+        d.destroy()
+        if answer == Gtk.ResponseType.ACCEPT:
+            for name in names:
+                self.get_application().show_file(name)
+
+    def _error(self, text):
+        d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.ERROR,
+                              buttons=Gtk.ButtonsType.CLOSE, text=text)
+        d.run()
+        d.destroy()
+
+    def _delete(self, window, event):
+        """Closing with changes not saved asks first."""
+        if not self.source.get_modified():
+            return False
+        d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
+                              text=_("Save the changes to “%s” before closing?") %
+                              (os.path.basename(self.path) if self.path else _("Untitled")),
+                              secondary_text=_("What was changed since the last time it was saved is lost otherwise."))
+        d.add_button(_("Close without Saving"), Gtk.ResponseType.REJECT)
+        d.add_button(_("Cancel"), Gtk.ResponseType.CANCEL)
+        d.add_button(_("Save"), Gtk.ResponseType.ACCEPT)
+        d.set_default_response(Gtk.ResponseType.ACCEPT)
+        answer = d.run()
+        d.destroy()
+        if answer == Gtk.ResponseType.REJECT:
+            return False
+        if answer == Gtk.ResponseType.ACCEPT:
+            return not self.save()
+        return True
+
+    def _title(self):
+        name = os.path.basename(self.path) if self.path else _("Untitled")
+        self.set_title(("• " if self.source.get_modified() else "") + name)
+        self.header.set_subtitle(os.path.dirname(self.path) if self.path else "")
+
+    # ---- the two modes
+
+    def set_mode(self, reading):
+        if self.pencil.get_active() == reading:
+            self.pencil.set_active(not reading)         # calls back here
+            return
+        where = self._fraction()
+        self.reading = reading
+        if reading:
+            if self.pending:
+                GLib.source_remove(self.pending)
+                self._restyle()
+            self.view.set_buffer(self.page)     # first: a widget is anchored in the view that shows the buffer
+            self._render()
+        else:
+            self.view.set_buffer(self.source)
+        self.view.set_editable(not reading)
+        self.view.set_cursor_visible(not reading)
+        self.tools.set_reveal_child(not reading)
+        for name in EDITS.keys() | {"image", "undo", "redo"}:
+            self.lookup_action(name).set_enabled(not reading)
+        GLib.idle_add(self._scroll_to, where)
+        if not reading:
+            self.view.grab_focus()
+
+    def _fraction(self):
+        adj = self.scroll.get_vadjustment()
+        room = adj.get_upper() - adj.get_page_size()
+        return adj.get_value() / room if room > 0 else 0
+
+    def _scroll_to(self, fraction):
+        adj = self.scroll.get_vadjustment()
+        adj.set_value(fraction * max(0, adj.get_upper() - adj.get_page_size()))
+        return False
+
+    def _centre(self, view, allocation):
+        """The text in a column of at most COLUMN pixels, in the middle."""
+        margin = max(SIDE, (allocation.width - COLUMN) // 2)
+        if margin == self.margin and view.get_left_margin() == margin:
+            return
+        self.margin = margin
+        view.set_left_margin(margin)
+        view.set_right_margin(margin)
+        for b in (self.source, self.page):
+            table = b.get_tag_table()
+            table.lookup("quote").set_property("left-margin", margin + INDENT)
+            table.lookup("codeblock").set_property("left-margin", margin + 12)
+            for d in range(6):
+                table.lookup("list%d" % d).set_property("left-margin", margin + INDENT * (d + 1))
+
+    # ---- edit mode: the source, styled live
+
+    def _changed(self, *__):
+        if self.pending:
+            GLib.source_remove(self.pending)
+        # at once for a small text, a moment after the last key for a large one
+        self.pending = GLib.timeout_add(30 if self.source.get_char_count() < 200_000 else 400, self._restyle)
+
+    def _restyle(self):
+        self.pending = None
+        b = self.source
+        start, end = b.get_bounds()
+        for name in OURS:
+            b.remove_tag_by_name(name, start, end)
+        self.spans = md.analyze(self.text())
+        for s in self.spans:
+            name = "list0" if s.kind == "list" else s.kind      # the source's own spaces show the depth
+            if name in OURS:
+                b.apply_tag_by_name(name, b.get_iter_at_offset(s.start), b.get_iter_at_offset(s.end))
+        self._reveal()
+        return False
+
+    def _reveal(self):
+        """Markdown's signs hide away from the lines of the cursor and of the selection."""
+        if self.pending or self.reading:
+            return
+        b = self.source
+        start, end = b.get_bounds()
+        b.remove_tag_by_name("hidden", start, end)
+        a, z = (b.get_selection_bounds() or (b.get_iter_at_mark(b.get_insert()),) * 2)
+        first, last = a.get_line(), z.get_line()
+        for s in self.spans:
+            if s.kind != "mark" or not s.hide:
+                continue
+            i, j = b.get_iter_at_offset(s.start), b.get_iter_at_offset(s.end)
+            if first <= i.get_line() <= last or first <= j.get_line() <= last:
+                continue
+            b.apply_tag_by_name("hidden", i, j)
+
+    def _selection(self):
+        b = self.source
+        bounds = b.get_selection_bounds()
+        if bounds:
+            return bounds[0].get_offset(), bounds[1].get_offset()
+        at = b.get_iter_at_mark(b.get_insert()).get_offset()
+        return at, at
+
+    def _replace(self, new, start, end):
+        """The source becomes new, changed only where it differs (one step to undo), with start..end selected."""
+        old = self.text()
+        p = len(os.path.commonprefix([old, new]))
+        q = 0
+        most = min(len(old), len(new)) - p
+        while q < most and old[-1 - q] == new[-1 - q]:
+            q += 1
+        b = self.source
+        b.begin_user_action()
+        i, j = b.get_iter_at_offset(p), b.get_iter_at_offset(len(old) - q)
+        b.delete(i, j)
+        b.insert(b.get_iter_at_offset(p), new[p:len(new) - q])
+        b.end_user_action()
+        b.select_range(b.get_iter_at_offset(end), b.get_iter_at_offset(start))
+        self.view.scroll_mark_onscreen(b.get_insert())
+
+    def _edit(self, name):
+        how, what = EDITS[name]
+        start, end = self._selection()
+        text = self.text()
+        if how == "wrap":
+            got = md.toggle_wrap(text, start, end, what)
+        elif how == "prefix":
+            got = md.toggle_prefix(text, start, end, what)
+        else:
+            got = md.insert_block(text, start, end, what)
+        self._replace(*got)
+        self.view.grab_focus()
+
+    def _image(self):
+        d = Gtk.FileChooserNative.new(_("Picture"), self, Gtk.FileChooserAction.OPEN, _("_Open"), _("_Cancel"))
+        f = Gtk.FileFilter()
+        f.set_name(_("Pictures"))
+        f.add_pixbuf_formats()
+        d.add_filter(f)
+        answer = d.run()
+        name = d.get_filename()
+        d.destroy()
+        if answer != Gtk.ResponseType.ACCEPT or not name:
+            return
+        if self.path:
+            name = os.path.relpath(name, os.path.dirname(self.path))
+        start, end = self._selection()
+        self._replace(*md.insert_block(self.text(), start, end, "image", name.replace(" ", "%20")))
+        self.view.grab_focus()
+
+    # ---- reader mode: only the text
+
+    def _render(self):
+        text, spans = md.render(self.text(), md.analyze(self.text()))
+        b = self.page
+        b.set_text(text)
+        self.links, self.tasks, objects = [], [], []
+        for s in spans:
+            if s.kind in ("image", "table", "hr"):
+                objects.append(s)
+                continue
+            name = "list%d" % s.data if s.kind == "list" else s.kind
+            if name in OURS:
+                b.apply_tag_by_name(name, b.get_iter_at_offset(s.start), b.get_iter_at_offset(s.end))
+            if s.kind == "link":
+                self.links.append([s.start, s.end, s.data])
+            elif s.kind == "task":
+                self.tasks.append((s.start, s.origin))
+        width = COLUMN
+        # from the end, so that what an object becomes does not move the ones before it
+        for s in sorted(objects, key=lambda s: -s.start):
+            at = b.get_iter_at_offset(s.start)
+            b.delete(at, b.get_iter_at_offset(s.start + 1))
+            at = b.get_iter_at_offset(s.start)
+            if s.kind == "image":
+                shown = self._picture(s.data, width)
+                if shown:
+                    b.insert_pixbuf(at, shown)
+                else:
+                    words = md.plain(s.replace or "") or s.data
+                    b.insert_with_tags_by_name(at, words, "link")
+                    self._shift(s.start, len(words) - 1)
+                    self.links.append([s.start, s.start + len(words), s.data])
+                continue
+            anchor = b.create_child_anchor(at)
+            widget = self._table(json.loads(s.data)) if s.kind == "table" else self._rule(width)
+            self.view.add_child_at_anchor(widget, anchor)
+            widget.show_all()
+
+    def _shift(self, after, by):
+        """Links and tasks past an offset move by some characters."""
+        for link in self.links:
+            if link[0] > after:
+                link[0] += by
+                link[1] += by
+        self.tasks = [(o + by if o > after else o, origin) for o, origin in self.tasks]
+
+    def _picture(self, url, width):
+        u = urlparse(url)
+        if u.scheme not in ("", "file"):
+            return None             # nothing is fetched from the internet
+        path = unquote(u.path)
+        if not os.path.isabs(path):
+            path = os.path.join(os.path.dirname(self.path) if self.path else os.getcwd(), path)
+        return picture(path, width) if os.path.isfile(path) else None
+
+    def _table(self, rows):
+        grid = Gtk.Grid(column_spacing=0, row_spacing=0, margin_top=4, margin_bottom=4)
+        grid.get_style_context().add_class("table")
+        for r, row in enumerate(rows):
+            for c, cell in enumerate(row):
+                # a short cell keeps to one line; a long one wraps at about 40 characters
+                label = Gtk.Label(label=cell, xalign=0, wrap=len(cell) > 40, max_width_chars=40,
+                                  width_chars=min(len(cell), 40) if len(cell) > 40 else -1)
+                if r == 0:
+                    label.get_style_context().add_class("head")
+                grid.attach(label, c, r, 1, 1)
+        return grid
+
+    def _rule(self, width):
+        line = Gtk.Box()
+        line.get_style_context().add_class("rule")
+        line.set_size_request(min(width, max(80, self.view.get_allocated_width() - 2 * self.margin - 8)), 1)
+        return line
+
+    def _at(self, event):
+        x, y = self.view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(event.x), int(event.y))
+        found = self.view.get_iter_at_location(x, y)
+        return found[1].get_offset() if found[0] else None
+
+    def _thing(self, offset):
+        """The link or the task at an offset of the reader."""
+        if offset is None:
+            return None
+        for start, end, url in self.links:
+            if start <= offset < end:
+                return ("link", url)
+        for at, origin in self.tasks:
+            if at == offset:
+                return ("task", origin)
+        return None
+
+    def _click(self, view, event):
+        if event.button != 1 or self.view.get_buffer().get_has_selection():
+            return False
+        if self.reading:
+            thing = self._thing(self._at(event))
+        else:
+            if not event.state & Gdk.ModifierType.CONTROL_MASK:
+                return False
+            offset = self._at(event)
+            thing = next((("link", s.data) for s in self.spans
+                          if s.kind == "link" and offset is not None and s.start <= offset < s.end), None)
+        if not thing:
+            return False
+        if thing[0] == "link":
+            self._open_link(thing[1])
+        else:
+            self._tick(thing[1])
+        return True
+
+    def _open_link(self, url):
+        if not urlparse(url).scheme:
+            path = os.path.join(os.path.dirname(self.path) if self.path else os.getcwd(), unquote(url))
+            url = Gio.File.new_for_path(path).get_uri()
+        try:
+            Gio.AppInfo.launch_default_for_uri(url, None)
+        except GLib.Error as e:
+            self._error(_("“%(name)s” could not be opened: %(why)s") % {"name": url, "why": e.message})
+
+    def _tick(self, origin):
+        """A task's box, ticked from the reader: only its character changes in the file."""
+        where = self._fraction()
+        b = self.source
+        i, j = b.get_iter_at_offset(origin), b.get_iter_at_offset(origin + 1)
+        new = "x" if b.get_text(i, j, True) == " " else " "
+        b.begin_user_action()
+        b.delete(i, j)
+        b.insert(b.get_iter_at_offset(origin), new)
+        b.end_user_action()
+        if self.pending:
+            GLib.source_remove(self.pending)
+        self._restyle()
+        self._render()
+        GLib.idle_add(self._scroll_to, where)
+
+    def _hover(self, view, event):
+        over = self._thing(self._at(event)) if self.reading else None
+        window = view.get_window(Gtk.TextWindowType.TEXT)
+        if window:
+            window.set_cursor(Gdk.Cursor.new_from_name(view.get_display(), "pointer" if over else
+                                                       ("default" if self.reading else "text")))
+        return False
+
+    # ---- actions
+
+    def _actions(self):
+        def simple(name, callback):
+            a = Gio.SimpleAction.new(name, None)
+            a.connect("activate", lambda *_a: callback())
+            self.add_action(a)
+        simple("open", self._open_dialog)
+        simple("save", self.save)
+        simple("save-as", self.save_as)
+        simple("close", self.close)
+        simple("mode", lambda: self.set_mode(not self.reading))
+        simple("undo", lambda: self.source.can_undo() and self.source.undo())
+        simple("redo", lambda: self.source.can_redo() and self.source.redo())
+        simple("image", self._image)
+        for name in EDITS:
+            simple(name, lambda name=name: self._edit(name))
+
+
+class Notes(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.lumen.Notes", flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        self.colours = theme()
+        css = Gtk.CssProvider()
+        css.load_from_data((CSS % self.colours).encode())
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        for name, callback in (("new", lambda *_a: self.window()), ("quit", lambda *_a: self._quit())):
+            a = Gio.SimpleAction.new(name, None)
+            a.connect("activate", callback)
+            self.add_action(a)
+        for action, keys in ACCELS.items():
+            self.set_accels_for_action(action, keys)
+
+    def _quit(self):
+        for w in list(self.get_windows()):
+            w.close()
+
+    def window(self, path=None):
+        w = Window(self, path)
+        w.present()
+        return w
+
+    def show_file(self, path):
+        """The window that has the file, or a new one."""
+        path = os.path.abspath(path)
+        for w in self.get_windows():
+            if isinstance(w, Window) and w.path == path:
+                w.present()
+                return w
+        return self.window(path)
+
+    def do_command_line(self, line):
+        files = []
+        for a in line.get_arguments()[1:]:
+            if a in ("-h", "--help"):
+                line.print_literal(__doc__.split("\n", 1)[0] + "\n")
+                return 0
+            if a.startswith("-") and a != "-":
+                line.printerr_literal(_("lumen-notes: unknown option %s") % a + "\n")
+                return 2
+            files.append(line.create_file_for_arg(a).get_path() or a)
+        if not files:
+            self.window()
+        for f in files:
+            self.show_file(f)
+        return 0
+
+
+def main():
+    GLib.set_prgname("lumen-notes")
+    GLib.set_application_name(_("Notes"))
+    return Notes().run(sys.argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

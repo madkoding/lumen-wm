@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Notes
+Name[es]=Notas
+GenericName=Markdown Reader and Editor
+GenericName[es]=Lector y editor de Markdown
+Comment=Read and write Markdown files
+Comment[es]=Lee y escribe archivos Markdown
+Exec=lumen-notes %F
+Icon=text-x-generic
+Terminal=false
+StartupNotify=true
+StartupWMClass=lumen-notes
+Categories=Utility;TextEditor;GTK;
+MimeType=text/markdown;text/x-markdown;
+Keywords=markdown;notes;md;reader;
+Keywords[es]=markdown;notas;md;lector;

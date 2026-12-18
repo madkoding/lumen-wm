@@ -10,6 +10,6 @@ Terminal=false
 StartupNotify=true
 StartupWMClass=lumen-edit
 Categories=Utility;TextEditor;GTK;
-MimeType=text/plain;text/markdown;text/x-python;text/x-csrc;text/x-shellscript;application/json;application/xml;application/x-shellscript;
+MimeType=text/plain;text/x-python;text/x-csrc;text/x-shellscript;application/json;application/xml;application/x-shellscript;
 Keywords=text;editor;write;
 Keywords[es]=texto;editor;escribir;

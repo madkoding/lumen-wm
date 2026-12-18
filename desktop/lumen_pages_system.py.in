@@ -308,7 +308,8 @@ def startup(app, page):
 
 KINDS = [(_("Web browser"), ["x-scheme-handler/http", "x-scheme-handler/https", "text/html"]),
          (_("Mail"), ["x-scheme-handler/mailto"]), (_("File manager"), ["inode/directory"]),
-         (_("Text editor"), ["text/plain"]), (_("Pictures"), ["image/png", "image/jpeg", "image/webp", "image/gif"]),
+         (_("Text editor"), ["text/plain"]), (_("Markdown notes"), ["text/markdown", "text/x-markdown"]),
+         (_("Pictures"), ["image/png", "image/jpeg", "image/webp", "image/gif"]),
          (_("Videos"), ["video/mp4", "video/x-matroska", "video/webm"]),
          (_("Music"), ["audio/mpeg", "audio/flac", "audio/ogg"]), (_("PDF"), ["application/pdf"])]
 
