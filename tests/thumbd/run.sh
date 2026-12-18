@@ -31,7 +31,8 @@ def call(m, args, t):
     return bus.call_sync(N, P, N, m, args, GLib.VariantType(t), 0, 5000, None).unpack()
 res = []
 schemes, mimes = call("GetSupported", None, "(asas)")
-res.append(("supports file: and image/png", "file" in schemes and "image/png" in mimes))
+res.append(("supports file: and image/png, as a pair", ("file", "image/png") in zip(schemes, mimes)))
+res.append(("a scheme for each type", len(schemes) == len(mimes) > 1))
 u1 = Gio.File.new_for_path(work + "/pic.png").get_uri()
 u2 = Gio.File.new_for_path(work + "/a.xyz").get_uri()
 h = call("Queue", GLib.Variant("(asasssu)", ([u1, u2], ["image/png", "application/x-xyz"], "large", "default", 0)), "(u)")[0]
