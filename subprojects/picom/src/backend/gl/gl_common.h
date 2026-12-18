@@ -86,6 +86,8 @@ struct gl_data {
 	struct backend_base base;
 	// If we are using proprietary NVIDIA driver
 	bool is_nvidia;
+	/// Sample windows 8x even when they aren't deformed (Lumen)
+	bool supersample_windows;
 	// If ARB_robustness extension is present
 	bool has_robustness;
 	// If EXT_EGL_image_storage extension is present

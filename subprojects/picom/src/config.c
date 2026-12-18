@@ -666,6 +666,7 @@ bool parse_config(options_t *opt, const char *config_file) {
 	    .wobbly_curtain = true,
 	    .smooth_move = false,
 	    .smooth_move_time = 0.015,
+	    .supersample_windows = false,
 	    .frame_pacing = true,
 
 	    .shadow_red = 0.0,

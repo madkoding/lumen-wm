@@ -195,14 +195,14 @@ const char blit_shader_glsl[] = GLSL(330,
 
 	in float shade;
 	layout(location = UNIFORM_EDGE_AA_LOC)
-	uniform bool edge_aa;
+	uniform int edge_aa;
 	void main() {
 		vec4 c = window_shader() * mask_factor();
 		// A deformed window's outer edge runs across pixels at any angle: cover
 		// each by how far inside the window it is, in pixels of the screen (fwidth:
 		// texels a pixel, however the cloth stretches it), so the edge comes out
 		// smooth instead of in steps (Lumen).
-		if (edge_aa) {
+		if ((edge_aa & 2) != 0) {
 			vec2 texels = max(fwidth(texcoord), vec2(1e-4));
 			vec2 inside = min(texcoord, effective_size - texcoord) / texels;
 			c *= clamp(min(inside.x, inside.y), 0.0, 1.0);
@@ -223,19 +223,21 @@ const char blit_shader_default[] = GLSL(330,
 	in vec2 texcoord;
 	uniform sampler2D tex;
 	layout(location = UNIFORM_EDGE_AA_LOC)
-	uniform bool edge_aa;
+	uniform int edge_aa;
 	vec4 default_post_processing(vec4 c);
 	// 8x supersampling (Lumen): where the window is deformed, a screen pixel no
 	// longer covers one of its pixels but a stretched, squeezed or slanted patch of
 	// them; one sample of it draws the text in steps and makes it shimmer as the
 	// cloth moves. Eight samples spread over the pixel's footprint, at the
-	// positions of 8x MSAA (in sixteenths of a pixel), are averaged.
+	// positions of 8x MSAA (in sixteenths of a pixel), are averaged. With
+	// supersample-windows, windows that aren't deformed too: then the samples
+	// blend each pixel a little with its neighbours, a softer look.
 	const vec2 ssaa8[8] = vec2[](vec2(1, -3), vec2(-1, 3), vec2(5, 1), vec2(-3, -5),
 	                             vec2(-5, 5), vec2(-7, -1), vec2(3, 7), vec2(7, -7));
 	vec4 window_shader() {
 		vec2 texsize = textureSize(tex, 0);
 		vec4 c;
-		if (edge_aa) {
+		if ((edge_aa & 1) != 0) {
 			vec2 dx = dFdx(texcoord), dy = dFdy(texcoord);
 			c = vec4(0.0);
 			for (int i = 0; i < 8; i++) {

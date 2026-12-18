@@ -822,7 +822,9 @@ gl_lower_blit_args(struct gl_data *gd, ivec2 origin, const struct backend_blit_a
 	    gd->samplers[GL_SAMPLER_REPEAT] : gd->samplers[GL_SAMPLER_REPEAT_SCALE];
 	// clang-format on
 	bool deformed = args->wobble != NULL || args->dust != NULL;
-	if (deformed) {
+	// 1: sample 8x, 2: smooth the outer edge (see the blit shaders)
+	int smooth = deformed ? 3 : (gd->supersample_windows && args->window_content ? 1 : 0);
+	if (smooth) {
 		// Bent or blown apart, the window's pixels no longer fall on the screen's:
 		// nearest sampling draws its text in steps. Linear, and clamped to its
 		// edge, as repeating would blend in the opposite side (Lumen).
@@ -848,7 +850,7 @@ gl_lower_blit_args(struct gl_data *gd, ivec2 origin, const struct backend_blit_a
 	    [UNIFORM_MASK_OFFSET_LOC]    = {.type = GL_FLOAT_VEC2, .f2 = {0.0F, 0.0F}},
 	    [UNIFORM_MASK_INVERTED_LOC]  = {.type = GL_INT, .i = 0},
 	    [UNIFORM_MASK_CORNER_RADIUS_LOC] = {.type = GL_FLOAT, .f = 0.0F},
-	    [UNIFORM_EDGE_AA_LOC]        = {.type = GL_INT, .i = deformed},
+	    [UNIFORM_EDGE_AA_LOC]        = {.type = GL_INT, .i = smooth},
 	};
 	// clang-format on
 
@@ -1220,6 +1222,7 @@ bool gl_init(struct gl_data *gd, session_t *ps) {
 	glUseProgram(0);
 
 	gd->dithered_present = ps->o.dithered_present;
+	gd->supersample_windows = ps->o.supersample_windows;
 	gd->copy_area_prog.prog = gl_create_program_from_strv(
 	    (const char *[]){vertex_shader, NULL}, (const char *[]){copy_area_frag, NULL});
 	if (!gd->copy_area_prog.prog) {
