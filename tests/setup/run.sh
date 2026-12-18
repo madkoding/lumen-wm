@@ -20,15 +20,18 @@ mkdir -p "$HOME"
 Xvfb $DISPLAY -screen 0 1280x800x24 -nolisten tcp >"$WORK/xvfb.log" 2>&1 & xvfb=$!
 for i in $(seq 50); do xprop -root >/dev/null 2>&1 && break; read -rt 0.1 <> <(:); done
 lumen-wm --sm-disable >"$WORK/wm.log" 2>&1 & wm=$!
-height=800
+# the screen's own height: some Xvfb builds (Arch's) do not take -screen's size
+screen=$(xwininfo -root 2>/dev/null | awk '/Height:/{print $2}')
+screen=${screen:-800}
+height=$screen
 # 20 s at most: a first start may build fontconfig's cache
 for i in $(seq 200); do
     height=$(xprop -root _NET_WORKAREA 2>/dev/null | awk -F'[=,]' '{print $5 + 0}')
-    [ "${height:-800}" -gt 0 ] && [ "${height:-800}" -lt 800 ] && break
+    [ "${height:-$screen}" -gt 0 ] && [ "${height:-$screen}" -lt "$screen" ] && break
     read -rt 0.1 <> <(:)
 done
-if [ "${height:-800}" -gt 0 ] && [ "${height:-800}" -lt 800 ]; then
-    echo "ok - Lumen starts with it and the shelf keeps $((800 - height)) px"
+if [ "${height:-$screen}" -gt 0 ] && [ "${height:-$screen}" -lt "$screen" ]; then
+    echo "ok - Lumen starts with it and the shelf keeps $((screen - height)) px"
 else
     echo "not ok - no room kept for the shelf (work area: $(xprop -root _NET_WORKAREA 2>&1))"
     echo "# lumen-wm:"; sed 's/^/#   /' "$WORK/wm.log"

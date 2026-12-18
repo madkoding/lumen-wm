@@ -8,7 +8,7 @@ pkgdesc='A light, fast window manager with a floating shelf and colour themes (a
 arch=(x86_64 aarch64)
 url='https://github.com/madkoding/lumen-wm'
 license=(GPL-2.0-or-later)
-depends=(glib2 libxml2 pango cairo libx11 libxext libxrandr libxinerama libxcursor libxau libxkbcommon imlib2
+depends=(startup-notification glib2 libxml2 pango cairo libx11 libxext libxrandr libxinerama libxcursor libxau libxkbcommon imlib2
          librsvg libsm libice libxtst
          # lumen-compositor
          libev libconfig libepoxy pcre2 dbus libdrm pixman libxcb xcb-util xcb-util-image xcb-util-renderutil
@@ -40,7 +40,7 @@ pkgver() {
 }
 
 build() {
-  arch-meson lumen-wm build -Dwayland=disabled
+  arch-meson lumen-wm build -Dwayland=disabled -Dxwayland=disabled
   meson compile -C build
 }
 

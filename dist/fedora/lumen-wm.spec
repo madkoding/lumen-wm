@@ -18,6 +18,7 @@ BuildRequires:  pkgconfig(glib-2.0) pkgconfig(gio-2.0) pkgconfig(libxml-2.0) pkg
 BuildRequires:  pkgconfig(pangocairo) pkgconfig(cairo) pkgconfig(cairo-xlib) pkgconfig(x11) pkgconfig(xext)
 BuildRequires:  pkgconfig(xrandr) pkgconfig(xinerama) pkgconfig(xcursor) pkgconfig(xau) pkgconfig(xkbcommon)
 BuildRequires:  pkgconfig(imlib2) pkgconfig(librsvg-2.0) pkgconfig(sm) pkgconfig(ice) pkgconfig(xtst)
+BuildRequires:  pkgconfig(libstartup-notification-1.0)
 # lumen-compositor
 BuildRequires:  pkgconfig(libconfig) pkgconfig(epoxy) pkgconfig(libpcre2-8) pkgconfig(dbus-1) pkgconfig(libdrm)
 BuildRequires:  pkgconfig(pixman-1) pkgconfig(x11-xcb) pkgconfig(xcb) pkgconfig(xcb-composite)
@@ -44,7 +45,8 @@ notifications, a start menu, one settings window, a file manager, a terminal and
 %autosetup
 
 %build
-%meson -Dwayland=%{?with_wayland:enabled}%{!?with_wayland:disabled}
+%meson -Dwayland=%{?with_wayland:enabled}%{!?with_wayland:disabled} \
+       -Dxwayland=%{?with_wayland:enabled}%{!?with_wayland:disabled}
 %meson_build
 
 %check
@@ -75,3 +77,7 @@ notifications, a start menu, one settings window, a file manager, a terminal and
 %{_docdir}/%{name}/
 %{_unitdir}/*.service
 %config(noreplace) %{_sysconfdir}/xdg/*
+
+%changelog
+* Fri Dec 18 2026 Lumen <lumen-wm@users.noreply.github.com> - 3.7-1
+- Lumen from git
