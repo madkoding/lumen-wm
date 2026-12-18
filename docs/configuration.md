@@ -288,7 +288,13 @@ start it for a notification sent before `lumen-notify` runs: copy the
 not disturb", when only critical ones show. The list keeps the last 50 until you log out; volume and brightness ones
 are not kept. HTML from web apps is shown as text, with a
 thumbnail for a picture that is a local file or comes inside the
-message; nothing is downloaded, and video and sound are only named.
+message; video and sound are only named, and a picture on the web is not downloaded.
+
+A link in a notification shows as what it leads to, as chats show it: the page's picture, site, title and description
+(its Open Graph, or else its title), in place of the link itself. A click on it opens the link. Only the first link of
+each notification is read, over http or https, and only from hosts on the internet: a link to this machine or its
+network is left as it is (`LUMEN_LINK_ALLOW="host …"` in lumen-notify's environment names hosts that are read anyway).
+Reading a link tells its site that someone opened it, as a chat's preview does.
 
 ### Files
 

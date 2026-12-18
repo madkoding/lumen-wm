@@ -17,7 +17,7 @@ A fork of <a href="http://openbox.org">Openbox</a>: same speed, themes and <code
 | ![The start menu](docs/screenshots/start-menu.jpg) | ![Dragging a window to the top of the screen shows the snap layouts and the zone it will take](docs/screenshots/snap.jpg) |
 | **Start menu.** Search apps and settings, browse by category, pinned and most used. The Super key opens it. | **Snap layouts.** Drag a window to the top of a monitor and drop it in a half, a third or a quarter. Works on any monitor size. |
 | ![The pointer on the terminal's tile shows its two windows, one of them minimised](docs/screenshots/previews.jpg) | ![Three notification cards rising from the shelf](docs/screenshots/notifications.jpg) |
-| **Window previews.** The pointer on a tile shows its windows, the minimised ones too. Click to bring one back. | **Notifications.** Cards in your theme's colours that rise from the shelf, with images and HTML parsed. The bell keeps what is pending. |
+| **Window previews.** The pointer on a tile shows its windows, the minimised ones too. Click to bring one back. | **Notifications.** Cards in your theme's colours that rise from the shelf, with images and HTML parsed, and links shown as their page's preview. The bell keeps what is pending. |
 | ![Maximised editor: round corners and a gap all around, above the shelf](docs/screenshots/maximized.jpg) | ![The wifi, volume and power menus](docs/screenshots/menus.jpg) |
 | **Round corners, always.** Windows keep them when maximised, with a gap that leaves the shelf free. | **Shelf menus.** Wifi, volume, power and battery, plus music and weather islands that hide when they have nothing to show. |
 

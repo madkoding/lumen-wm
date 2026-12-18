@@ -6,6 +6,8 @@ from html import escape
 from html.parser import HTMLParser
 from urllib.parse import unquote, urlparse
 
+from lumen_link import bare
+
 KEPT = {"b": "b", "strong": "b", "i": "i", "em": "i", "u": "u"}
 BLOCKS = {"br", "p", "div", "li", "tr", "ul", "ol", "table", "blockquote", "pre", "hr", "h1", "h2", "h3", "h4", "h5",
           "h6"}
@@ -34,6 +36,7 @@ class _Reader(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.out, self.open, self.images, self.hidden = [], [], [], []
         self.link = None                                # where its text began, and where it leads
+        self.links = []                                 # the web links, in order
 
     def handle_starttag(self, tag, attrs):
         if tag not in TAGS:
@@ -49,6 +52,8 @@ class _Reader(HTMLParser):
             self.out.append("\n")
         elif tag == "a":
             self.link = len(self.out), a.get("href", "")
+            if urlparse(a.get("href", "")).scheme in ("http", "https"):
+                self.links.append(a["href"])
         elif tag == "img":
             url = urlparse(a.get("src", ""))
             path = unquote(url.path)
@@ -87,6 +92,8 @@ class _Reader(HTMLParser):
             # a web app's first line says where it is from, which its name already does
             if not "".join(self.out[:start]).strip() and text == urlparse(href).netloc:
                 del self.out[start:]
+                if self.links and self.links[-1] == href:
+                    self.links.pop()
             self.link = None
         elif tag in BLOCKS:
             self.out.append("\n")
@@ -94,15 +101,26 @@ class _Reader(HTMLParser):
     def handle_data(self, data):
         if not self.hidden:
             self.out.append(escape(data, False))
+            self.links += [u for u in bare(data) if u not in self.links]
 
     def handle_comment(self, data):
         pass
 
 
-def clean(text):
-    """The text as Pango markup, and the pictures it carried: paths or bytes."""
+def _read(text):
     reader = _Reader()
     reader.feed(text)
     reader.close()
+    return reader
+
+
+def links(text):
+    """The web links of a body, in order: those of its anchors and those written out."""
+    return _read(text).links
+
+
+def clean(text):
+    """The text as Pango markup, and the pictures it carried: paths or bytes."""
+    reader = _read(text)
     out = "".join(reader.out) + "".join("</%s>" % t for t in reversed(reader.open))
     return re.sub(r"[ \t]*\n\s*", "\n", out).strip(), reader.images

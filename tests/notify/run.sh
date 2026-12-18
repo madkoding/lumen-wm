@@ -36,6 +36,8 @@ export HOME=$WORK/home PATH=$PREFIX/bin:$PATH
 export XDG_CONFIG_HOME=$HOME/.config XDG_DATA_HOME=$HOME/.local/share \
        XDG_STATE_HOME=$HOME/.local/state XDG_CACHE_HOME=$HOME/.cache
 mkdir -p "$XDG_CONFIG_HOME/lumen" "$XDG_STATE_HOME"
+# the pages of the links are served here, on this machine: let them be read
+export LUMEN_LINK_ALLOW=127.0.0.1
 cat >"$XDG_CONFIG_HOME/lumen/rc.xml" <<'EOC'
 <?xml version="1.0"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
@@ -411,6 +413,43 @@ cp "$WORK/pic.png" "$WORK/gone.png"
 send Photo "text <img src=\"file://$WORK/gone.png\">" 200 >/dev/null; sleep 0.6; rm "$WORK/gone.png"
 click_icon; until_ open_; sleep 0.5
 [ "$(pgeo HEIGHT)" -ge $((plain + 80)) ]; ok $? "the list shows it too"
+click_icon; until_ shut_
+
+# a link shows what it leads to
+python3 "$ROOT/tests/notify/link_test.py" "$PREFIX/share/lumen-wm" >"$WORK/links" 2>&1
+r=$?; [ $r = 0 ] || cat "$WORK/links"; ok $r "links are found and their pages read"
+mkdir "$WORK/site"
+cp "$WORK/pic.png" "$WORK/site/pic.png"
+cat >"$WORK/site/page.html" <<'EOC'
+<html><head><title>Plain</title>
+<meta property="og:site_name" content="Probe News"><meta property="og:title" content="A story">
+<meta property="og:description" content="What it says of itself."><meta property="og:image" content="/pic.png">
+</head><body>text</body></html>
+EOC
+python3 -c 'import http.server, functools, sys
+h = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1])
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), h)
+print(s.server_port, flush=True)
+s.serve_forever()' "$WORK/site" >"$WORK/port" 2>/dev/null &
+until_ test -s "$WORK/port"
+site=http://127.0.0.1:$(head -1 "$WORK/port")
+fresh
+x=$(send Plainlink "look" 0); until_ shown Plainlink; sleep 0.3; low=$(geo Plainlink HEIGHT); shut "$x" Plainlink
+x=$(send Deadlink "look $site/none.html" 0); until_ shown Deadlink; sleep 1.5
+[ "$(geo Deadlink HEIGHT)" -le $((low + 30)) ]; ok $? "a link that leads nowhere stays a link"
+shut "$x" Deadlink
+x=$(send Link "look $site/page.html" 0); until_ shown Link
+until_ test "$(geo Link HEIGHT)" -ge $((low + 150)); echo "# heights: $low without the link, $(geo Link HEIGHT) with it"
+ok $? "a link shows its page's picture, title and description"
+[ "$(geo Link WIDTH)" = 404 ]; ok $? "in the card's width"
+shut "$x" Link
+fresh
+send Words "look" 200 >/dev/null; sleep 0.6
+click_icon; until_ open_; sleep 0.5; plain=$(pgeo HEIGHT); click_icon; until_ shut_
+fresh
+send Shared "look $site/page.html" 200 >/dev/null; sleep 1.5
+click_icon; until_ open_; sleep 0.5
+[ "$(pgeo HEIGHT)" -ge $((plain + 150)) ]; ok $? "the list shows it too"
 click_icon; until_ shut_
 
 ! grep -E 'Traceback|Error|Warning|theme:' "$WORK/log"; ok $? "with nothing to complain about"
