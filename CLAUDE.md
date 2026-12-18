@@ -39,7 +39,7 @@
 - The pictures of the README: `tools/readme-shots.sh $PREFIX` (a made-up desktop on Xvfb; `ONLY="hero snap"` shoots some).
 - Snap layouts and the gap around maximised windows (`openbox/snap.c`): `tests/snap/run.sh $PREFIX` (the zones alone:
   `meson test -C build`).
-- Notifications (`desktop/lumen-notify.py.in`): `tests/notify/run.sh $PREFIX` (its position over the shelf needs picom; HTML in them: `markup_test.py`).
+- Notifications (`desktop/lumen-notify.py.in`): `tests/notify/run.sh $PREFIX` (its position over the shelf needs picom; HTML in them: `markup_test.py`; links and their pages, `desktop/lumen_link.py.in`: `link_test.py`).
 - The compositor's partial repaints (`use-damage`) under the curtain wobble and the dust:
   `tests/compositor/damage.sh $PREFIX` (Xvfb with Mesa's GLX; `KEEP=dir` keeps the screenshots).
 - Beyond Debian: `tools/install-deps [build] [desktop] [tests]` installs the packages on Debian/Ubuntu, Fedora,

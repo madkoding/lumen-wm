@@ -3,8 +3,9 @@
 
 Serves org.freedesktop.Notifications. Needs Python's GObject introspection and
 GTK 3, and X11; xprop and xdotool to go to a program's window. --dnd switches "do not disturb", when only critical ones show,
-and prints how it was left."""
-import gettext, json, os, re, shutil, subprocess, sys, warnings
+and prints how it was left. A link in a body shows as what it leads to, as
+chats show it (lumen_link)."""
+import gettext, json, os, re, shutil, subprocess, sys, threading, warnings
 from urllib.parse import unquote, urlparse
 
 import cairo
@@ -15,7 +16,8 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 sys.path.insert(0, "@pkgdatadir@")
-from lumen_markup import clean
+import lumen_link
+from lumen_markup import clean, links
 from lumen_theme import theme
 from lumen_tray import TrayItem
 
@@ -35,6 +37,8 @@ SYNC = ("x-canonical-private-synchronous", "x-dunst-stack-tag")
 EXPIRED, DISMISSED, CLOSED = 1, 2, 3
 KEPT, LIST = 50, 420     # notifications remembered; the list's height before it scrolls
 FOLLOW = 400        # ms a program has to bring up its own window after a click
+PAGES = 100         # links whose previews are remembered
+PENDING = object()  # a link being read
 
 IFACE = """<node><interface name="org.freedesktop.Notifications">
 <method name="Notify">
@@ -67,6 +71,9 @@ window.notify { background: transparent; }
 .notify .title { font-weight: bold; }
 .notify .card.critical { border: 2px solid %(accent)s; }
 .notify progressbar { margin-top: 6px; }
+.notify .link { background: alpha(%(fg)s,.07); border-radius: 10px; padding: 8px 10px; margin-top: 4px; }
+.notify .link:hover { background: alpha(%(fg)s,.12); }
+.notify .link image { margin-bottom: 4px; }
 .notify .action { background: alpha(%(fg)s,.07); padding: 5px 8px; margin-top: 6px; }
 .notify .action:hover { background: %(accent)s; }
 .notify .action:hover label { color: %(on)s; }
@@ -114,6 +121,44 @@ def thumbnail(images):
                                  GdkPixbuf.InterpType.BILINEAR)
     except GLib.Error:
         return None
+
+
+def link_preview(page, opened):
+    """What a link leads to, as a box: its picture, its site, its title and what
+    it says of itself. A click on it opens the link and calls opened()."""
+    column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    column.get_style_context().add_class("link")
+    if page.get("pixbuf"):
+        column.pack_start(Gtk.Image(pixbuf=page["pixbuf"], halign=Gtk.Align.CENTER), False, False, 0)
+    for css, text, lines in (("dim", page["site"], 1), ("summary", page["title"], 2),
+                             ("dim", page["description"], 3)):
+        if text:
+            w = label(css, lines)
+            w.set_text(text)
+            w.show()
+            column.pack_start(w, False, False, 0)
+    click = Gtk.EventBox(tooltip_text=page["url"])
+    click.add(column)
+
+    def release(__, event):
+        if event.button != 1:
+            return False
+        try:
+            Gio.AppInfo.launch_default_for_uri(page["url"], None)
+        except GLib.Error:
+            return False
+        opened()
+        return True         # not a click on the card too
+    click.connect("button-release-event", release)
+    click.connect("realize", lambda w: w.get_window().set_cursor(Gdk.Cursor.new_from_name(w.get_display(),
+                                                                                           "pointer")))
+    click.show_all()
+    return click
+
+
+def first_link(body):
+    found = links(body)
+    return found[0] if found else None
 
 
 def label(css, lines):
@@ -317,6 +362,9 @@ class Card(Gtk.Window):
         column.pack_start(self.body, False, False, 0)
         self.preview = Gtk.Image(no_show_all=True)
         box.pack_start(self.preview, False, False, 0)
+        self.link = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, no_show_all=True)      # what a link leads to
+        box.pack_start(self.link, False, False, 0)
+        self.url, self.markup = None, ""
         self.level = Gtk.ProgressBar(no_show_all=True)      # volume, brightness
         box.pack_start(self.level, False, False, 0)
         self.bar = Gtk.ProgressBar(no_show_all=True)        # the time left
@@ -331,9 +379,9 @@ class Card(Gtk.Window):
         for w, text in ((self.app, n["app"]), (self.summary, n["summary"])):
             w.set_text(one_paragraph(text))
             w.set_visible(bool(text))
-        body, images = clean(n["body"])
-        self.body.set_markup(one_paragraph(body))
-        self.body.set_visible(bool(body))
+        self.markup, images = clean(n["body"])
+        self.url = first_link(n["body"])
+        self.show_link()
         preview = thumbnail(images)
         self.preview.set_from_pixbuf(preview)
         self.preview.set_visible(preview is not None)
@@ -358,6 +406,18 @@ class Card(Gtk.Window):
         self.bar.set_visible(self.timeout > 0 and not self.level.get_visible())
         if self.get_visible() and not self.hovered:
             self.resume()
+
+    def show_link(self):
+        """The body, and what its link leads to once that is known: then the link itself goes."""
+        page = self.server.page(self.url)
+        body = lumen_link.without(self.markup, page["url"]) if page else self.markup
+        self.body.set_markup(one_paragraph(body))
+        self.body.set_visible(bool(body))
+        for child in self.link.get_children():
+            child.destroy()
+        if page:
+            self.link.pack_start(link_preview(page, lambda: self.server.close(self.nid, DISMISSED)), False, False, 0)
+        self.link.set_visible(page is not None)
 
     def set_actions(self, actions):
         """actions is key, text, key, text...; "default" is a click on the card, not a button."""
@@ -523,12 +583,18 @@ class Center(Gtk.Window):
         summary.set_text(one_paragraph(n["summary"]))
         body = label("body", 3)
         text_, __ = clean(n["body"])
+        page = self.server.page(n["url"])
+        if page:
+            text_ = lumen_link.without(text_, page["url"])
         body.set_markup(one_paragraph(text_))
         for w, text in ((head, True), (summary, n["summary"]), (body, text_)):
             w.set_visible(bool(text))
             column.pack_start(w, False, False, 0)
         if n["preview"]:
             column.pack_start(Gtk.Image(pixbuf=n["preview"], halign=Gtk.Align.START), False, False, 0)
+        if page:
+            column.pack_start(link_preview(page, lambda: (self.shut(), self.server.close(nid, DISMISSED))),
+                              False, False, 0)
         row.pack_start(column, True, True, 0)
         x = Gtk.Button(tooltip_text=_("Close"), valign=Gtk.Align.START)
         x.add(Gtk.Image.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU))
@@ -601,6 +667,7 @@ class Server:
     def __init__(self, bus):
         self.bus, self.cards, self.last = bus, {}, 0
         self.history, self.center = {}, None      # what is pending, oldest first
+        self.pages = {}                           # link: what it leads to, PENDING, or None
         self.css = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css, 900)
         node = Gio.DBusNodeInfo.new_for_xml(IFACE)
@@ -643,6 +710,7 @@ class Server:
             self.history.pop(nid, None)
             self.history[nid] = {"app": app, "summary": summary, "body": body, "image": picture(icon, hints),
                                  "preview": thumbnail(clean(body)[1]),     # now: the sender may remove the file
+                                 "url": first_link(body),
                                  "time": GLib.DateTime.new_now_local().format("%H:%M"), "target": target}
             while len(self.history) > KEPT:
                 old = next(iter(self.history))
@@ -663,6 +731,43 @@ class Server:
                      "target": target})
         self.restack()
         return nid
+
+    # ---- links
+
+    def page(self, url):
+        """What url leads to, if known; else None, and it is looked up."""
+        if not url:
+            return None
+        if url not in self.pages:
+            self.pages[url] = PENDING
+            while len(self.pages) > PAGES:
+                self.pages.pop(next(iter(self.pages)))
+            threading.Thread(target=self.read, args=(url,), daemon=True).start()
+        found = self.pages[url]
+        return None if found is PENDING else found
+
+    def read(self, url):
+        try:
+            page = lumen_link.preview(url)
+        except Exception:       # a page nobody foresaw: the link stays as it is
+            page = None
+        GLib.idle_add(self.arrived, url, page)
+
+    def arrived(self, url, page):
+        if page:
+            page["pixbuf"] = thumbnail([page["picture"]]) if page.get("picture") else None
+        if url in self.pages:
+            self.pages[url] = page
+        if not page:
+            return False
+        shown = [c for c in self.cards.values() if c.url == url]
+        for card in shown:
+            card.show_link()
+        if shown:
+            self.restack()
+        if self.center and self.center.get_visible() and any(n["url"] == url for n in self.history.values()):
+            self.center.fill()
+        return False
 
     def style(self):
         """The theme and the taskbar's opacity of this moment."""
