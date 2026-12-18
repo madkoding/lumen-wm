@@ -589,14 +589,14 @@ foreach m : ['lumen_theme', 'lumen_tray', 'lumen_markup', 'lumen_config', 'lumen
              'lumen_files_search', 'lumen_files_dbus',
              'lumen_files_icons', 'lumen_files_dust',
              'lumen_files_apps', 'lumen_files_install', 'lumen_store', 'lumen_procs', 'lumen_textio',
-             'lumen_distro', 'lumen_link']
+             'lumen_distro', 'lumen_link', 'lumen_md']
   configure_file(input: 'desktop' / m + '.py.in', output: m + '.py',
                  configuration: tools, install_dir: pkgdatadir)
 endforeach
 install_data('data/lumen-settings.desktop',
              install_dir: get_option('datadir') / 'applications')
 foreach t : ['lumen-start', 'lumen-wallpaper', 'lumen-notify', 'lumen-settings', 'lumen-setup', 'lumen-files', 'lumen-settingsd', 'lumen-terminal',
-          'lumen-power', 'lumen-shot', 'lumen-tasks', 'lumen-edit', 'lumen-thumbd']
+          'lumen-power', 'lumen-shot', 'lumen-tasks', 'lumen-edit', 'lumen-notes', 'lumen-thumbd']
   configure_file(input: 'desktop' / t + '.py.in', output: t,
                  configuration: tools, install_dir: bindir,
                  install_mode: 'rwxr-xr-x')
@@ -604,7 +604,7 @@ endforeach
 install_data('desktop/examples/autostart', 'desktop/examples/picom.conf',
              install_dir: pkgdatadir / 'setup')
 install_data('data/lumen-files.desktop', 'data/lumen-terminal.desktop', 'data/lumen-tasks.desktop',
-             'data/lumen-shot.desktop', 'data/lumen-edit.desktop',
+             'data/lumen-shot.desktop', 'data/lumen-edit.desktop', 'data/lumen-notes.desktop',
              install_dir: get_option('datadir') / 'applications')
 configure_file(input: 'data/org.freedesktop.thumbnails.Thumbnailer1.service.in',
                output: 'org.freedesktop.thumbnails.Thumbnailer1.service',

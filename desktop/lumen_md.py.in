@@ -1,0 +1,393 @@
+"""Markdown as lumen-notes sees it: the blocks and spans of a text, by offset, and the toolbar's edits. No GTK.
+
+analyze(text) gives Spans over the text as it is: what a piece is (a heading, bold, a link...) and which characters
+are Markdown's own signs ("mark" spans), with what the reader shows in their place, if anything. render() makes the
+reader's text from them. The edits take a text and a selection and give the new text and selection."""
+import bisect, json, re
+
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)$")
+HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+|$)")
+CLOSING = re.compile(r"[ \t]+#+[ \t]*$")
+SETEXT = re.compile(r" {0,3}(=+|-+)[ \t]*$")
+RULE = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+QUOTE = re.compile(r" {0,3}> ?")
+ITEM = re.compile(r"([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)")
+TASK = re.compile(r"\[([ xX])\][ \t]+")
+DELIMITER = re.compile(r"[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
+BULLETS = ("• ", "◦ ", "▪ ")
+OBJECT = "\ufffc"           # where the reader puts a picture, a table or a separator
+
+CODE = re.compile(r"(`+)(.+?)(?<!`)\1(?!`)")
+IMAGE = re.compile(r"!\[([^\]\n]*)\]\(([^)\s]+)(?:[ \t]+\"[^\"\n]*\")?\)")
+LINK = re.compile(r"\[([^\]\n]+)\]\(([^)\s]+)(?:[ \t]+\"[^\"\n]*\")?\)")
+AUTOLINK = re.compile(r"<((?:https?|mailto):[^\s<>]+)>")
+BARE = re.compile(r"(?<![\w(<\[])https?://[^\s<>\"'`]+[^\s<>\"'`.,;:!?)\]}]")
+EMPHASIS = (("bold", re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1")),
+            ("strike", re.compile(r"(~~)(?=\S)(.+?)(?<=\S)\1")),
+            ("italic", re.compile(r"(\*)(?=[^\s*])(.+?)(?<=[^\s*])\*|(?<![\w_])(_)(?=\S)(.+?)(?<=\S)_(?![\w_])")))
+ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
+GONE = "\0"                 # a character already taken, in the working copy of a line
+
+
+class Span:
+    """start and end are offsets in the text; data is a url, a depth, a table's rows or a task's state; replace is
+    what the reader shows for a mark (None: nothing); hide says if a mark hides away from the cursor's line."""
+    __slots__ = ("start", "end", "kind", "data", "replace", "hide", "origin")
+
+    def __init__(self, start, end, kind, data=None, replace=None, hide=True):
+        self.start, self.end, self.kind, self.data, self.replace, self.hide = start, end, kind, data, replace, hide
+        self.origin = start
+
+    def __repr__(self):
+        return "Span(%d, %d, %r, %r, %r)" % (self.start, self.end, self.kind, self.data, self.replace)
+
+    def __eq__(self, other):
+        return (self.start, self.end, self.kind, self.data, self.replace) == \
+            (other.start, other.end, other.kind, other.data, other.replace)
+
+
+def _lines(text):
+    """(start offset, line without its newline, whether a newline follows) of each line."""
+    at = 0
+    for line in text.split("\n"):
+        yield at, line
+        at += len(line) + 1
+
+
+def inline(text, base=0, out=None):
+    """The spans of a run of inline text starting at offset base."""
+    out = [] if out is None else out
+    work = list(text)
+
+    def take(a, b):
+        for i in range(a, b):
+            work[i] = GONE
+
+    def mark(a, b, replace=None, hide=True):
+        out.append(Span(base + a, base + b, "mark", replace=replace, hide=hide))
+
+    for m in ESCAPE.finditer(text):
+        mark(m.start(), m.start() + 1)
+        take(m.start(), m.end())
+    for m in CODE.finditer("".join(work)):
+        if GONE in m.group(0):
+            continue
+        n = len(m.group(1))
+        mark(m.start(), m.start() + n)
+        mark(m.end() - n, m.end())
+        out.append(Span(base + m.start() + n, base + m.end() - n, "code"))
+        take(m.start(), m.end())
+    for m in IMAGE.finditer("".join(work)):
+        out.append(Span(base + m.start(), base + m.end(), "image", m.group(2), m.group(1)))
+        take(m.start(), m.end())
+    for m in LINK.finditer("".join(work)):
+        mark(m.start(), m.start() + 1)
+        mark(m.end(1), m.end())
+        out.append(Span(base + m.start(1), base + m.end(1), "link", m.group(2)))
+        take(m.start(), m.start() + 1)
+        take(m.end(1), m.end())
+    for m in AUTOLINK.finditer("".join(work)):
+        mark(m.start(), m.start() + 1)
+        mark(m.end() - 1, m.end())
+        out.append(Span(base + m.start(1), base + m.end(1), "link", m.group(1)))
+        take(m.start(), m.end())
+    for m in BARE.finditer("".join(work)):
+        out.append(Span(base + m.start(), base + m.end(), "link", m.group(0)))
+        take(m.start(), m.end())
+    for kind, pattern in EMPHASIS:
+        for m in pattern.finditer("".join(work)):
+            sign = m.group(1) or m.group(3)
+            body = 2 if m.group(1) else 4
+            if GONE in sign:
+                continue
+            n = len(sign)
+            mark(m.start(), m.start() + n)
+            mark(m.end() - n, m.end())
+            out.append(Span(base + m.start(body), base + m.end(body), kind))
+            take(m.start(), m.start() + n)
+            take(m.end() - n, m.end())
+    return out
+
+
+def plain(text):
+    """The text with its inline signs taken away: a table's cell, a picture's alt."""
+    spans = inline(text)
+    rendered, __ = render(text, spans)
+    return rendered
+
+
+def _cells(line):
+    line = line.strip()
+    if line.startswith("|"):
+        line = line[1:]
+    if line.endswith("|") and not line.endswith("\\|"):
+        line = line[:-1]
+    return [plain(c.strip()) for c in re.split(r"(?<!\\)\|", line)]
+
+
+def _item(line, at, out, depth_unit=2):
+    """A list item at the start of line, if any: its marks and spans; gives where its text starts."""
+    m = ITEM.match(line)
+    if not m or RULE.match(line):
+        return None
+    indent = len(m.group(1).expandtabs(4))
+    depth = min(indent // depth_unit, 5)
+    sign = m.group(2)
+    rest = m.end()
+    task = TASK.match(line, rest)
+    if task:
+        state = "x" if task.group(1) in "xX" else " "
+        out.append(Span(at, at + rest, "mark", replace="", hide=False))
+        out.append(Span(at + task.start(), at + task.end(), "mark", replace="☑ " if state == "x" else "☐ ",
+                        hide=False))
+        out.append(Span(at + task.start() + 1, at + task.start() + 2, "task", state))
+        rest = task.end()
+    else:
+        shown = sign[:-1] + ". " if sign[0].isdigit() else BULLETS[depth % len(BULLETS)]
+        out.append(Span(at, at + rest, "mark", replace=shown, hide=False))
+    out.append(Span(at, at + len(line), "list", depth))
+    return rest
+
+
+def _line(line, at, out):
+    """One line that is not code, a table nor a rule: a heading, a quote, a list item or a paragraph."""
+    m = HEADING.match(line)
+    if m:
+        level = len(m.group(1))
+        end = len(line)
+        close = CLOSING.search(line, m.end())
+        if close:
+            out.append(Span(at + close.start(), at + len(line), "mark", replace=""))
+            end = close.start()
+        out.append(Span(at, at + m.end(), "mark", replace=""))
+        out.append(Span(at + m.end(), at + end, "h%d" % level))
+        inline(line[m.end():end], at + m.end(), out)
+        return "heading"
+    m = QUOTE.match(line)
+    if m:
+        out.append(Span(at, at + m.end(), "mark", replace=""))
+        out.append(Span(at + m.end(), at + len(line), "quote"))
+        _line(line[m.end():], at + m.end(), out)
+        return "quote"
+    rest = _item(line, at, out)
+    if rest is not None:
+        inline(line[rest:], at + rest, out)
+        return "item"
+    inline(line, at, out)
+    return "paragraph" if line.strip() else "blank"
+
+
+def analyze(text):
+    """The spans of a Markdown text, in no particular order."""
+    out = []
+    lines = list(_lines(text))
+    fence, previous, i = None, "blank", 0
+    while i < len(lines):
+        at, line = lines[i]
+        full = len(line) + (1 if i + 1 < len(lines) else 0)        # the line and its newline
+        if fence:
+            m = FENCE.match(line)
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
+                out.append(Span(at, at + full, "mark", replace="", hide=False))
+                fence = None
+                previous = "blank"
+            else:
+                out.append(Span(at, at + len(line), "codeblock"))
+            i += 1
+            continue
+        m = FENCE.match(line)
+        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            fence = m.group(1)
+            out.append(Span(at, at + full, "mark", replace="", hide=False))
+            i += 1
+            continue
+        if previous == "paragraph" and SETEXT.match(line):
+            # the line before is a heading after all
+            pat, pline = lines[i - 1]
+            level = 1 if line.strip()[0] == "=" else 2
+            out.append(Span(pat, pat + len(pline), "h%d" % level))
+            out.append(Span(at - 1, at + len(line), "mark", replace="", hide=False))
+            previous = "heading"
+            i += 1
+            continue
+        if RULE.match(line):
+            out.append(Span(at, at + len(line), "hr", replace=OBJECT))
+            previous = "blank"
+            i += 1
+            continue
+        if "|" in line and i + 1 < len(lines) and DELIMITER.match(lines[i + 1][1]) and "-" in lines[i + 1][1]:
+            rows = [_cells(line)]
+            j = i + 2
+            while j < len(lines) and "|" in lines[j][1] and lines[j][1].strip():
+                rows.append(_cells(lines[j][1]))
+                j += 1
+            last_at, last = lines[j - 1]
+            out.append(Span(at, last_at + len(last), "table", json.dumps(rows), OBJECT))
+            previous = "blank"
+            i = j
+            continue
+        previous = _line(line, at, out)
+        i += 1
+    return out
+
+
+def render(text, spans):
+    """The reader's text: marks replaced or dropped; pictures, tables and separators as one OBJECT character each.
+    Gives (text, spans moved onto it); a moved span keeps where it began in the source as .origin."""
+    cuts = []                       # (start, end, what goes in its place, the span it stands for or None)
+    for s in spans:
+        if s.kind == "mark":
+            cuts.append((s.start, s.end, s.replace or "", None))
+        elif s.kind in ("image", "table", "hr"):
+            cuts.append((s.start, s.end, OBJECT, s))
+    cuts.sort(key=lambda c: (c[0], -(c[1] - c[0])))
+    pieces, at, shift, objects = [], 0, [], []      # shift: (source start, rendered start, source end, length put)
+    rendered = 0
+    for start, end, put, span in cuts:
+        if start < at:                                  # inside a cut already made
+            continue
+        pieces.append(text[at:start])
+        rendered += start - at
+        shift.append((start, rendered, end, len(put)))
+        if span is not None:
+            moved = Span(rendered, rendered + 1, span.kind, span.data, span.replace)
+            moved.origin = span.start
+            objects.append(moved)
+        pieces.append(put)
+        rendered += len(put)
+        at = end
+    pieces.append(text[at:])
+
+    firsts = [c[0] for c in shift]
+
+    def move(pos):
+        """A source offset in the rendered text: one inside a cut goes to where its replacement begins."""
+        i = bisect.bisect_right(firsts, pos) - 1
+        if i < 0:
+            return pos
+        start, r, end, n = shift[i]
+        return r + n + pos - end if pos >= end else r
+
+    moved = []
+    for s in spans:
+        if s.kind in ("mark", "image", "table", "hr"):
+            continue
+        if s.kind == "task":
+            # the box the reader shows: where the replacement of its brackets begins
+            t = Span(move(s.start), move(s.start) + 1, "task", s.data)
+            t.origin = s.start
+            moved.append(t)
+            continue
+        m = Span(move(s.start), move(s.end), s.kind, s.data, s.replace)
+        m.origin = s.start
+        if m.end > m.start or s.kind == "list":
+            moved.append(m)
+    return "".join(pieces), moved + objects
+
+
+# ---- the toolbar's edits: (text, selection start, selection end) -> the same, changed
+
+def toggle_wrap(text, start, end, sign):
+    """**selection**: on, or off when it already is."""
+    n = len(sign)
+    if text[max(0, start - n):start] == sign and text[end:end + n] == sign:
+        return text[:start - n] + text[start:end] + text[end + n:], start - n, end - n
+    inner = text[start:end]
+    if len(inner) >= 2 * n and inner.startswith(sign) and inner.endswith(sign):
+        return text[:start] + inner[n:-n] + text[end:], start, end - 2 * n
+    # a selection keeps its spaces outside the signs
+    lead = len(inner) - len(inner.lstrip())
+    trail = len(inner) - len(inner.rstrip())
+    a, b = start + lead, end - trail
+    if a > b:
+        a = b = start
+    return text[:a] + sign + text[a:b] + sign + text[b:], a + n, b + n
+
+
+PREFIXES = re.compile(r"[ \t]*(#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+\[[ xX]\][ \t]+|[-*+][ \t]+|\d{1,9}[.)][ \t]+)")
+
+
+def _family(prefix):
+    if prefix.startswith("#"):
+        return "#"
+    if prefix.startswith(">"):
+        return ">"
+    return "list"
+
+
+def toggle_prefix(text, start, end, prefix):
+    """Each line of the selection begins with prefix ("# ", "- ", "1. ", "- [ ] ", "> "...), or stops beginning with
+    it when all did. A heading or list sign of another kind is replaced."""
+    first = text.rfind("\n", 0, start) + 1
+    last = text.find("\n", end - 1 if end > start else end)
+    last = len(text) if last < 0 else last
+    lines = text[first:last].split("\n")
+    numbered = prefix[0].isdigit()
+
+    def has(line):
+        m = PREFIXES.match(line)
+        if not m:
+            return False
+        got = m.group(1)
+        if numbered:
+            return bool(re.match(r"\d", got))
+        if prefix.startswith("- ["):
+            return bool(re.match(r"[-*+][ \t]+\[", got))
+        if prefix in ("- ", "* ", "+ "):
+            return bool(re.match(r"[-*+][ \t]+(?!\[[ xX]\])", got))
+        return got.strip() == prefix.strip()
+
+    off = all(has(line) for line in lines if line.strip()) and any(line.strip() for line in lines)
+    out, number = [], 1
+    for line in lines:
+        m = PREFIXES.match(line)
+        kept = m and _family(m.group(1)) != _family(prefix) and _family(m.group(1)) != "#"
+        body = line[m.end():] if m and not kept else line
+        indent = "" if kept else (m.group(0)[:len(m.group(0)) - len(m.group(0).lstrip())] if m else "")
+        if off or (not line.strip() and len(lines) > 1):
+            out.append(indent + body if off else line)
+            continue
+        put = "%d. " % number if numbered else prefix
+        number += 1
+        out.append(indent + put + body)
+    new = "\n".join(out)
+    changed = text[:first] + new + text[last:]
+    if len(lines) == 1:
+        moved = len(new) - (last - first)
+        return changed, max(first, start + moved), max(first, end + moved)
+    return changed, first, first + len(new)
+
+
+def insert_block(text, start, end, kind, url=None):
+    """A code block, a separator, a link or a picture at the selection. Gives the new text and what to select."""
+    chosen = text[start:end]
+    if kind == "link":
+        if chosen:
+            target = url or "https://"
+            new = "[%s](%s)" % (chosen, target)
+            return text[:start] + new + text[end:], start + len(chosen) + 3, start + len(chosen) + 3 + len(target)
+        new = "[](%s)" % (url or "https://")
+        return text[:start] + new + text[end:], start + 1, start + 1
+    if kind == "image":
+        new = "![%s](%s)" % (chosen, url or "")
+        return text[:start] + new + text[end:], start + len(new), start + len(new)
+    before = "" if start == 0 or text[start - 1] == "\n" else "\n"
+    after = "" if end < len(text) and text[end] == "\n" else "\n"
+    if kind == "code":
+        new = before + "```\n" + chosen + ("\n" if chosen and not chosen.endswith("\n") else "") + "```" + after
+        at = start + len(before) + 4
+        return text[:start] + new + text[end:], at, at + len(chosen)
+    if kind == "rule":
+        new = before + "\n---\n"
+        at = start + len(new)
+        return text[:start] + new + text[end:], at, at
+    raise ValueError(kind)
+
+
+def task_toggled(text, origin):
+    """The text with the task whose state is at origin switched."""
+    if text[origin:origin + 1] == " ":
+        return text[:origin] + "x" + text[origin + 1:]
+    if text[origin:origin + 1] in ("x", "X"):
+        return text[:origin] + " " + text[origin + 1:]
+    return text

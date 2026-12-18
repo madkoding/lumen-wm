@@ -3176,3 +3176,59 @@ msgstr "Editor de texto"
 
 msgid "lumen-edit: unknown option %s"
 msgstr "lumen-edit: opción desconocida %s"
+
+#: desktop/lumen-notes.py.in
+msgid "Bold"
+msgstr "Negrita"
+
+msgid "Code"
+msgstr "Código"
+
+msgid "Code block"
+msgstr "Bloque de código"
+
+msgid "Edit (Ctrl+E)"
+msgstr "Editar (Ctrl+E)"
+
+msgid "Heading 1"
+msgstr "Título 1"
+
+msgid "Heading 2"
+msgstr "Título 2"
+
+msgid "Heading 3"
+msgstr "Título 3"
+
+msgid "Italic"
+msgstr "Cursiva"
+
+msgid "Markdown"
+msgstr "Markdown"
+
+msgid "Markdown notes"
+msgstr "Notas en Markdown"
+
+msgid "Notes"
+msgstr "Notas"
+
+msgid "Numbered list"
+msgstr "Lista numerada"
+
+msgid "Picture"
+msgstr "Imagen"
+
+msgid "Quote"
+msgstr "Cita"
+
+msgid "Separator"
+msgstr "Separador"
+
+msgid "Strikethrough"
+msgstr "Tachado"
+
+msgid "Task list"
+msgstr "Lista de tareas"
+
+#, c-format
+msgid "lumen-notes: unknown option %s"
+msgstr "lumen-notes: opción desconocida %s"
