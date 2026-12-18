@@ -5,6 +5,7 @@
 set -u
 PREFIX=${1:?usage: tests/setup/run.sh PREFIX}
 HERE=$(cd "$(dirname "$0")" && pwd)
+/usr/bin/python3 -B "$HERE/distro_test.py" "$PREFIX" || exit 1
 /usr/bin/python3 -B "$HERE/setup_test.py" "$PREFIX" || exit 1
 
 WORK=$(mktemp -d)

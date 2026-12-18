@@ -42,6 +42,10 @@
 - Notifications (`desktop/lumen-notify.py.in`): `tests/notify/run.sh $PREFIX` (its position over the shelf needs picom; HTML in them: `markup_test.py`).
 - The compositor's partial repaints (`use-damage`) under the curtain wobble and the dust:
   `tests/compositor/damage.sh $PREFIX` (Xvfb with Mesa's GLX; `KEEP=dir` keeps the screenshots).
+- Beyond Debian: `tools/install-deps [build] [desktop] [tests]` installs the packages on Debian/Ubuntu, Fedora,
+  openSUSE and Arch; `desktop/lumen_distro.py.in` is what the programs know of each (package names, package files).
+  `.github/workflows/distros.yml` builds and tests in their containers, and the packages of `dist/`. A new runtime
+  dependency goes in `tools/install-deps` (and in `_NAMES` of `lumen_distro` when lumen-setup suggests it) for every family.
 - Shelf and menus: `tools/shelf-themes.sh $PREFIX` shoots every bundled theme and checks contrast;
   `COMPOSITOR=1` runs picom so the menus take the cairo path. CI runs it
   (`.github/workflows/shelf-themes.yml`).

@@ -1,8 +1,13 @@
-"""The Applications folder of lumen-files (~/Applications): how its applications are named, and installing a .deb
-or an AppImage into it. No GTK."""
+"""The Applications folder of lumen-files (~/Applications): how its applications are named, and installing into it
+an AppImage or a package of the system's own (.deb, .rpm, .pkg.tar.zst). No GTK."""
 import os, re, shutil, subprocess
 
 from gi.repository import Gio, GLib
+
+import lumen_distro
+
+# the system's family of packages (lumen_distro), found once
+FAMILY = lumen_distro.family()
 
 _ARCH = r"[-_. ](x86[-_]64|amd64|aarch64|arm64|x64|x86|i386|linux|all)"
 _VERSION = r"[-_ ]v?\d+([._+~]\d+)+.*$"
@@ -18,18 +23,20 @@ def is_apps(uri):
     return path is not None and os.path.realpath(path) == os.path.realpath(folder())
 
 
-def kind(uri):
-    """"deb" or "appimage" for what can be installed, else None."""
+def kind(uri, fam=None):
+    """"package" for a package of the system's own, "appimage", or None for what cannot be installed."""
     path = Gio.File.new_for_uri(uri).get_path()
     if path is None or not os.path.isfile(path):
         return None
-    low = path.lower()
-    return "deb" if low.endswith(".deb") else "appimage" if low.endswith(".appimage") else None
+    if lumen_distro.is_package_file(path, fam or FAMILY):
+        return "package"
+    return "appimage" if path.lower().endswith(".appimage") else None
 
 
 def app_name(filename):
     """Just the application's name: without the extension, the version and the machine it is for."""
-    stem = re.sub(r"\.(appimage|desktop|deb|flatpakref|sh|run|bin|exe)$", "", filename, flags=re.I)
+    stem = re.sub(r"\.(appimage|desktop|deb|rpm|pkg\.tar(\.\w+)?|flatpakref|sh|run|bin|exe)$", "", filename,
+                  flags=re.I)
     name = re.sub(_VERSION, "", stem)
     name = re.sub("(" + _ARCH + ")+$", "", name, flags=re.I)
     return name or stem or filename
@@ -68,53 +75,63 @@ def launchable(path):
     return None
 
 
-def deb_info(path):
+def package_info(path, fam=None):
     """{"Package", "Version", "Description", "More"} of the package in path. OSError if it is not one."""
-    r = subprocess.run(["dpkg-deb", "-f", os.path.abspath(path), "Package", "Version", "Description"],
-                       capture_output=True, encoding="utf-8", errors="replace",     # control files are UTF-8
-                       env=dict(os.environ, LC_ALL="C"))
-    out, more = {}, []
-    for line in r.stdout.splitlines():
-        key, sep, value = line.partition(": ")
-        if sep and not key.startswith(" "):
-            out[key] = value
-        elif line.startswith(" "):          # the long description goes on in indented lines; " ." is a blank one
-            more.append("" if line.strip() == "." else line.strip())
-    out["More"] = "\n".join(more).strip()
-    if r.returncode or not re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", out.get("Package", "")):
-        raise OSError(r.stderr.strip() or "not a Debian package")
-    return out
+    return lumen_distro.package_info(path, fam or FAMILY)
 
 
-def deb_command(path, have=shutil.which, silent_sudo=None):
+def install_command(path, have=shutil.which, silent_sudo=None, fam=None):
     """What installs the package in path as administrator, asking for the password if one is needed. It never
     removes other packages to make room."""
-    return _as_admin(["install", "-y", "--no-remove", os.path.abspath(path)], have, silent_sudo)
+    return _as_admin(lumen_distro.install_args(path, fam or FAMILY), have, silent_sudo)
 
 
-def remove_command(package, have=shutil.which, silent_sudo=None):
-    """What uninstalls package as administrator; its settings stay, as `apt remove` leaves them."""
-    return _as_admin(["remove", "-y", package], have, silent_sudo)
+def remove_command(package, have=shutil.which, silent_sudo=None, fam=None):
+    """What uninstalls package as administrator; its settings stay."""
+    return _as_admin(lumen_distro.remove_args(package, fam or FAMILY), have, silent_sudo)
 
 
-def _as_admin(args, have, silent_sudo):
-    apt = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get"] + args
+# terminals by their desktop file, after x-terminal-emulator (Debian's), and what runs a command in each
+TERMINALS = (("lumen-terminal", "-x"), ("xfce4-terminal", "-x"), ("org.gnome.Terminal", "--"),
+             ("org.gnome.Console", "--"), ("org.kde.konsole", "-e"), ("Alacritty", "-e"), ("kitty", None),
+             ("foot", None), ("debian-xterm", "-e"), ("xterm", "-e"))
+
+
+def terminal(have=shutil.which):
+    """(the program of a terminal there is, what goes before the command it should run) or (None, None)."""
+    path = have("x-terminal-emulator")
+    if path:
+        return path, "-e"
+    for name, flag in TERMINALS:
+        try:
+            info = Gio.DesktopAppInfo.new(name + ".desktop")
+        except TypeError:
+            info = None
+        exe = info.get_executable() if info is not None else (name if name == "xterm" else None)
+        path = have(exe) if exe else None
+        if path:
+            return path, flag
+    return None, None
+
+
+def _as_admin(cmd, have, silent_sudo):
     if have("pkexec"):
-        return ["pkexec"] + apt
+        return ["pkexec"] + cmd
     if silent_sudo is None:
         silent_sudo = bool(have("sudo")) and subprocess.run(["sudo", "-n", "true"],
                                                             capture_output=True).returncode == 0
     if silent_sudo:
-        return ["sudo", "-n"] + apt
+        return ["sudo", "-n"] + cmd
     # in a terminal, where sudo can ask; it stays open if something fails
-    return ["x-terminal-emulator", "-e", "sh", "-c", 'sudo "$@" || { echo; read -r _; exit 1; }', "sh"] + apt
+    program, flag = terminal(have)
+    return ([program or "xterm"] + ([flag] if flag else []) +
+            ["sh", "-c", 'sudo "$@" || { echo; read -r _; exit 1; }', "sh"] + cmd)
 
 
 def package_launchers(package):
     """The .desktop files the installed package offers as applications."""
-    r = subprocess.run(["dpkg-query", "-L", package], capture_output=True, text=True, errors="replace")
     found = []
-    for path in r.stdout.splitlines():
+    for path in lumen_distro.package_files(package, FAMILY):
         if path.startswith("/usr/share/applications/") and path.endswith(".desktop"):
             try:
                 app = Gio.DesktopAppInfo.new_from_filename(path)
@@ -171,19 +188,15 @@ def package_of(link):
         return None
     target = os.path.normpath(os.path.join(os.path.dirname(link), os.readlink(link)))
     for path in (target, os.path.realpath(target)):
-        r = subprocess.run(["dpkg", "-S", path], capture_output=True, text=True, errors="replace")
-        name, sep, _rest = r.stdout.partition(": ")
-        if r.returncode == 0 and sep and name.strip() and "," not in name:
-            return name.strip().split(":")[0]
+        name = lumen_distro.owner(path, FAMILY)
+        if name:
+            return name
     return None
 
 
 def removed_with(package):
-    """What `apt-get remove package` would remove, the package first: it may take others that need it."""
-    r = subprocess.run(["apt-get", "-s", "remove", package], capture_output=True, text=True, errors="replace",
-                       env=dict(os.environ, LC_ALL="C"))
-    found = [m[1] for line in r.stdout.splitlines() if (m := re.match(r"Remv (\S+)", line))]
-    return [package] + [n for n in found if n != package]
+    """What uninstalling package would remove, the package first: it may take others that need it."""
+    return lumen_distro.removed_with(package, FAMILY)
 
 
 def forget_appimage(path):

@@ -211,8 +211,8 @@ Lumen does not need XFCE: its own programs do what XFCE's did.
   battery is at 15 % and 5 % (needs `upower`).
 - `lumen-terminal`: a window for each terminal, in the theme's colours and the fixed-width font of the settings;
   `-e COMMAND`, `--working-directory`, `--title`, `--hold`. Ctrl+Shift+C and V copy and paste, Ctrl+click opens a link.
-  It needs `gir1.2-vte-2.91`. `sudo update-alternatives --set x-terminal-emulator /usr/bin/lumen-terminal` makes it the
-  system's.
+  It needs VTE for GTK 3 (`gir1.2-vte-2.91` on Debian, `vte291` on Fedora, `vte3` on Arch). On Debian and Ubuntu,
+  `sudo update-alternatives --set x-terminal-emulator /usr/bin/lumen-terminal` makes it the system's.
 - `lumen-thumbd` makes the thumbnails of the shared cache (the service tumbler was): it runs the programs that
   `/usr/share/thumbnailers/*.thumbnailer` name and is started by D-Bus when `lumen-files` asks. Copy
   `/usr/share/doc/lumen-wm/examples/org.freedesktop.thumbnails.Thumbnailer1.service` to
@@ -300,8 +300,9 @@ of tabs). It needs `python3-gi` and
 
 A new window opens as big as, and where, the last one was left.
 
-Dropping a `.deb` or an AppImage on `~/Applications` installs it, after asking: the package with `apt-get`, as
-administrator (through `pkexec`, or `sudo`), leaving a link to its application there; the AppImage is moved there, allowed
+Dropping a package of the system's own (a `.deb` on Debian and Ubuntu, an `.rpm` on Fedora and openSUSE, a
+`.pkg.tar.zst` on Arch) or an AppImage on `~/Applications` installs it, after asking: the package with `apt-get`, `dnf`,
+`zypper` or `pacman`, as administrator (through `pkexec`, or `sudo`), leaving a link to its application there; the AppImage is moved there, allowed
 to run and added to the start menu. In that folder applications show by their name alone, and a double click runs them.
 
 `lumen-files --set-default` makes it your file manager, for you alone: folders open in it

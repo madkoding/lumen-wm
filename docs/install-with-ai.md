@@ -11,8 +11,8 @@ what to leave alone; the agent asks before each `sudo` command.
   rest of the session's programs.
 
 The dock is drawn by Lumen itself, so in both cases Lumen becomes your window manager (it is compatible with Openbox's
-`rc.xml` and themes). Both prompts are written for Debian and Ubuntu (`apt`); on another distribution the agent maps
-the package names.
+`rc.xml` and themes). Both prompts work on Debian, Ubuntu, Fedora, openSUSE and Arch (and the distributions made from
+them): the repository's `tools/install-deps` installs the packages with the distribution's own package manager.
 
 ## Only the dock
 
@@ -29,12 +29,12 @@ Rules:
 Steps:
 1. Check the system: distribution and version, whether the session is X11 or Wayland (echo $XDG_SESSION_TYPE), and
    whether ~/.config/lumen/rc.xml or ~/.config/openbox/rc.xml exists. Tell me what you found.
-2. Install the build dependencies (on Debian/Ubuntu; map the names on another distribution):
-   sudo apt-get install build-essential meson ninja-build pkg-config gettext git \
-     libglib2.0-dev libxml2-dev libpango1.0-dev libcairo2-dev libx11-dev libxft-dev \
-     libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libsm-dev librsvg2-dev libimlib2-dev
-3. Clone and build, without the compositor and the smooth-mouse service:
+2. Install git with the distribution's package manager if it is missing, then clone and install the build
+   dependencies (tools/install-deps knows Debian/Ubuntu, Fedora, openSUSE and Arch; on another, set
+   LUMEN_DISTRO to the family it comes from, or map the names it lists yourself):
    git clone https://github.com/madkoding/lumen-wm ~/src/lumen-wm && cd ~/src/lumen-wm
+   tools/install-deps build
+3. Build, without the compositor and the smooth-mouse service:
    meson setup build --prefix=/usr --sysconfdir=/etc -Dcompositor=disabled -Dsmoothmouse=disabled
    meson compile -C build && sudo meson install -C build
    Then run: lumen-wm --version
@@ -72,30 +72,21 @@ Rules:
 Steps:
 1. Check the system: distribution and version, whether the session is X11 or Wayland (echo $XDG_SESSION_TYPE), the
    GPU (lspci | grep -i vga), and whether ~/.config/lumen or ~/.config/openbox exist. Tell me what you found.
-2. Install the build dependencies of the window manager and of lumen-compositor (on Debian/Ubuntu; map the names on
-   another distribution):
-   sudo apt-get install build-essential meson ninja-build pkg-config gettext git \
-     libglib2.0-dev libxml2-dev libpango1.0-dev libcairo2-dev libx11-dev libxft-dev \
-     libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libsm-dev librsvg2-dev libimlib2-dev \
-     libstartup-notification0-dev libev-dev libconfig-dev libepoxy-dev libpcre2-dev uthash-dev libdbus-1-dev \
-     libx11-xcb-dev libxcb-composite0-dev libxcb-damage0-dev libxcb-glx0-dev libxcb-image0-dev \
-     libxcb-present-dev libxcb-randr0-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-shape0-dev \
-     libxcb-sync-dev libxcb-util-dev libxcb-xfixes0-dev libpixman-1-dev
-   Ask me whether I also want the Wayland session; if so, also install:
-     libwlroots-dev libwayland-dev wayland-protocols libxkbcommon-dev libxcb-icccm4-dev libxcb-ewmh-dev
-   (the build uses Wayland only when wlroots 0.17 is found).
-3. Clone and build with the default options:
+2. Install git with the distribution's package manager if it is missing, then clone and install the build
+   dependencies of the window manager, lumen-compositor and the Wayland session (tools/install-deps knows
+   Debian/Ubuntu, Fedora, openSUSE and Arch; on another, set LUMEN_DISTRO to the family it comes from):
    git clone https://github.com/madkoding/lumen-wm ~/src/lumen-wm && cd ~/src/lumen-wm
+   tools/install-deps build
+   (the build uses Wayland only when wlroots 0.17 is found; Arch has no such wlroots, so there it is X11 only).
+3. Build with the default options:
    meson setup build --prefix=/usr --sysconfdir=/etc
    In meson's summary, check that lumen-compositor will be built; if it will not, tell me which dependency is
    missing before going on.
    meson compile -C build && sudo meson install -C build
    Then run: lumen-wm --version
-4. Install what the desktop uses at run time:
-   sudo apt-get install picom nitrogen xcape xdotool xinput x11-xserver-utils x11-xkb-utils upower \
-     papirus-icon-theme python3-gi gir1.2-gtk-3.0 gir1.2-vte-2.91 gir1.2-gtksource-4 \
-     network-manager wireplumber playerctl
-   (skip the ones that are not available, and tell me which).
+4. Install what the desktop uses at run time: tools/install-deps desktop, and then, with the distribution's
+   package manager, NetworkManager, WirePlumber and playerctl if they are missing (skip the ones that are not
+   available, and tell me which: Fedora has no xcape, and Arch has nitrogen in the AUR only).
 5. Run "lumen-setup" once, as my user (not with sudo). It turns the shelf on, pins a terminal, a file manager and a
    browser, picks the Lumen-Mocha theme, puts the start menu on the Super key and writes the autostart, the menu and
    the compositor's configuration. If it says that a configuration of mine is left alone, tell me and ask whether to

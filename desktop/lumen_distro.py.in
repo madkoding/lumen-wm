@@ -1,0 +1,193 @@
+"""The distribution Lumen runs on, by its family of packages: Debian (and Ubuntu, Mint…), Fedora (and RHEL…),
+openSUSE or Arch (and Manjaro, EndeavourOS…). What each calls the programs Lumen likes to have, and how a package
+file of its own is read, installed, found and removed. No GTK."""
+import os, re, shutil, subprocess
+
+# os-release IDs (ID, then ID_LIKE) -> family
+_IDS = {"debian": "debian", "ubuntu": "debian", "linuxmint": "debian", "pop": "debian", "elementary": "debian",
+        "raspbian": "debian", "kali": "debian", "zorin": "debian", "neon": "debian", "devuan": "debian",
+        "fedora": "fedora", "rhel": "fedora", "centos": "fedora", "rocky": "fedora", "almalinux": "fedora",
+        "nobara": "fedora", "ultramarine": "fedora",
+        "opensuse": "suse", "suse": "suse", "sles": "suse",
+        "arch": "arch", "manjaro": "arch", "endeavouros": "arch", "cachyos": "arch", "garuda": "arch",
+        "artix": "arch", "archarm": "arch"}
+# when os-release names none of those: the package manager there is
+_TOOLS = (("apt-get", "debian"), ("dnf", "fedora"), ("zypper", "suse"), ("pacman", "arch"))
+
+# what the command to install packages is, in each family
+INSTALL = {"debian": "sudo apt install", "fedora": "sudo dnf install", "suse": "sudo zypper install",
+           "arch": "sudo pacman -S --needed"}
+
+# a package file of each family's own: what its name ends with
+SUFFIXES = {"debian": (".deb",), "fedora": (".rpm",), "suse": (".rpm",),
+            "arch": (".pkg.tar.zst", ".pkg.tar.xz", ".pkg.tar.gz", ".pkg.tar")}
+
+# the package each family has a program in, by Debian's name; None where its own repositories lack it (Arch has
+# nitrogen in the AUR only, Fedora no xcape). openSUSE's zypper, as Fedora's dnf, takes a program's path too.
+_NAMES = {
+    "picom": {"fedora": "picom", "suse": "picom", "arch": "picom"},
+    "nitrogen": {"fedora": "nitrogen", "suse": "nitrogen", "arch": None},
+    "xinput": {"fedora": "xinput", "suse": "xinput", "arch": "xorg-xinput"},
+    "x11-xserver-utils": {"fedora": "xset", "suse": "xset", "arch": "xorg-xset"},
+    "x11-xkb-utils": {"fedora": "setxkbmap", "suse": "setxkbmap", "arch": "xorg-setxkbmap"},
+    "xcape": {"fedora": None, "suse": "/usr/bin/xcape", "arch": "xcape"},
+    "xdotool": {"fedora": "xdotool", "suse": "xdotool", "arch": "xdotool"},
+    "papirus-icon-theme": {"fedora": "papirus-icon-theme", "suse": "papirus-icon-theme",
+                           "arch": "papirus-icon-theme"},
+}
+
+
+def os_release(path="/etc/os-release"):
+    """The fields of os-release, unquoted."""
+    out = {}
+    for p in (path, "/usr/lib/os-release") if path == "/etc/os-release" else (path,):
+        try:
+            with open(p, errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            key, sep, value = line.partition("=")
+            if sep and re.fullmatch(r"[A-Z_]+", key.strip()):
+                out[key.strip()] = value.strip().strip("\"'")
+        break
+    return out
+
+
+def family(release=None, have=shutil.which):
+    """"debian", "fedora", "suse" or "arch", or None for another. LUMEN_DISTRO, set to one of them, says which
+    for a distribution not known here."""
+    forced = os.environ.get("LUMEN_DISTRO", "")
+    if forced in INSTALL:
+        return forced
+    r = os_release() if release is None else release
+    for word in [r.get("ID", "")] + r.get("ID_LIKE", "").split():
+        word = word.lower()
+        found = _IDS.get(word) or ("suse" if word.startswith(("opensuse", "sle")) else None)
+        if found:
+            return found
+    for tool, found in _TOOLS:
+        if have(tool):
+            return found
+    return None
+
+
+def package_names(debian_names, fam):
+    """(the names in fam of the packages Debian calls debian_names, those fam's repositories lack)."""
+    if fam in (None, "debian"):
+        return list(debian_names), []
+    names, lacking = [], []
+    for n in debian_names:
+        own = _NAMES.get(n, {}).get(fam, n)
+        if own is None:
+            lacking.append(n)
+        elif own not in names:
+            names.append(own)
+    return names, lacking
+
+
+def install_line(names, fam):
+    """The command that installs the packages names in fam, or None when it is unknown."""
+    return INSTALL[fam] + " " + " ".join(names) if fam in INSTALL and names else None
+
+
+def is_package_file(path, fam):
+    """path is a package of fam's own, by its name."""
+    return fam in SUFFIXES and path.lower().endswith(SUFFIXES[fam])
+
+
+def _run(cmd):
+    return subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
+                          env=dict(os.environ, LC_ALL="C"))
+
+
+def package_info(path, fam):
+    """{"Package", "Version", "Description", "More"} of the package file at path. OSError if it is not one."""
+    path = os.path.abspath(path)
+    out, more = {}, []
+    if fam == "debian":
+        r = _run(["dpkg-deb", "-f", path, "Package", "Version", "Description"])
+        for line in r.stdout.splitlines():
+            key, sep, value = line.partition(": ")
+            if sep and not key.startswith(" "):
+                out[key] = value
+            elif line.startswith(" "):      # the long description goes on in indented lines; " ." is a blank one
+                more.append("" if line.strip() == "." else line.strip())
+    elif fam in ("fedora", "suse"):
+        r = _run(["rpm", "-qp", "--nosignature", "--nodigest", "--qf",
+                  "%{NAME}\n%{VERSION}-%{RELEASE}\n%{SUMMARY}\n%{DESCRIPTION}", path])
+        lines = r.stdout.split("\n")
+        if r.returncode == 0 and len(lines) >= 3:
+            out = {"Package": lines[0], "Version": lines[1], "Description": lines[2]}
+            more = lines[3:]
+    elif fam == "arch":
+        r = _run(["pacman", "-Qip", path])
+        for line in r.stdout.splitlines():
+            key, sep, value = line.partition(" : ")
+            key = key.strip()
+            if sep and key in ("Name", "Version", "Description"):
+                out[{"Name": "Package"}.get(key, key)] = value.strip()
+    else:
+        raise OSError("this system installs no package files")
+    out["More"] = "\n".join(more).strip()
+    if r.returncode or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+._@-]*", out.get("Package", "")):
+        raise OSError(r.stderr.strip() or "not a package of this system")
+    return out
+
+
+def install_args(path, fam):
+    """What installs the package file at path, as administrator; it never removes others to make room."""
+    path = os.path.abspath(path)
+    return {"debian": ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--no-remove", path],
+            "fedora": ["dnf", "install", "-y", path],
+            "suse": ["zypper", "--non-interactive", "install", "--allow-unsigned-rpm", path],
+            "arch": ["pacman", "-U", "--noconfirm", "--needed", path]}[fam]
+
+
+def remove_args(package, fam):
+    """What uninstalls package, as administrator; its settings stay."""
+    return {"debian": ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "remove", "-y", package],
+            "fedora": ["dnf", "remove", "-y", package],
+            "suse": ["zypper", "--non-interactive", "remove", package],
+            "arch": ["pacman", "-R", "--noconfirm", package]}[fam]
+
+
+def package_files(package, fam):
+    """The paths the installed package put on the system."""
+    cmd = {"debian": ["dpkg-query", "-L", package], "fedora": ["rpm", "-ql", package],
+           "suse": ["rpm", "-ql", package], "arch": ["pacman", "-Qlq", package]}.get(fam)
+    return _run(cmd).stdout.splitlines() if cmd else []
+
+
+def owner(path, fam):
+    """The installed package that path belongs to, else None."""
+    if fam == "debian":
+        r = _run(["dpkg", "-S", path])
+        name, sep, _rest = r.stdout.partition(": ")
+        if r.returncode == 0 and sep and name.strip() and "," not in name:
+            return name.strip().split(":")[0]
+    elif fam in ("fedora", "suse"):
+        r = _run(["rpm", "-qf", "--qf", "%{NAME}\n", path])
+        names = r.stdout.split()
+        if r.returncode == 0 and len(names) == 1:
+            return names[0]
+    elif fam == "arch":
+        r = _run(["pacman", "-Qoq", path])
+        names = r.stdout.split()
+        if r.returncode == 0 and len(names) == 1:
+            return names[0]
+    return None
+
+
+def removed_with(package, fam):
+    """What removing package takes out of the system, the package first: it may take others that need it."""
+    found = []
+    if fam == "debian":
+        r = _run(["apt-get", "-s", "remove", package])
+        found = [m[1] for line in r.stdout.splitlines() if (m := re.match(r"Remv (\S+)", line))]
+    elif fam in ("fedora", "suse"):
+        # what needs it, directly; dnf and zypper take those along
+        r = _run(["rpm", "-q", "--whatrequires", package, "--qf", "%{NAME}\n"])
+        found = r.stdout.split() if r.returncode == 0 else []
+    # pacman -R refuses to remove what others need, and takes nothing along
+    return [package] + [n for n in found if n != package]

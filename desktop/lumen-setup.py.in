@@ -5,7 +5,7 @@ configuration of your own alone; --force replaces it and keeps copies."""
 import importlib.util, os, re, shutil, subprocess, sys
 
 sys.path.insert(0, "@pkgdatadir@")
-import lumen_config
+import lumen_config, lumen_distro
 
 SHARE = "@pkgdatadir@/setup"
 CONF = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
@@ -28,7 +28,7 @@ OWN_ICONS = {"lumen-terminal": "utilities-terminal", "lumen-files": "system-file
              "nautilus": "org.gnome.Nautilus", "gnome-terminal": "org.gnome.Terminal",
              "konsole": "utilities-terminal", "dolphin": "system-file-manager"}
 
-# the Debian package of each thing that is worth having
+# the package of each thing that is worth having, by Debian's name (lumen_distro has the other distributions')
 PACKAGES = [("picom", "picom"), ("nitrogen", "nitrogen"), ("xinput", "xinput"), ("xset", "x11-xserver-utils"),
             ("setxkbmap", "x11-xkb-utils"), ("xcape", "xcape"), ("xdotool", "xdotool")]
 ICONS = ("Papirus-Dark", "papirus-icon-theme")
@@ -201,8 +201,17 @@ def main():
     if not has_icon_theme(ICONS[0]):
         missing.append(ICONS[1])
     if missing:
-        print("\nFor the whole look, install these and run lumen-setup --force:\n"
-              "  sudo apt install " + " ".join(missing))
+        fam = lumen_distro.family()
+        names, lacking = lumen_distro.package_names(missing, fam)
+        line = lumen_distro.install_line(names, fam)
+        if line:
+            print("\nFor the whole look, install these and run lumen-setup --force:\n  " + line)
+        elif names:
+            print("\nFor the whole look, install these (by Debian's names) and run lumen-setup --force:\n  " +
+                  " ".join(names))
+        if lacking:
+            print("Not in this distribution's repositories (look for them elsewhere, as the AUR): " +
+                  " ".join(lacking))
     if os.environ.get("DISPLAY") and shutil.which("lumen-wm"):
         subprocess.run(["lumen-wm", "--reconfigure"], capture_output=True)
     print("\nLog into Lumen (or log out and in again).")
