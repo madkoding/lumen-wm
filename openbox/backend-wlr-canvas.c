@@ -166,6 +166,11 @@ ObCanvasId lw_canvas_new_child(ObCanvasId parent, ObCanvasFlags flags)
     return (ObCanvasId)c;
 }
 
+gboolean lw_canvas_alive(guintptr c)
+{
+    return c && alive && g_hash_table_contains(alive, (gpointer)c);
+}
+
 void lw_canvas_free(ObCanvasId id)
 {
     WlrCanvas *c;
