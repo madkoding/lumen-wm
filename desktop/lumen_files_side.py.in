@@ -25,14 +25,11 @@ def fitting(count, height):
     return len(_SIZES) - 1      # then it scrolls
 
 
-_XDG = ((GLib.UserDirectory.DIRECTORY_DESKTOP, "user-desktop-symbolic"),
-        (GLib.UserDirectory.DIRECTORY_DOCUMENTS, "folder-documents-symbolic"),
+_XDG = ((GLib.UserDirectory.DIRECTORY_DOCUMENTS, "folder-documents-symbolic"),
         (GLib.UserDirectory.DIRECTORY_DOWNLOAD, "folder-download-symbolic"),
         (GLib.UserDirectory.DIRECTORY_MUSIC, "folder-music-symbolic"),
         (GLib.UserDirectory.DIRECTORY_PICTURES, "folder-pictures-symbolic"),
-        (GLib.UserDirectory.DIRECTORY_VIDEOS, "folder-videos-symbolic"),
-        (GLib.UserDirectory.DIRECTORY_PUBLIC_SHARE, "folder-publicshare-symbolic"),
-        (GLib.UserDirectory.DIRECTORY_TEMPLATES, "folder-templates-symbolic"))
+        (GLib.UserDirectory.DIRECTORY_VIDEOS, "folder-videos-symbolic"))
 
 
 # ---- the bookmarks file: one bookmark a line, its URI and maybe a name after a space

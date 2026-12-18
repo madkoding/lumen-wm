@@ -149,7 +149,7 @@ class View:
     zoom: int = 1
 
 
-_VALID = {"mode": lambda v: v in ("grid", "list"),
+_VALID = {"mode": lambda v: v in ("grid", "list", "masonry"),
           "sort": lambda v: isinstance(v, str) and v in _KEYS,
           "descending": lambda v: isinstance(v, bool),
           "group": lambda v: v in (None, "type", "date", "size"),

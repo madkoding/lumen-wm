@@ -1160,7 +1160,8 @@ class Window(Gtk.ApplicationWindow):
         self.a_sort.set_state(GLib.Variant("s", v.sort))
         self.a_descending.set_state(GLib.Variant("b", v.descending))
         self.a_group.set_state(GLib.Variant("s", v.group or "none"))
-        self.mode_icon.set_from_icon_name("view-list-symbolic" if v.mode == "list" else "view-grid-symbolic",
+        self.mode_icon.set_from_icon_name({"list": "view-list-symbolic", "masonry": "view-dual-symbolic"}.get(
+                                              v.mode, "view-grid-symbolic"),
                                           Gtk.IconSize.BUTTON)
         self.said(tab)
         self.searched(tab)
@@ -1848,6 +1849,7 @@ class Window(Gtk.ApplicationWindow):
         modes = Gio.Menu()
         modes.append(_("Icons"), "win.mode::grid")
         modes.append(_("List"), "win.mode::list")
+        modes.append(_("Masonry"), "win.mode::masonry")
         view.append_section(None, modes)
         zoom = Gio.Menu()
         zoom.append(_("Zoom in"), "win.zoom-in")

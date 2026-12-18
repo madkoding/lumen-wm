@@ -229,6 +229,11 @@ class Thumbs:
         self._schedule()
         return None
 
+    def known(self, entry):
+        """entry's thumbnail if it is at hand, else None; nothing is asked for."""
+        known = None if entry.is_dir else self._pixbufs.get(entry.uri)
+        return known[1] if known is not None and known[0] == entry.mtime else None
+
     def ask(self, entry):
         """Like get, for the preview: what it asks for is kept queued even when no longer drawn."""
         self._held = entry.uri

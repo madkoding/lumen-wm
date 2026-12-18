@@ -2151,6 +2151,10 @@ msgid "List"
 msgstr "Lista"
 
 #: desktop/lumen_files_window.py.in
+msgid "Masonry"
+msgstr "Mosaico"
+
+#: desktop/lumen_files_window.py.in
 msgid "Zoom in"
 msgstr "Ampliar"
 
