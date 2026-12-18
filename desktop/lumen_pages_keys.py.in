@@ -350,6 +350,8 @@ def mouse(app, page):
     card.row(_("Pixels before a drag starts"), app.cfg_number("mouse/dragThreshold", 1, 0, 100))
     card.row(_("Time at a screen edge before switching desktops (ms)"),
              app.cfg_number("mouse/screenEdgeWarpTime", 400, 0, 3000))
+    card.row(_("Time the wheel waits between desktop switches (ms)"),
+             app.cfg_number("mouse/wheelDesktopTime", 300, 0, 2000))
 
     rows = []
     app.widgets["search"] = filtered(page, rows)

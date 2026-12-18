@@ -872,6 +872,9 @@ msgstr "Píxeles antes de empezar a arrastrar"
 msgid "Time at a screen edge before switching desktops (ms)"
 msgstr "Tiempo en el borde antes de cambiar de escritorio (ms)"
 
+msgid "Time the wheel waits between desktop switches (ms)"
+msgstr "Espera de la rueda entre cambios de escritorio (ms)"
+
 msgid "Button: Left, Middle, Right, Up, Down, with C- A- S- W- in front"
 msgstr "Botón: Left, Middle, Right, Up, Down, con C- A- S- W- delante"
 
