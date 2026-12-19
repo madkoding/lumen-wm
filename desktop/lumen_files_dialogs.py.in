@@ -13,6 +13,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango
 
+import lumen_files_archive as arc
 import lumen_files_icons as icons
 from lumen_files_ops import FORMATS, Callbacks, Journal, Ops, archive_kind
 from lumen_files_view import label
@@ -170,6 +171,7 @@ class Clipboard:
         self.widget = Gtk.Invisible()
         self.widget.realize()
         self.data = None
+        self.uris, self.cut = [], False
         self.widget.connect("selection-get", self._get)
         self.widget.connect("selection-clear-event", self._cleared)
         for i, t in enumerate(_TARGETS):
@@ -181,6 +183,7 @@ class Clipboard:
             self.app.hold() if hold else self.app.release()
 
     def set(self, uris, cut):
+        self.uris, self.cut = list(uris), cut
         self.data = clipboard_data(uris, cut)
         if not Gtk.selection_owner_set(self.widget, Gdk.SELECTION_CLIPBOARD, Gtk.get_current_event_time()):
             self.data = None
@@ -200,6 +203,13 @@ class Clipboard:
     def _get(self, widget, selection, info, time_):
         if self.data is None or not 0 <= info < len(_TARGETS):
             return
+        if any(arc.split_uri(u) is not None for u in self.uris):
+            # another program reads only real files: what is in an archive is taken out for it, once
+            try:
+                self.data = clipboard_data(arc.real_files(self.uris), False)
+                self.uris = []
+            except (arc.TooBig, arc.NeedPassword, arc.Unreadable, ValueError, OSError, GLib.Error):
+                return
         t = _TARGETS[info]
         selection.set(selection.get_target(), 8, self.data.get(t, self.data[TEXT]))
 
@@ -210,6 +220,10 @@ class Clipboard:
 
     def request(self, callback):
         """callback(uris, cut) with the files on the clipboard, or (None, False) if there are none."""
+        if self.data is not None and self.uris:      # ours: as they were copied, also what is in an archive
+            uris, cut = list(self.uris), self.cut
+            GLib.idle_add(lambda: callback(uris, cut) and False)
+            return
         board = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         order = [GNOME, URIS, TEXT]
 

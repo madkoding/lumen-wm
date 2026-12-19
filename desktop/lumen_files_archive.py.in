@@ -382,6 +382,13 @@ def forget(archive_uri):
         _cache.pop(archive_uri, None)
 
 
+def writable_known(archive_uri):
+    """writable(), from what was read already only (never reads: for the main loop); False if not read yet."""
+    with _lock:
+        known = _cache.get(archive_uri)
+    return bool(known and known[1].writable)
+
+
 def writable(archive_uri):
     """The archive can be changed (its kind, not inside another, its file and folder writable)."""
     try:
@@ -907,3 +914,40 @@ def update(archive_uri, inner, path_, cancellable=None):
                      cancellable)
         finally:
             shutil.rmtree(stage, ignore_errors=True)
+
+
+# ---- handing files to other programs
+
+OUT_CAP = 200 * 1024 * 1024     # what is taken out at once for another program, at most
+
+
+class TooBig(Exception):
+    """What another program asks for is more than OUT_CAP: it should be taken out first."""
+
+
+def real_files(uris, cancellable=None):
+    """The URIs, those inside archives taken out into the cache first (as file:// URIs), for programs that read
+    only real files. TooBig over OUT_CAP; NeedPassword, Unreadable."""
+    inside = {}
+    for u in uris:
+        split = split_uri(u)
+        if split is not None and split[1]:
+            inside.setdefault(split[0], []).append(split[1])
+    total = sum(selection_size(listing(a, cancellable), inners) for a, inners in inside.items())
+    if total > OUT_CAP:
+        raise TooBig(total)
+    out = []
+    for u in uris:
+        split = split_uri(u)
+        if split is None or not split[1]:
+            out.append(u)
+        else:
+            out.append(Gio.File.new_for_path(open_copy(split[0], split[1], cancellable)).get_uri())
+    return out
+
+
+def outermost_file(uri):
+    """The URI of the real file an archive URI is in (the outermost archive)."""
+    while (split := split_uri(uri)) is not None:
+        uri = split[0]
+    return uri

@@ -3362,3 +3362,30 @@ msgstr "«%s» ya existe"
 
 msgid "A folder can't be moved into itself"
 msgstr "Una carpeta no se puede mover dentro de sí misma"
+
+msgid "Extract To"
+msgstr "Extraer en"
+
+msgid "_Extract"
+msgstr "_Extraer"
+
+msgid "Extract To…"
+msgstr "Extraer en…"
+
+msgid "Open With Other Application…"
+msgstr "Abrir con otra aplicación…"
+
+msgid "Delete from the Archive…"
+msgstr "Eliminar del archivo comprimido…"
+
+msgid "Files can't go from one archive into another yet: take them out first"
+msgstr "Los archivos aún no pueden pasar de un comprimido a otro: extráelos primero"
+
+msgid "Files are taken out of an archive only to a folder on this computer"
+msgstr "Los archivos de un comprimido solo se extraen a una carpeta de este equipo"
+
+msgid "Files can't be put into an archive yet"
+msgstr "Aún no se pueden poner archivos en un comprimido"
+
+msgid "It is too big, or can't be read, to hand over: extract it first"
+msgstr "Es demasiado grande, o no se puede leer, para entregarlo: extráelo primero"

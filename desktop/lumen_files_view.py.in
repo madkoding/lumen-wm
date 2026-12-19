@@ -13,6 +13,7 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango, PangoCairo
 
 import cairo
+import lumen_files_archive as arc
 import lumen_files_dust as dust
 from lumen_files_layout import LINE, MPAD, clamp_zoom, hit, icon_size, layout, neighbor, picture_height, visible
 from lumen_files_model import folder_icon
@@ -172,6 +173,8 @@ class FileView(Gtk.Box):
         "escape": (GObject.SignalFlags.RUN_LAST, None, ()),
         # files dropped: their URIs, the folder they go into, and what to do (drop_plan: never None)
         "dropped": (GObject.SignalFlags.RUN_LAST, None, (object, str, str)),
+        # something could not be done, and why
+        "refused": (GObject.SignalFlags.RUN_LAST, None, (str,)),
     }
 
     _ACTIONS = Gdk.DragAction.COPY | Gdk.DragAction.MOVE | Gdk.DragAction.LINK | Gdk.DragAction.ASK
@@ -582,7 +585,15 @@ class FileView(Gtk.Box):
                 "inode/directory" if e.is_dir else e.content_type), 0, 0)
 
     def _drag_get(self, area, context, data, info, time_):
-        data.set_uris(self.dragging)
+        uris = self.dragging
+        if any(arc.split_uri(u) is not None for u in uris):
+            # another program reads only real files: what is dragged out of an archive is taken out for it
+            try:
+                uris = arc.real_files(uris)
+            except (arc.TooBig, arc.NeedPassword, arc.Unreadable, ValueError, OSError, GLib.Error):
+                self.emit("refused", _("It is too big, or can't be read, to hand over: extract it first"))
+                return
+        data.set_uris(uris)
 
     def _drop_target(self, x, y, context):
         """The folder entry under x, y that is not being dragged itself, or None."""

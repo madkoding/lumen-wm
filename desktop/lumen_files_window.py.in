@@ -369,6 +369,7 @@ class Tab(Gtk.Box):
         self.view.connect("escape", lambda v: self.leave_search())
         self.view.connect("dropped", lambda v, uris, folder, plan: window.dropped(self, uris, folder, plan))
         self.view.connect("context", lambda v, entry, event: window.context_menu(self, event))
+        self.view.connect("refused", lambda v, text: self.say(text))
         self.view.drawn = lambda: window.describe_items(self)
         self.view.thumbs = window.thumbs
         self.pack_start(self.trashbar, False, False, 0)
@@ -1132,6 +1133,7 @@ class Window(Gtk.ApplicationWindow):
         self.a_link = simple("link", files(self._link))
         self.a_compress = simple("compress", files(self._compress))
         self.a_extract = simple("extract", files(self._extract))
+        self.a_extract_to = simple("extract-to", lambda a, v: self._extract(v.get_string()), "s")
         self.a_open = simple("open", files(self._open_selected))
         self.a_open_with = simple("open-with", lambda a, v: None if self._typing else self._open_with(v.get_string()),
                                   "s")
@@ -1314,6 +1316,20 @@ class Window(Gtk.ApplicationWindow):
                       (self.a_wallpaper, len(chosen) == 1 and not inside and self._image(chosen[0])),
                       (self.a_terminal, self._terminal_folder(tab) is not None)):
             a.set_enabled(on)
+        self.a_extract_to.set_enabled(self.a_extract.get_enabled())
+        if arc.split_uri(tab.uri) is not None:
+            self._archive_actions(tab, some)
+
+    def _archive_actions(self, tab, some):
+        """Inside an archive: taking out always; changing it only where it can be changed."""
+        w = arc.writable_known(arc.split_uri(tab.uri)[0])
+        for a, on in ((self.a_copy, some), (self.a_cut, False), (self.a_rename, some and w),
+                      (self.a_trash, some and w), (self.a_delete, some and w), (self.a_restore, False),
+                      (self.a_paste, w), (self.a_new_folder, w), (self.a_new_file, False), (self.a_empty, False),
+                      (self.a_link, False), (self.a_compress, False), (self.a_extract, some),
+                      (self.a_extract_to, some), (self.a_open, some), (self.a_open_with, some),
+                      (self.a_open_other, some), (self.a_wallpaper, False), (self.a_terminal, False)):
+            a.set_enabled(on)
 
     def _jobs_changed(self):
         self.a_operations.set_state(GLib.Variant("i", len(self.jobs.running)))
@@ -1376,6 +1392,18 @@ class Window(Gtk.ApplicationWindow):
         there does nothing."""
         if in_trash(folder):
             return      # nothing goes into the Trash but by trashing it
+        out_of = [u for u in uris if arc.split_uri(u) is not None]
+        if out_of:
+            if arc.split_uri(folder) is None:
+                self.take_out(tab, out_of, folder)
+            else:
+                tab.say(_("Files can't go from one archive into another yet: take them out first"))
+            uris = [u for u in uris if u not in out_of]
+            if not uris:
+                return
+        if arc.split_uri(folder) is not None:
+            self.put_in(tab, uris, folder, from_cut=from_cut and how == "move")
+            return
         d = Gio.File.new_for_uri(folder)
         here = [u for u in uris if how != "link" and _parent_is(u, d)]
         rest = [u for u in uris if u not in here]
@@ -1404,6 +1432,41 @@ class Window(Gtk.ApplicationWindow):
         title = {"copy": _("Copying"), "move": _("Moving"), "link": _("Making links")}[how]
         self._run(title, work, tab, select=True, bytes_=how != "link", after=after,
                   gone=rest if how == "move" else ())
+
+    def take_out(self, tab, uris, folder):
+        """Take the members uris (lumen-archive URIs) out of their archives into the real folder folder."""
+        dest = Gio.File.new_for_uri(folder).get_path()
+        if dest is None:
+            tab.say(_("Files are taken out of an archive only to a folder on this computer"))
+            return
+        groups = {}
+        for u in uris:
+            archive, inner = arc.split_uri(u)
+            if inner:
+                groups.setdefault(archive, []).append(inner)
+        trouble = []
+
+        def work(ops, job):
+            got = []
+            for archive, inners in groups.items():
+                if job.cancellable.is_cancelled():
+                    break
+                try:
+                    got += [Gio.File.new_for_path(p).get_uri()
+                            for p in arc.extract_members(archive, inners, dest, job.cancellable)]
+                except arc.NeedPassword as e:
+                    trouble.append((archive, isinstance(e, arc.WrongPassword)))
+            return got
+
+        def after(result):
+            if trouble:
+                archive, wrong = trouble[0]
+                self.ask_password(archive, wrong, lambda: self.take_out(tab, uris, folder))
+        self._run(_("Extracting"), work, tab, after=after)
+
+    def put_in(self, tab, uris, folder, from_cut=False):
+        """Put the files uris into the archive's folder folder (filled in by the next part)."""
+        tab.say(_("Files can't be put into an archive yet"))
 
     def dropped(self, tab, uris, folder, plan):
         """Files dropped on tab, into folder: plan is what lumen_files_view.drop_plan says to do."""
@@ -1517,13 +1580,22 @@ class Window(Gtk.ApplicationWindow):
                       select=True)
         compress_dialog(self, stem, existing, done)
 
-    def _extract(self):
+    def _extract(self, to=None):
+        """Extract Here, or into the folder to (a URI; "" asks for one)."""
         tab = self.tab
         chosen = tab.view.selection() if tab is not None else []
+        if to == "":
+            self._choose_folder(lambda uri: self._extract(uri))
+            return
+        if tab is not None and arc.split_uri(tab.uri) is not None:
+            if chosen:
+                beside = Gio.File.new_for_uri(arc.outermost_file(tab.uri)).get_parent()
+                self.take_out(tab, [e.uri for e in chosen], to or beside.get_uri())
+            return
         uris = [e.uri for e in chosen if can_extract(e.content_type)]
         if not uris or in_trash(tab.uri) or any(in_trash(u) for u in uris):
             return
-        folder = self._folder_of(tab, chosen)
+        folder = to or self._folder_of(tab, chosen)
         if folder is None:
             return
 
@@ -1535,6 +1607,24 @@ class Window(Gtk.ApplicationWindow):
                 got.append(ops.extract(u, folder, job.cancellable))
             return got
         self._run(_("Extracting"), work, tab, select=True)
+
+    def _choose_folder(self, then):
+        """Ask for a folder to extract into; then(its URI)."""
+        d = Gtk.FileChooserNative.new(_("Extract To"), self, Gtk.FileChooserAction.SELECT_FOLDER, _("_Extract"),
+                                      _("_Cancel"))
+        here = self.tab.uri if self.tab is not None else None
+        if here and arc.split_uri(here) is not None:
+            here = Gio.File.new_for_uri(arc.outermost_file(here)).get_parent().get_uri()
+        if here:
+            d.set_current_folder_uri(here)
+
+        def answered(dialog, response):
+            uri = dialog.get_uri() if response == Gtk.ResponseType.ACCEPT else None
+            dialog.destroy()
+            if uri:
+                then(uri)
+        d.connect("response", answered)
+        d.show()
 
     # ---- opening, and what runs on files
 
@@ -1788,6 +1878,9 @@ class Window(Gtk.ApplicationWindow):
         self._run(_("Redoing") if redo else _("Undoing"), work, tab, alone=True, after=after)
 
     def context_menu(self, tab, event):
+        if arc.split_uri(tab.uri) is not None:
+            self._archive_menu(tab, event)
+            return
         chosen = tab.view.selection()
         trash = in_trash(tab.uri) or any(in_trash(e.uri) for e in chosen)
         many = self._many(tab)
@@ -1839,6 +1932,7 @@ class Window(Gtk.ApplicationWindow):
                 more.append(_("Compress…"), "win.compress")
             if self.a_extract.get_enabled():
                 more.append(_("Extract Here"), "win.extract")
+                more.append(_("Extract To…"), "win.extract-to::")
             if self.a_wallpaper.get_enabled():
                 more.append(_("Set as Wallpaper"), "win.wallpaper")
             more.append(_("Open Terminal Here"), "win.open-terminal")
@@ -1850,6 +1944,29 @@ class Window(Gtk.ApplicationWindow):
         third.append(_("Undo"), "win.undo")
         third.append(_("Redo"), "win.redo")
         menu.append_section(None, third)
+        popup = Gtk.Menu.new_from_model(menu)
+        popup.get_style_context().add_class("files-menu")
+        popup.attach_to_widget(self, None)
+        popup.connect("deactivate", lambda m: GLib.idle_add(m.destroy))
+        popup.popup_at_pointer(event)
+
+    def _archive_menu(self, tab, event):
+        """The right-click menu inside an archive: only what can be done there."""
+        menu = Gio.Menu()
+        sections = (((_("Open"), "win.open"), (_("Open With Other Application…"), "win.open-with-other")),
+                    ((_("Copy"), "win.copy"), (_("Paste"), "win.paste")),
+                    ((_("Extract Here"), "win.extract"), (_("Extract To…"), "win.extract-to::")),
+                    ((_("Rename…"), "win.rename"), (_("New folder…"), "win.new-folder"),
+                     (_("Delete from the Archive…"), "win.delete")))
+        for items in sections:
+            section = Gio.Menu()
+            for text, action in items:
+                name = action.split("::")[0][4:]
+                a = self.lookup_action(name)
+                if a is not None and a.get_enabled():
+                    section.append(text, action)
+            if section.get_n_items():
+                menu.append_section(None, section)
         popup = Gtk.Menu.new_from_model(menu)
         popup.get_style_context().add_class("files-menu")
         popup.attach_to_widget(self, None)

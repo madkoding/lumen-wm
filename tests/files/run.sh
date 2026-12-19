@@ -1286,6 +1286,30 @@ until_ dialog '^Contraseña incorrecta$'; ok $? "a wrong one asks again, saying 
 xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Contraseña incorrecta$' | head -1)"
 xdotool type --delay 40 S; key Return
 until_ eval '[ -n "$(centre "$(inside "file://$A/e.7z" top.txt)")" ]'; ok $? "and the right one shows what is in it"
+# taking out: copy and paste, the clipboard for other programs, Extract Here and to a folder, a drag
+mkdir -p "$A/dst" "$A/to"
+do_ location "[<'$TZ_TOP'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" top.txt)")" ]'
+xdotool mousemove --window "$W" $(centre "$(inside "file://$A/t.zip" top.txt)") click 1; sleep 0.5
+! enabled cut; ok $? "Cut is not offered inside an archive"
+key ctrl+c
+clip text/uri-list | grep -q "^file://$XDG_CACHE_HOME/lumen-files/archives/.*/top.txt"
+ok $? "other programs get a real file from the clipboard"
+do_ location "[<'file://$A/dst'>]"; until_ at "$A/dst"
+key ctrl+v
+until_ eval '[ "$(cat "$A/dst/top.txt" 2>/dev/null)" = top ]'; ok $? "pasting a file copied from an archive takes it out"
+do_ location "[<'$TZ_TOP'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" a)")" ]'
+xdotool mousemove --window "$W" $(centre "$(inside "file://$A/t.zip" a)") click 1; sleep 0.5
+do_ extract
+until_ eval '[ "$(cat "$A/a/b.txt" 2>/dev/null)" = inner ]'; ok $? "Extract Here on a folder inside takes it out beside the archive"
+do_ extract-to "[<'file://$A/to'>]"
+until_ eval '[ "$(cat "$A/to/a/b.txt" 2>/dev/null)" = inner ]'; ok $? "and Extract to puts it in the folder chosen"
+rm -rf "$A/a"
+drag "$(inside "file://$A/t.zip" a)" $(side "file://$HOME")
+until_ eval '[ "$(cat "$HOME/a/b.txt" 2>/dev/null)" = inner ]'; ok $? "a folder dragged out of an archive is taken out with what is in it"
+[ -n "$(7z l -ba "$A/t.zip" a/b.txt)" ]; ok $? "and stays in the archive"
+rm -rf "$HOME/a"
 quit_app
 ON=
 fi
