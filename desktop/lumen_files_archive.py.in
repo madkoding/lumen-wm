@@ -4,7 +4,7 @@ members out, and changing them. No GTK.
 Inside an archive an entry's URI is lumen-archive://<the archive's URI, percent-encoded as one segment>/<path inside>;
 an archive inside one is itself such a URI. Passwords go to 7z through its standard input, never on its command
 line, and are kept in `passwords` (the archive's URI → the password) until the program ends."""
-import gettext, hashlib, os, re, shutil, subprocess, tarfile, threading, time
+import functools, gettext, hashlib, os, re, shutil, subprocess, tarfile, threading, time
 from dataclasses import dataclass
 from urllib.parse import quote, unquote
 
@@ -58,13 +58,16 @@ class Member:
     mtime: int
     encrypted: bool = False
     link: str | None = None     # a link's target ("" when the archive does not tell it); None if no link
+    raw: str | None = None      # its name as the archive has it (\\ between folders, bytes not UTF-8 as
+                                # surrogates), for 7z; None for a folder only implied by what is below it
 
 
 # ---- addresses
 
 def make_uri(archive_uri, inner=""):
     """The URI of inner (a path inside, "" for its top) in the archive at archive_uri."""
-    return _PREFIX + quote(archive_uri, safe="") + "/" + quote(inner.strip("/"), safe="/")
+    return _PREFIX + quote(archive_uri, safe="", errors="surrogateescape") + "/" + \
+        quote(inner.strip("/"), safe="/", errors="surrogateescape")
 
 
 def split_uri(uri):
@@ -73,7 +76,7 @@ def split_uri(uri):
         return None
     rest = uri[len(_PREFIX):]
     head, _sep, inner = rest.partition("/")
-    return unquote(head), unquote(inner).strip("/")
+    return unquote(head, errors="surrogateescape"), unquote(inner, errors="surrogateescape").strip("/")
 
 
 def name_of(uri):
@@ -153,7 +156,7 @@ def run_7z(args, archive_uri=None, cancellable=None, password=None, cwd="/"):
                 p.kill()
                 p.communicate()
                 raise GLib.Error.new_literal(Gio.io_error_quark(), _("Cancelled"), Gio.IOErrorEnum.CANCELLED) from None
-    return p.returncode, out.decode("utf-8", "replace")
+    return p.returncode, out.decode("utf-8", "surrogateescape")    # names go back to 7z as they came
 
 
 def password_trouble(text, archive_uri):
@@ -170,6 +173,19 @@ def password_trouble(text, archive_uri):
 passwords = {}
 _cache = {}             # archive URI -> ((size, mtime_ns), Listing)
 _lock = threading.Lock()
+_writers = {}           # archive URI -> the lock its changes take, one at a time
+
+
+def _one_at_a_time(change):
+    """A change to an archive waits for any other running on it: each copies the archive, changes the copy and
+    puts it in its place, so two at once would lose one of them."""
+    @functools.wraps(change)
+    def wrapper(archive_uri, *args, **kwargs):
+        with _lock:
+            writer = _writers.setdefault(archive_uri, threading.RLock())
+        with writer:
+            return change(archive_uri, *args, **kwargs)
+    return wrapper
 
 
 class Listing:
@@ -204,6 +220,16 @@ class Listing:
         return [m for p, m in self.members.items() if p == inner or p.startswith(inner + "/")]
 
 
+def _odd(members):
+    """Whether any of members has a name 7z must be given as the archive has it (not as its path inside)."""
+    return any(m.raw is not None and m.raw != m.path for m in members)
+
+
+def _raw_names(members):
+    """The names 7z knows members by: those the archive has an entry for."""
+    return [m.raw for m in members if m.raw is not None]
+
+
 def _clean(path):
     """A member's name as a path inside: / between parts, none empty, no . ."""
     return "/".join(p for p in re.split(r"[/\\]", path) if p not in ("", "."))
@@ -230,7 +256,8 @@ def parse_listing(text, kind, names_hidden=False, writable=False):
                 fields[key] = value
             elif line.endswith(" ="):
                 fields[line[:-2]] = ""
-        path = _clean(fields.get("Path", ""))
+        raw = fields.get("Path", "")
+        path = _clean(raw)
         if not path:
             continue
         attributes = fields.get("Attributes", "")
@@ -242,7 +269,7 @@ def parse_listing(text, kind, names_hidden=False, writable=False):
         except ValueError:
             size = 0
         members.append(Member(path, is_dir, 0 if is_dir else size, _time(fields.get("Modified", "")),
-                              fields.get("Encrypted") == "+", link if not is_dir else None))
+                              fields.get("Encrypted") == "+", link if not is_dir else None, raw))
     return Listing(kind, members, names_hidden, writable)
 
 
@@ -498,19 +525,27 @@ def extract_members(archive_uri, inners, dest_dir, cancellable=None, on_progress
         if lst.kind == "tar":
             _extract_tar(path, inners, tmp, cancellable)
         else:
-            status, text = run_7z(["x", "-o" + tmp, "-spd", "-bd", "-y", "-aou", "--", path] + inners, archive_uri,
-                                  cancellable)
-            trouble = password_trouble(text, archive_uri)
-            if trouble is not None:
-                raise trouble
-            if status != 0:
-                errors = [line.strip() for line in text.splitlines() if "ERROR" in line or "Error" in line]
-                raise Unreadable((errors or [_("7z failed")])[0])
+            # names the archive has otherwise (\\ between folders, not UTF-8) are asked for one by one, as it has
+            # them, and then put where their paths inside say
+            odd = _odd(chosen)
+            names = _raw_names(chosen) if odd else inners
+            for start in range(0, len(names), 1000):
+                status, text = run_7z(["x", "-o" + tmp, "-spd", "-bd", "-y", "-aou", "--", path] +
+                                      names[start:start + 1000], archive_uri, cancellable)
+                trouble = password_trouble(text, archive_uri)
+                if trouble is not None:
+                    raise trouble
+                if status != 0:
+                    errors = [line.strip() for line in text.splitlines() if "ERROR" in line or "Error" in line]
+                    raise Unreadable((errors or [_("7z failed")])[0])
+            if odd:
+                _to_paths(tmp, chosen)
         _check_links(tmp)
         for inner in inners:
             src = os.path.join(tmp, inner)
             if not os.path.lexists(src):
-                if lst.members[inner].is_dir:
+                # an empty folder may have no entry to take out; one with files below must have come out
+                if lst.members[inner].is_dir and not any(not m.is_dir for m in lst.below(inner)):
                     os.makedirs(src)
                 else:
                     raise Unreadable(_("“%s” could not be taken out") % inner)
@@ -534,6 +569,27 @@ def extract_members(archive_uri, inners, dest_dir, cancellable=None, on_progress
     return placed
 
 
+def _to_paths(tmp, members):
+    """Members taken out into tmp under the names the archive has, moved to their paths inside."""
+    for m in sorted(members, key=lambda m: m.path):
+        if m.raw is None or m.raw == m.path:
+            continue
+        dst = os.path.join(tmp, m.path)
+        if m.is_dir:
+            os.makedirs(dst, exist_ok=True)
+            continue
+        src = os.path.join(tmp, m.raw)
+        if os.path.lexists(src):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.replace(src, dst)
+    for m in members:       # folders made under the names the archive has, now empty
+        if m.is_dir and m.raw is not None and m.raw != m.path:
+            try:
+                os.rmdir(os.path.join(tmp, m.raw))
+            except OSError:
+                pass
+
+
 def selection_size(lst, inners):
     """The bytes of the files among inners and below them."""
     seen, total = set(), 0
@@ -552,6 +608,8 @@ def open_copy(archive_uri, inner, cancellable=None):
     """A copy of the member inner, taken out into the cache to be opened: <cache>/<key>/<inner>. Taken out again only
     when the archive changed since."""
     inner = _clean(inner)
+    if ".." in inner.split("/"):
+        raise ValueError(_("This archive is refused: something in it would be written outside its folder"))
     dest = os.path.join(cache_root(), key_of(archive_uri), inner)
     stamp = _stamp(local_path(archive_uri, cancellable))
     if _opened.get((archive_uri, inner)) == stamp and os.path.lexists(dest):
@@ -763,6 +821,7 @@ def _stage(paths_names):
     return stage
 
 
+@_one_at_a_time
 def add(archive_uri, paths, inner_dir, cancellable=None):
     """Put the files and folders at paths into the archive's folder inner_dir, each under its own name or the first
     free one like it. Their paths inside."""
@@ -792,6 +851,7 @@ def add(archive_uri, paths, inner_dir, cancellable=None):
     return placed
 
 
+@_one_at_a_time
 def delete(archive_uri, inners, cancellable=None):
     """Take the members inners (a folder with all below it) out of the archive, for good."""
     inners = [_clean(i) for i in inners]
@@ -806,11 +866,15 @@ def delete(archive_uri, inners, cancellable=None):
         # a folder implied by what is below it has no entry of its own to delete: delete what is below it
         named = []
         for i in inners:
+            if _odd(lst.below(i)):      # names the archive has otherwise: each, as it has it
+                named += _raw_names(lst.below(i))
+                continue
             named += [i] if _has_entry(lst, i) or not lst.members.get(i, Member(i, False, 0, 0)).is_dir else \
                 [m.path for m in lst.below(i) if m.path != i]
         _replace(archive_uri, path, _seven_change(archive_uri, lst, ["d"] + named, cancellable), cancellable)
 
 
+@_one_at_a_time
 def _renames(archive_uri, pairs, cancellable):
     """Rename members: pairs of (inner, new inner); a folder takes what is below it."""
     lst, path = _writing(archive_uri, cancellable)
@@ -828,9 +892,9 @@ def _renames(archive_uri, pairs, cancellable):
     for old, new in pairs:
         # folders implied by their children only have no entry of their own to rename: rename what is below
         for m in sorted(lst.below(old), key=lambda m: m.path):
-            if m.path == old and m.is_dir and not _has_entry(lst, old):
+            if m.raw is None:       # a folder implied by what is below: nothing of its own to rename
                 continue
-            args += [m.path, new + m.path[len(old):]]
+            args += [m.raw, new + m.path[len(old):]]
     _replace(archive_uri, path, _seven_change(archive_uri, lst, args, cancellable), cancellable)
 
 
@@ -840,6 +904,7 @@ def _has_entry(lst, inner):
     return m is not None and m.mtime != 0
 
 
+@_one_at_a_time
 def rename(archive_uri, inner, new_name, cancellable=None):
     """Give the member inner a new name, in its folder. Its new path inside. ValueError for a name taken or bad."""
     inner = _clean(inner)
@@ -853,6 +918,7 @@ def rename(archive_uri, inner, new_name, cancellable=None):
     return target
 
 
+@_one_at_a_time
 def move(archive_uri, inners, inner_dir, cancellable=None):
     """Move the members inners into the archive's folder inner_dir, free names taken where needed. Their new paths."""
     inner_dir = _clean(inner_dir)
@@ -871,6 +937,7 @@ def move(archive_uri, inners, inner_dir, cancellable=None):
     return [new for _old, new in pairs]
 
 
+@_one_at_a_time
 def mkdir(archive_uri, inner_dir, name, cancellable=None):
     """A new empty folder named so (or the first free name like it) in the archive's folder inner_dir. Its path."""
     inner_dir = _clean(inner_dir)
@@ -894,6 +961,7 @@ def mkdir(archive_uri, inner_dir, name, cancellable=None):
     return target
 
 
+@_one_at_a_time
 def update(archive_uri, inner, path_, cancellable=None):
     """Put the file at path_ in the archive in place of its member inner."""
     inner = _clean(inner)

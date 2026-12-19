@@ -169,6 +169,49 @@ class Changing(unittest.TestCase):
         arc.forget(uri)
         self.assertFalse(arc.writable(uri))
 
+    def test_changes_at_once_to_one_archive_all_stay(self):
+        import threading
+        for name, uri in self.each():
+            with self.subTest(name):
+                big = self.file("big-" + name, os.urandom(20 * 1024 * 1024))
+                errors = []
+
+                def run(f):
+                    try:
+                        f()
+                    except Exception as e:      # noqa: BLE001 (any is a failure here)
+                        errors.append(e)
+                one = threading.Thread(target=run, args=(lambda: arc.add(uri, [big], ""),))
+                two = threading.Thread(target=run, args=(lambda: arc.delete(uri, ["top.txt"]),))
+                one.start()
+                two.start()
+                one.join()
+                two.join()
+                self.assertEqual(errors, [])
+                arc.forget(uri)
+                names = {m.path for m in arc.listing(uri).members.values()}
+                self.assertIn(os.path.basename(big), names)
+                self.assertNotIn("top.txt", names)
+
+    def test_windows_names_are_deleted_and_renamed(self):
+        path = os.path.join(self.dir, "w.zip")
+        import zipfile
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("dir\\back.txt", b"back")
+            z.writestr("dir\\keep.txt", b"keep")
+            z.writestr("cafX.txt", b"cafe")
+        with open(path, "rb") as f:
+            data = f.read().replace(b"cafX", b"caf\x82")
+        with open(path, "wb") as f:
+            f.write(data)
+        uri = Gio.File.new_for_path(path).get_uri()
+        odd = os.fsdecode(b"caf\x82.txt")
+        arc.delete(uri, ["dir/back.txt"])
+        arc.rename(uri, odd, "cafe.txt")
+        arc.forget(uri)
+        self.assertEqual(sorted(m.path for m in arc.listing(uri).members.values()),
+                         ["cafe.txt", "dir", "dir/keep.txt"])
+
     def test_odd_names_go_in(self):
         p = self.file("-a*?.txt", b"odd")
         uri = make(os.path.join(self.dir, "t.7z"), {"x": b"x"})

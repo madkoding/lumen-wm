@@ -53,6 +53,54 @@ class TakingOut(unittest.TestCase):
         for n in names:
             self.assertEqual(self.read(os.path.join(self.dest, n)), n.encode())
 
+    def windows_zip(self):
+        """A zip as Windows tools make them: \\ between folders, a name in the OEM code page (not UTF-8)."""
+        path = os.path.join(self.dir, "w.zip")
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("dir\\back.txt", b"back")
+            z.writestr("dir\\sub\\deep.txt", b"deep")
+            z.writestr("cafX.txt", b"cafe")
+        with open(path, "rb") as f:
+            data = f.read().replace(b"cafX", b"caf\x82")
+        with open(path, "wb") as f:
+            f.write(data)
+        return Gio.File.new_for_path(path).get_uri()
+
+    def test_windows_names_come_out(self):
+        uri = self.windows_zip()
+        odd = os.fsdecode(b"caf\x82.txt")
+        self.assertEqual(sorted(m.path for m in arc.listing(uri).children("")), sorted(["dir", odd]))
+        got = arc.extract_members(uri, ["dir/back.txt"], self.dest)
+        self.assertEqual(self.read(got[0]), b"back")
+        got = arc.extract_members(uri, [odd], self.dest)
+        self.assertEqual(os.listdir(self.dest).count(odd), 1)
+        self.assertEqual(self.read(got[0]), b"cafe")
+        got = arc.extract_members(uri, ["dir"], self.dest)
+        self.assertEqual(self.read(os.path.join(got[0], "sub", "deep.txt")), b"deep")
+        self.assertEqual(self.read(os.path.join(got[0], "back.txt")), b"back")
+        # and its address goes and comes back
+        self.assertEqual(arc.split_uri(arc.make_uri(uri, odd)), (uri, odd))
+
+    def test_a_folder_that_does_not_come_out_is_an_error(self):
+        arc.listing(self.uri)
+        with mock.patch.object(arc, "run_7z", return_value=(0, "")):     # 7z says it went well, but nothing came
+            with self.assertRaises(arc.Unreadable):
+                arc.extract_members(self.uri, ["a"], self.dest)
+        self.assertEqual(os.listdir(self.dest), [])
+
+    def test_open_copy_writes_nothing_outside_the_cache(self):
+        bad = os.path.join(self.dir, "deep", "deeper", "bad.zip")
+        os.makedirs(os.path.dirname(bad))
+        with zipfile.ZipFile(bad, "w") as z:
+            z.writestr("../../../../outside/x", b"x")
+        uri = Gio.File.new_for_path(bad).get_uri()
+        inner = "../" * 4 + "outside/x"        # from the archive's folder in the cache, up to self.dir
+        where = os.path.normpath(os.path.join(arc.cache_root(), arc.key_of(uri), inner))
+        self.assertEqual(where, os.path.join(self.dir, "outside", "x"))
+        with self.assertRaises(ValueError):
+            arc.open_copy(uri, inner)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "outside")))
+
     def test_members_outside_are_refused(self):
         bad = os.path.join(self.dir, "bad.zip")
         with zipfile.ZipFile(bad, "w") as z:
