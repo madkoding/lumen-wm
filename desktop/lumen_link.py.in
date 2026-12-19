@@ -1,0 +1,167 @@
+"""What a link in a notification leads to: its page's Open Graph (or, lacking
+it, its title and description) and its picture, as chats show a link.
+
+Only http and https, only to hosts on the internet: a link that leads to this
+machine or its network is not followed (LUMEN_LINK_ALLOW names hosts that are,
+space-separated). Pages are read up to PAGE bytes, pictures up to PICTURE."""
+import ipaddress, os, re, socket, urllib.error, urllib.request
+from html import escape
+from html.parser import HTMLParser
+from urllib.parse import urljoin, urlparse
+
+TIMEOUT = 6
+PAGE, PICTURE = 768 * 1024, 5 * 1024 * 1024
+AGENT = "Mozilla/5.0 (X11; Linux x86_64; compatible; lumen-notify/1.0; link preview)"
+URL = re.compile(r"https?://[^\s<>\"'`]+", re.I)
+TRAILING = ".,;:!?)]}>»…"
+
+
+def bare(text):
+    """The links written in a text, in order, without what ends the sentence."""
+    found = []
+    for m in URL.finditer(text):
+        url = m.group(0)
+        while url and url[-1] in TRAILING and not (url[-1] == ")" and url.count("(") >= url.count(")")):
+            url = url[:-1]
+        if urlparse(url).netloc:
+            found.append(url)
+    return found
+
+
+def without(markup, url):
+    """The markup of a body with the link itself taken out: its preview says it.
+    What is left of the line around it stays."""
+    for form in sorted({escape(url, False), escape(url.rstrip("/"), False)}, key=len, reverse=True):
+        markup = markup.replace(form, "")
+    markup = re.sub(r"[ \t]{2,}", " ", markup)
+    return re.sub(r"[ \t]*\n\s*", "\n", markup).strip()
+
+
+def _public(host):
+    allowed = os.environ.get("LUMEN_LINK_ALLOW", "").split()
+    if host in allowed:
+        return True
+    try:
+        addresses = {a[4][0] for a in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)}
+    except (OSError, UnicodeError):
+        return False
+    for a in addresses:
+        ip = ipaddress.ip_address(a.split("%")[0])
+        if not ip.is_global or ip.is_multicast:
+            return False
+    return bool(addresses)
+
+
+def followable(url):
+    u = urlparse(url)
+    return u.scheme in ("http", "https") and bool(u.hostname) and _public(u.hostname)
+
+
+class _Guard(urllib.request.HTTPRedirectHandler):
+    """Every redirect is checked as the first link was."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not followable(newurl):
+            raise urllib.error.HTTPError(newurl, code, "not followed: " + newurl, headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_Guard)
+
+
+def _get(url, limit, accept):
+    """The first `limit` bytes at url, its content type and where it ended; None if it may not be read."""
+    if not followable(url):
+        return None
+    req = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": accept,
+                                               "Accept-Language": os.environ.get("LANG", "en").split(".")[0]
+                                               .replace("_", "-") + ",en;q=0.5"})
+    try:
+        with _opener.open(req, timeout=TIMEOUT) as r:
+            return r.read(limit + 1), r.headers.get_content_type(), r.headers.get_content_charset(), r.geturl()
+    except (OSError, ValueError, urllib.error.URLError):
+        return None
+
+
+class _Head(HTMLParser):
+    """The meta tags and the title of a page; it stops reading at the body."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.meta, self.title, self.intitle, self.icon = {}, "", False, None
+
+    def handle_starttag(self, tag, attrs):
+        a = {k.lower(): (v or "") for k, v in attrs}
+        if tag == "meta":
+            key = (a.get("property") or a.get("name") or "").lower().strip()
+            if key and "content" in a:
+                self.meta.setdefault(key, a["content"].strip())
+        elif tag == "title":
+            self.intitle = True
+        elif tag == "link" and not self.icon and "icon" in a.get("rel", "").lower().split():
+            self.icon = a.get("href")
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self.intitle = False
+
+    def handle_data(self, data):
+        if self.intitle:
+            self.title += data
+
+
+def _text(s, most):
+    s = re.sub(r"\s+", " ", s or "").strip()
+    return s if len(s) <= most else s[:most - 1].rstrip() + "…"
+
+
+def parse(html, url):
+    """{"url", "site", "title", "description", "image"} of a page, from its HTML; None with no title."""
+    head = _Head()
+    try:
+        head.feed(html)
+        head.close()
+    except AssertionError:          # what the parser gives up on
+        pass
+    m = head.meta
+    title = _text(m.get("og:title") or m.get("twitter:title") or head.title, 140)
+    if not title:
+        return None
+    image = m.get("og:image:secure_url") or m.get("og:image") or m.get("og:image:url") or \
+        m.get("twitter:image") or m.get("twitter:image:src")
+    site = m.get("og:site_name") or urlparse(url).hostname or ""
+    return {"url": url, "site": _text(site.removeprefix("www."), 60), "title": title,
+            "description": _text(m.get("og:description") or m.get("twitter:description") or m.get("description"),
+                                 300),
+            "image": urljoin(url, image) if image else None}
+
+
+def _decode(data, charset):
+    if not charset:
+        m = re.search(rb"<meta[^>]+charset=[\"']?([\w-]+)", data[:4096], re.I)
+        charset = m.group(1).decode("ascii") if m else "utf-8"
+    try:
+        return data.decode(charset, "replace")
+    except LookupError:
+        return data.decode("utf-8", "replace")
+
+
+def preview(url):
+    """What a link leads to, with its picture's bytes as "picture"; None if it can't be told.
+    It blocks: call it out of the main loop."""
+    got = _get(url, PAGE, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5")
+    if not got:
+        return None
+    data, kind, charset, where = got
+    if kind not in ("text/html", "application/xhtml+xml"):
+        return None
+    page = parse(_decode(data[:PAGE], charset), where)
+    if not page:
+        return None
+    page["url"] = url
+    page["picture"] = None
+    if page["image"]:
+        shot = _get(page["image"], PICTURE, "image/*")
+        if shot and shot[1].startswith("image/") and len(shot[0]) <= PICTURE:
+            page["picture"] = shot[0]
+    return page

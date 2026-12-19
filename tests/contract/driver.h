@@ -31,6 +31,7 @@ typedef enum {
     CT_CAP_CLIENT_DESKTOP  = 1 << 8, /* a client can ask for a desktop */
     CT_CAP_PIXELS          = 1 << 9, /* the driver can read the screen */
     CT_CAP_CLOSE_MARK      = 1 << 10, /* frames say when they are closing */
+    CT_CAP_WHEEL_DESKTOP   = 1 << 11, /* the wheel over the desktop switches desktops */
 } ct_caps;
 
 typedef enum {

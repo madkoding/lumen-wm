@@ -2,7 +2,7 @@ project('lumen-wm', 'c',
   version: '3.7',
   license: 'GPL-2.0-or-later',
   meson_version: '>= 0.62',
-  default_options: ['buildtype=debugoptimized', 'warning_level=0'])
+  default_options: ['buildtype=debugoptimized', 'warning_level=2'])
 
 # obrender (RR_) and obt (OBT_) keep their own versions for their .so files:
 # bump micro and interface/binary age as libtool's -version-info expects.
@@ -185,6 +185,14 @@ if use_wayland
   endif
 endif
 add_project_arguments(defs, language: 'c')
+
+# warning_level=2 is on for the core. These stay off: callbacks take
+# parameters they do not use, `{0}`-style initializers are fine, and the
+# deprecated GLib/rsvg calls need newer minimums than we support (g_memdup2
+# is GLib 2.68).
+add_project_arguments(cc.get_supported_arguments(
+  '-Wno-unused-parameter', '-Wno-missing-field-initializers',
+  '-Wno-deprecated-declarations'), language: 'c')
 
 paths = [
   '-DLOCALEDIR="@0@"'.format(localedir),
@@ -581,14 +589,15 @@ foreach m : ['lumen_theme', 'lumen_tray', 'lumen_markup', 'lumen_config', 'lumen
              'lumen_files_preview', 'lumen_files_ops', 'lumen_files_dialogs',
              'lumen_files_search', 'lumen_files_dbus',
              'lumen_files_icons', 'lumen_files_dust',
-             'lumen_files_apps', 'lumen_files_install', 'lumen_store', 'lumen_procs', 'lumen_textio']
+             'lumen_files_apps', 'lumen_files_archive', 'lumen_files_install', 'lumen_store', 'lumen_procs', 'lumen_textio',
+             'lumen_distro', 'lumen_link', 'lumen_md', 'lumen_aur']
   configure_file(input: 'desktop' / m + '.py.in', output: m + '.py',
                  configuration: tools, install_dir: pkgdatadir)
 endforeach
 install_data('data/lumen-settings.desktop',
              install_dir: get_option('datadir') / 'applications')
 foreach t : ['lumen-start', 'lumen-wallpaper', 'lumen-notify', 'lumen-settings', 'lumen-setup', 'lumen-files', 'lumen-settingsd', 'lumen-terminal',
-          'lumen-power', 'lumen-shot', 'lumen-tasks', 'lumen-edit', 'lumen-thumbd']
+          'lumen-power', 'lumen-shot', 'lumen-tasks', 'lumen-edit', 'lumen-notes', 'lumen-thumbd']
   configure_file(input: 'desktop' / t + '.py.in', output: t,
                  configuration: tools, install_dir: bindir,
                  install_mode: 'rwxr-xr-x')
@@ -596,7 +605,7 @@ endforeach
 install_data('desktop/examples/autostart', 'desktop/examples/picom.conf',
              install_dir: pkgdatadir / 'setup')
 install_data('data/lumen-files.desktop', 'data/lumen-terminal.desktop', 'data/lumen-tasks.desktop',
-             'data/lumen-shot.desktop', 'data/lumen-edit.desktop',
+             'data/lumen-shot.desktop', 'data/lumen-edit.desktop', 'data/lumen-notes.desktop',
              install_dir: get_option('datadir') / 'applications')
 configure_file(input: 'data/org.freedesktop.thumbnails.Thumbnailer1.service.in',
                output: 'org.freedesktop.thumbnails.Thumbnailer1.service',

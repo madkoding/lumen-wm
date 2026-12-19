@@ -334,7 +334,7 @@ static void request_configure(ObSurfaceId s, const ObConfigureRequest *req)
 
         if (req->fields & OB_CONFIGURE_STACK) {
             ObWindow *sibling = NULL;
-            gulong ignore_start;
+            gulong ignore_start = 0;
             gboolean ok = TRUE;
 
             /* get the sibling */

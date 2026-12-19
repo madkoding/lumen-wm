@@ -213,15 +213,25 @@ Lumen does not need XFCE: its own programs do what XFCE's did.
   battery is at 15 % and 5 % (needs `upower`).
 - `lumen-terminal`: a window for each terminal, in the theme's colours and the fixed-width font of the settings;
   `-e COMMAND`, `--working-directory`, `--title`, `--hold`. Ctrl+Shift+C and V copy and paste, Ctrl+click opens a link.
-  It needs `gir1.2-vte-2.91`. `sudo update-alternatives --set x-terminal-emulator /usr/bin/lumen-terminal` makes it the
-  system's.
+  It needs VTE for GTK 3 (`gir1.2-vte-2.91` on Debian, `vte291` on Fedora, `vte3` on Arch). On Debian and Ubuntu,
+  `sudo update-alternatives --set x-terminal-emulator /usr/bin/lumen-terminal` makes it the system's.
 - `lumen-thumbd` makes the thumbnails of the shared cache (the service tumbler was): it runs the programs that
   `/usr/share/thumbnailers/*.thumbnailer` name and is started by D-Bus when `lumen-files` asks. Copy
   `/usr/share/doc/lumen-wm/examples/org.freedesktop.thumbnails.Thumbnailer1.service` to
   `/usr/share/dbus-1/services/` once tumbler is gone. Drives that come in are mounted by `lumen-settingsd`
   (`/automount` = `false` in the `removable` channel turns it off).
+- `lumen-notes` opens Markdown (`.md`) to be read: only the text, formatted, with its pictures (local ones; nothing is
+  downloaded), tables, links that open on a click and task boxes that tick. Ctrl+E (or the pencil) edits on that same
+  text: Markdown's signs show on the cursor's line only, and a toolbar adds headings, bold, italic, strikethrough,
+  code, links, pictures, lists, tasks, quotes, code blocks and separators (Ctrl+B, Ctrl+I, Ctrl+K). It saves plain
+  Markdown and keeps the encoding, line ends and mode. It is the default for Markdown; *Default applications* in
+  lumen-settings changes that.
 - `lumen-edit` (a window for each file; keeps encoding, line ends and mode), `lumen-tasks` and `lumen-shot` (`--region`,
-  `--full`, `--window`, `--delay`; saved in `Pictures/Screenshots` and copied).
+  `--full`, `--window`, `--delay`; saved in `Pictures/Screenshots` and copied). After a drag (or a click, for the whole
+  monitor) `lumen-shot` shows a bar: keep the picture (Enter), copy it (Ctrl+C) or record that part of the screen (R) to
+  `Videos/Screencasts`, with the microphone and the desktop's sound or without (remembered in
+  `~/.config/lumen/shot.json`). Running it again while it records stops the recording. Recording needs `ffmpeg` (it
+  uses NVENC when there is an NVIDIA card), the sound `pactl`.
 
 ### Power and battery
 
@@ -286,7 +296,13 @@ start it for a notification sent before `lumen-notify` runs: copy the
 not disturb", when only critical ones show. The list keeps the last 50 until you log out; volume and brightness ones
 are not kept. HTML from web apps is shown as text, with a
 thumbnail for a picture that is a local file or comes inside the
-message; nothing is downloaded, and video and sound are only named.
+message; video and sound are only named, and a picture on the web is not downloaded.
+
+A link in a notification shows as what it leads to, as chats show it: the page's picture, site, title and description
+(its Open Graph, or else its title), in place of the link itself. A click on it opens the link. Only the first link of
+each notification is read, over http or https, and only from hosts on the internet: a link to this machine or its
+network is left as it is (`LUMEN_LINK_ALLOW="host …"` in lumen-notify's environment names hosts that are read anyway).
+Reading a link tells its site that someone opened it, as a chat's preview does.
 
 ### Files
 
@@ -298,12 +314,47 @@ of tabs). It needs `python3-gi` and
 
 A new window opens as big as, and where, the last one was left.
 
-Dropping a `.deb` or an AppImage on `~/Applications` installs it, after asking: the package with `apt-get`, as
-administrator (through `pkexec`, or `sudo`), leaving a link to its application there; the AppImage is moved there, allowed
+Dropping a package of the system's own (a `.deb` on Debian and Ubuntu, an `.rpm` on Fedora and openSUSE, a
+`.pkg.tar.zst` on Arch) or an AppImage on `~/Applications` installs it, after asking: the package with `apt-get`, `dnf`,
+`zypper` or `pacman`, as administrator (through `pkexec`, or `sudo`), leaving a link to its application there; the AppImage is moved there, allowed
 to run and added to the start menu. In that folder applications show by their name alone, and a double click runs them.
 
-`lumen-files --set-default` makes it your file manager, for you alone: folders open in it
-(`inode/directory` in `~/.config/mimeapps.list`), and "show in folder" from browsers and other applications
+An AppImage is looked at first: an empty file, a web page saved by mistake or a download that did not finish is not
+installed, and the window says to download it again. Its entry in the start menu takes the name, icon, categories and
+kinds of files of the AppImage's own `.desktop` file, read with `unsquashfs` (from `squashfs-tools`, which `lumen-setup`
+offers) without running anything of it; without `unsquashfs` the entry has the file's name and a plain icon. One whose
+runtime needs FUSE 2, where the system has only FUSE 3, runs extracted (`APPIMAGE_EXTRACT_AND_RUN=1`). AppImages copied
+into `~/Applications` by hand join the start menu when the folder is opened.
+
+Before a package is installed, its window says what else comes with it and what it would remove (on Debian and Arch;
+on Fedora and openSUSE, which can't tell without being administrator, the installed packages it says it conflicts
+with). Nothing is removed unless you tick *Remove them to install it*. Its optional dependencies not installed yet show
+with boxes: Debian's Recommends and the weak dependencies rpm recommends ticked, as they were installed before, the
+suggested ones and Arch's optdepends not. The ticked ones are installed with it, as dependencies.
+
+On Arch, a `PKGBUILD`, a folder with one (a `git clone` of an AUR package) or the AUR's snapshot of one (the `.tar.gz`
+of its page) dropped on `~/Applications` is built and installed. Its `.SRCINFO` (or, lacking it, the PKGBUILD's
+arrays, read without running anything) says what it needs: what isn't installed comes from the repositories, or else
+from the AUR (aur.archlinux.org, asked only then). Each PKGBUILD shows in a tab, with its install script and its
+local files; *Build and Install* stays off until every tab was seen. Then the repositories' packages are installed as
+dependencies, the AUR ones are built with `makepkg` as you, in `~/.cache/lumen-files/aur`, those that others need
+first, and each group is installed with `pacman -U` (the AUR dependencies as dependencies). It needs `base-devel`.
+
+Archives are folders in `lumen-files`, in place of Engrampa (it needs `7z`, from `7zip` or `p7zip-full`; `zstd` to
+write `.tar.zst`). A double click on a `.zip`, `.7z`, `.rar`, a tar (`.tar.gz`, `.tar.xz`, `.tar.bz2`, `.tar.zst`), an
+`.iso` or a single compressed file goes into it, with the archive in the path bar; Up and Back leave it. What is in
+it is taken out by Copy and Paste, a drag to a folder or another program, *Extract Here* and *Extract To…*; it
+changes by Paste, a drop (also on the archive's icon), F2, New Folder and Delete (asked first: it can't be undone).
+A file opened from an archive is a copy in `~/.cache/lumen-files/archives` (gone after a day); once it changes, a
+bar offers to put it back, and quitting asks about the changes not put back. Archives with a password ask for it,
+again if it was wrong; it is kept in memory until `lumen-files` quits, never written anywhere. *Compress…* makes a
+`.zip` (AES-256) or `.7z` (its names hidden too) with a password if one is typed. These can only be read: `.rar`,
+`.iso`, `.cab`, `.cpio`, `.lha`, `.arj`, single compressed files, archives inside archives, and archives in a folder
+you can't write; nothing in an archive is written outside the folder it goes to, by its name or by a link.
+Programs given a file from an archive (by a drag, the clipboard or *Open With*) get it taken out first, up to 200 MB.
+
+`lumen-files --set-default` makes it your file manager, for you alone: folders and archives open in it
+(`inode/directory` and the archive types in `~/.config/mimeapps.list`), and "show in folder" from browsers and other applications
 (`org.freedesktop.FileManager1`) opens it with the file selected, through a service file in
 `~/.local/share/dbus-1/services`. `lumen-files --unset-default` puts back what was there before, and leaves
 anything you changed since. Run both as yourself, not with `sudo`. If your desktop has its own list

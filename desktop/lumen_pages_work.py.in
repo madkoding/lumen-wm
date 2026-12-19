@@ -1,5 +1,4 @@
 """The work environment: turning it on, its hours, what it opens, its mark."""
-import os
 
 from gi.repository import Gdk, Gtk
 

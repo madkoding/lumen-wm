@@ -1,8 +1,14 @@
-"""The Applications folder of lumen-files (~/Applications): how its applications are named, and installing a .deb
-or an AppImage into it. No GTK."""
-import os, re, shutil, subprocess
+"""The Applications folder of lumen-files (~/Applications): how its applications are named, and installing into it
+an AppImage or a package of the system's own (.deb, .rpm, .pkg.tar.zst). No GTK."""
+import ctypes.util, os, re, shutil, struct, subprocess, tempfile, threading
 
 from gi.repository import Gio, GLib
+
+import lumen_aur
+import lumen_distro
+
+# the system's family of packages (lumen_distro), found once
+FAMILY = lumen_distro.family()
 
 _ARCH = r"[-_. ](x86[-_]64|amd64|aarch64|arm64|x64|x86|i386|linux|all)"
 _VERSION = r"[-_ ]v?\d+([._+~]\d+)+.*$"
@@ -18,18 +24,25 @@ def is_apps(uri):
     return path is not None and os.path.realpath(path) == os.path.realpath(folder())
 
 
-def kind(uri):
-    """"deb" or "appimage" for what can be installed, else None."""
+def kind(uri, fam=None):
+    """"package" for a package of the system's own, "appimage", "aur" for a PKGBUILD (on Arch: the file, a folder
+    with one or the AUR's snapshot of one), or None for what cannot be installed."""
     path = Gio.File.new_for_uri(uri).get_path()
-    if path is None or not os.path.isfile(path):
+    if path is None:
         return None
-    low = path.lower()
-    return "deb" if low.endswith(".deb") else "appimage" if low.endswith(".appimage") else None
+    if (fam or FAMILY) == "arch" and lumen_aur.source(path):
+        return "aur"
+    if not os.path.isfile(path):
+        return None
+    if lumen_distro.is_package_file(path, fam or FAMILY):
+        return "package"
+    return "appimage" if path.lower().endswith(".appimage") else None
 
 
 def app_name(filename):
     """Just the application's name: without the extension, the version and the machine it is for."""
-    stem = re.sub(r"\.(appimage|desktop|deb|flatpakref|sh|run|bin|exe)$", "", filename, flags=re.I)
+    stem = re.sub(r"\.(appimage|desktop|deb|rpm|pkg\.tar(\.\w+)?|flatpakref|sh|run|bin|exe)$", "", filename,
+                  flags=re.I)
     name = re.sub(_VERSION, "", stem)
     name = re.sub("(" + _ARCH + ")+$", "", name, flags=re.I)
     return name or stem or filename
@@ -48,6 +61,17 @@ def shown(path, is_dir):
         if app is not None:
             icon = app.get_icon()
             return app.get_display_name(), icon.to_string() if icon else None
+    if filename.lower().endswith(".appimage"):
+        entry = _entry_of(path)         # an installed AppImage: as the start menu shows it
+        if entry is not None:
+            key = GLib.KeyFile()
+            try:
+                key.load_from_file(entry, GLib.KeyFileFlags.NONE)
+                name = key.get_locale_string("Desktop Entry", "Name", None)
+                icon = key.get_string("Desktop Entry", "Icon")
+                return name or app_name(filename), icon or None
+            except GLib.Error:
+                pass
     return app_name(filename), None
 
 
@@ -68,53 +92,100 @@ def launchable(path):
     return None
 
 
-def deb_info(path):
+def package_info(path, fam=None):
     """{"Package", "Version", "Description", "More"} of the package in path. OSError if it is not one."""
-    r = subprocess.run(["dpkg-deb", "-f", os.path.abspath(path), "Package", "Version", "Description"],
-                       capture_output=True, encoding="utf-8", errors="replace",     # control files are UTF-8
-                       env=dict(os.environ, LC_ALL="C"))
-    out, more = {}, []
-    for line in r.stdout.splitlines():
-        key, sep, value = line.partition(": ")
-        if sep and not key.startswith(" "):
-            out[key] = value
-        elif line.startswith(" "):          # the long description goes on in indented lines; " ." is a blank one
-            more.append("" if line.strip() == "." else line.strip())
-    out["More"] = "\n".join(more).strip()
-    if r.returncode or not re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", out.get("Package", "")):
-        raise OSError(r.stderr.strip() or "not a Debian package")
+    return lumen_distro.package_info(path, fam or FAMILY)
+
+
+def install_command(path, have=shutil.which, silent_sudo=None, fam=None, optional=(), remove=False):
+    """What installs the package in path as administrator, asking for the password if one is needed, with the
+    optional dependencies chosen. It removes other packages to make room only with remove."""
+    return _as_admin(lumen_distro.install_args(path, fam or FAMILY, optional, remove), have, silent_sudo)
+
+
+def as_admin(cmd, have=shutil.which, silent_sudo=None):
+    """cmd as administrator, asking for the password if one is needed."""
+    return _as_admin(cmd, have, silent_sudo)
+
+
+def what_it_changes(path, optional=(), fam=None):
+    """{"install": names, "remove": names, "error": text or None} that installing the package file would do, with
+    the optional dependencies chosen. Where the system can't tell without being administrator: the installed
+    packages the file says it conflicts with."""
+    fam = fam or FAMILY
+    out = {"install": [], "remove": [], "error": None}
+    argv = lumen_distro.preview_args(path, fam, optional)
+    if argv:
+        try:
+            r = subprocess.run(argv, capture_output=True, encoding="utf-8", errors="replace", timeout=60,
+                               env=dict(os.environ, LC_ALL="C"))
+        except (OSError, subprocess.SubprocessError) as e:
+            r = None
+            out["error"] = str(e)
+        if r is not None:
+            out.update(lumen_distro.read_preview(r.stdout, fam))
+            if r.returncode:
+                lines = [line for line in (r.stderr or r.stdout).strip().splitlines() if line.strip()]
+                out["error"] = "\n".join(lines[-4:])
+    if fam == "arch" or not argv:
+        # pacman's preview and dnf's/zypper's lack of one leave out what conflicts
+        out["remove"] += [n for n in lumen_distro.declared_conflicts(path, fam) if n not in out["remove"]]
+        if fam == "arch" and out["error"] and out["remove"]:
+            out["error"] = None             # it failed on the conflict that is shown
     return out
 
 
-def deb_command(path, have=shutil.which, silent_sudo=None):
-    """What installs the package in path as administrator, asking for the password if one is needed. It never
-    removes other packages to make room."""
-    return _as_admin(["install", "-y", "--no-remove", os.path.abspath(path)], have, silent_sudo)
+def optional_deps(path, fam=None):
+    """[(name, what it is for, ticked at first)] of the package file, the ones not installed."""
+    return lumen_distro.optional_deps(path, fam or FAMILY)
 
 
-def remove_command(package, have=shutil.which, silent_sudo=None):
-    """What uninstalls package as administrator; its settings stay, as `apt remove` leaves them."""
-    return _as_admin(["remove", "-y", package], have, silent_sudo)
+def remove_command(package, have=shutil.which, silent_sudo=None, fam=None):
+    """What uninstalls package as administrator; its settings stay."""
+    return _as_admin(lumen_distro.remove_args(package, fam or FAMILY), have, silent_sudo)
 
 
-def _as_admin(args, have, silent_sudo):
-    apt = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get"] + args
+# terminals by their desktop file, after x-terminal-emulator (Debian's), and what runs a command in each
+TERMINALS = (("lumen-terminal", "-x"), ("xfce4-terminal", "-x"), ("org.gnome.Terminal", "--"),
+             ("org.gnome.Console", "--"), ("org.kde.konsole", "-e"), ("Alacritty", "-e"), ("kitty", None),
+             ("foot", None), ("debian-xterm", "-e"), ("xterm", "-e"))
+
+
+def terminal(have=shutil.which):
+    """(the program of a terminal there is, what goes before the command it should run) or (None, None)."""
+    path = have("x-terminal-emulator")
+    if path:
+        return path, "-e"
+    for name, flag in TERMINALS:
+        try:
+            info = Gio.DesktopAppInfo.new(name + ".desktop")
+        except TypeError:
+            info = None
+        exe = info.get_executable() if info is not None else (name if name == "xterm" else None)
+        path = have(exe) if exe else None
+        if path:
+            return path, flag
+    return None, None
+
+
+def _as_admin(cmd, have, silent_sudo):
     if have("pkexec"):
-        return ["pkexec"] + apt
+        return ["pkexec"] + cmd
     if silent_sudo is None:
         silent_sudo = bool(have("sudo")) and subprocess.run(["sudo", "-n", "true"],
                                                             capture_output=True).returncode == 0
     if silent_sudo:
-        return ["sudo", "-n"] + apt
+        return ["sudo", "-n"] + cmd
     # in a terminal, where sudo can ask; it stays open if something fails
-    return ["x-terminal-emulator", "-e", "sh", "-c", 'sudo "$@" || { echo; read -r _; exit 1; }', "sh"] + apt
+    program, flag = terminal(have)
+    return ([program or "xterm"] + ([flag] if flag else []) +
+            ["sh", "-c", 'sudo "$@" || { echo; read -r _; exit 1; }', "sh"] + cmd)
 
 
 def package_launchers(package):
     """The .desktop files the installed package offers as applications."""
-    r = subprocess.run(["dpkg-query", "-L", package], capture_output=True, text=True, errors="replace")
     found = []
-    for path in r.stdout.splitlines():
+    for path in lumen_distro.package_files(package, FAMILY):
         if path.startswith("/usr/share/applications/") and path.endswith(".desktop"):
             try:
                 app = Gio.DesktopAppInfo.new_from_filename(path)
@@ -138,15 +209,246 @@ def link_launchers(paths):
     return out
 
 
-def _exec_quoted(path):
-    """path as an argument of a .desktop file's Exec."""
-    quoted = re.sub(r'(["`$\\])', r"\\\1", path).replace("\\", "\\\\").replace("%", "%%")
-    return '"%s"' % quoted
+# ---- AppImages
+
+# what the start of an AppImage says: an ELF program (its runtime), "AI" and its type, then its filesystem
+_ELF = b"\x7fELF"
+_SQUASHFS = b"hsqs"
+_ICON_BYTES = 1 << 20
+_ENTRY_BYTES = 256 << 10
+# the keys of an AppImage's own .desktop file its entry in the start menu keeps
+_KEPT = re.compile(r"^((Name|GenericName|Comment|Keywords)(\[[^\]]+\])?|Categories|StartupWMClass|MimeType|Terminal)$")
+
+
+class BadAppImage(OSError):
+    """It is not an AppImage that can run: reason is "empty", "not-program" or "incomplete"."""
+
+    def __init__(self, reason, path=None):
+        super().__init__(8, reason, path)        # ENOEXEC
+        self.reason = reason
+
+
+def _runtime_end(head):
+    """Where the filesystem starts, after the runtime: the end of its ELF section headers. None if no ELF."""
+    if len(head) < 64 or head[:4] != _ELF or head[4] not in (1, 2) or head[5] not in (1, 2):
+        return None
+    end = "<" if head[5] == 1 else ">"
+    if head[4] == 2:
+        shoff, = struct.unpack_from(end + "Q", head, 0x28)
+        size, count = struct.unpack_from(end + "HH", head, 0x3A)
+    else:
+        shoff, = struct.unpack_from(end + "I", head, 0x20)
+        size, count = struct.unpack_from(end + "HH", head, 0x2E)
+    return shoff + size * count
+
+
+def _filesystem(path):
+    """(offset of its SquashFS or None, file size). OSError if it can't be read."""
+    with open(path, "rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        head = f.read(64)
+        start = _runtime_end(head)
+        if start is None or start + 48 > size:
+            return None, size
+        f.seek(start)
+        sb = f.read(48)
+    return (start if sb[:4] == _SQUASHFS else None), size
+
+
+def check_appimage(path):
+    """None if the file at path is a whole AppImage, else why not: "empty", "not-program" (a web page saved by
+    mistake, say) or "incomplete" (a download that did not finish)."""
+    with open(path, "rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        head = f.read(64)
+    if size == 0:
+        return "empty"
+    start = _runtime_end(head)
+    if start is None:
+        return "not-program"
+    if head[8:11] == b"AI\x01":
+        return None                     # type 1: an ISO 9660 image, read from the start
+    if start > size:
+        return "incomplete"
+    with open(path, "rb") as f:
+        f.seek(start)
+        sb = f.read(48)
+    if sb[:4] == _SQUASHFS:
+        used, = struct.unpack_from("<Q", sb, 40)
+        if start + used > size:
+            return "incomplete"
+    elif head[8:11] != b"AI\x02":
+        return "not-program"            # an ELF program, but no AppImage
+    return None
+
+
+def _has_fuse2():
+    return ctypes.util.find_library("fuse") is not None
+
+
+def run_argv(path, fuse2=None):
+    """What runs the AppImage at path: itself, or, where its runtime needs FUSE 2 and the system lacks it,
+    itself extracted first (as AppImages do when asked)."""
+    try:
+        start, _size = _filesystem(path)
+        with open(path, "rb") as f:
+            needs = b"libfuse.so.2" in f.read(min(start or (4 << 20), 4 << 20))
+    except OSError:
+        needs = False
+    if needs and not (_has_fuse2() if fuse2 is None else fuse2):
+        return ["env", "APPIMAGE_EXTRACT_AND_RUN=1", path]
+    return [path]
+
+
+def appimage_meta(path, unsquashfs=None):
+    """{"entry": GLib.KeyFile of its own .desktop file or None, "icon": (bytes, "png" or "svg") or None}, read
+    with unsquashfs, without running anything of it; empty where there is no unsquashfs or it can't be read."""
+    tool = unsquashfs or shutil.which("unsquashfs")
+    out = {"entry": None, "icon": None}
+    try:
+        start, _size = _filesystem(path)
+    except OSError:
+        return out
+    if not tool or start is None:
+        return out
+    base = [tool, "-o", str(start)]
+    try:
+        listing = subprocess.run(base + ["-l", "-max-depth", "1", path], capture_output=True, timeout=30,
+                                 encoding="utf-8", errors="surrogateescape").stdout
+    except (OSError, subprocess.SubprocessError):
+        return out
+    names = [line[len("squashfs-root/"):] for line in listing.splitlines() if line.startswith("squashfs-root/")]
+    desktop = next((n for n in sorted(names) if n.endswith(".desktop") and "/" not in n), None)
+    icons = [n for n in names if n == ".DirIcon" or re.search(r"\.(png|svg)$", n)]
+    wanted = ([desktop] if desktop else []) + icons
+    if not wanted:
+        return out
+    with tempfile.TemporaryDirectory() as tmp:
+        root = os.path.join(tmp, "r")
+        try:
+            subprocess.run(base + ["-d", root, "-q", "-n", "-no-xattrs", "-follow", path] + wanted,
+                           capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return out
+
+        def inside(name):
+            real = os.path.realpath(os.path.join(root, name))
+            return real if real.startswith(root + os.sep) and os.path.isfile(real) else None
+
+        entry = inside(desktop) if desktop else None
+        if entry and os.path.getsize(entry) <= _ENTRY_BYTES:
+            key = GLib.KeyFile()
+            try:
+                key.load_from_file(entry, GLib.KeyFileFlags.KEEP_TRANSLATIONS)
+                if key.has_group("Desktop Entry"):
+                    out["entry"] = key
+            except GLib.Error:
+                pass
+        named = []
+        if out["entry"] is not None:
+            try:
+                icon = out["entry"].get_string("Desktop Entry", "Icon")
+                named = [icon + ".png", icon + ".svg"]
+            except GLib.Error:
+                pass
+        for name in [".DirIcon"] + named + icons:
+            found = inside(name) if name in names else None
+            if found and os.path.getsize(found) <= _ICON_BYTES:
+                with open(found, "rb") as f:
+                    data = f.read()
+                if data.startswith(b"\x89PNG\r\n\x1a\n"):
+                    out["icon"] = (data, "png")
+                elif b"<svg" in data[:4096]:
+                    out["icon"] = (data, "svg")
+                if out["icon"]:
+                    break
+    return out
+
+
+def _exec_arg(arg):
+    """arg as one argument of a .desktop file's Exec (before the key file's own escaping)."""
+    return '"%s"' % re.sub(r'(["`$\\])', r"\\\1", arg).replace("%", "%%")
+
+
+def _entries():
+    return os.path.join(GLib.get_user_data_dir(), "applications")
+
+
+def _icons():
+    return os.path.join(GLib.get_user_data_dir(), "icons", "lumen-appimage")
+
+
+def _entry_of(path):
+    """The start menu entry made for the AppImage at path, or None."""
+    try:
+        names = os.listdir(_entries())
+    except OSError:
+        return None
+    for name in names:
+        if name.startswith("lumen-appimage-") and name.endswith(".desktop"):
+            entry = os.path.join(_entries(), name)
+            key = GLib.KeyFile()
+            try:
+                key.load_from_file(entry, GLib.KeyFileFlags.NONE)
+                if key.get_string("Desktop Entry", "TryExec") in (path, path.replace("\\", "\\\\")):
+                    return entry
+            except GLib.Error:
+                pass
+    return None
+
+
+def menu_entry(path):
+    """The start menu entry of the installed AppImage at path, or None."""
+    return _entry_of(path)
+
+
+def add_to_menu(path, unsquashfs=None, fuse2=None):
+    """Put the AppImage at path in the start menu, with its own name, icon and kinds of files where it tells
+    them. The entry's path, or None for a path that can't be in one."""
+    if "\n" in path or "\r" in path:
+        return None
+    stem = re.sub(r"[^\w.-]", "_", app_name(os.path.basename(path)))
+    entry = _entry_of(path) or os.path.join(_entries(), "lumen-appimage-%s.desktop" % stem)
+    taken = 1
+    while os.path.exists(entry) and _entry_of(path) != entry:
+        taken += 1
+        entry = os.path.join(_entries(), "lumen-appimage-%s-%d.desktop" % (stem, taken))
+    meta = appimage_meta(path, unsquashfs)
+    key, own = GLib.KeyFile(), meta["entry"]
+    g = "Desktop Entry"
+    key.set_string(g, "Type", "Application")
+    key.set_string(g, "Name", app_name(os.path.basename(path)))
+    code = ""
+    if own is not None:
+        for k in own.get_keys(g)[0]:
+            if _KEPT.match(k):
+                key.set_value(g, k, own.get_value(g, k))
+        try:
+            code = next(iter(re.findall(r"%[fFuU]", own.get_string(g, "Exec"))), "")
+        except GLib.Error:
+            pass
+    key.set_string(g, "Exec", " ".join(_exec_arg(a) for a in run_argv(path, fuse2)) + (" " + code if code else ""))
+    key.set_string(g, "TryExec", path)
+    icon = "application-x-executable"
+    if meta["icon"]:
+        data, ext = meta["icon"]
+        os.makedirs(_icons(), exist_ok=True)
+        icon = os.path.join(_icons(), os.path.basename(entry)[:-len(".desktop")] + "." + ext)
+        with open(icon, "wb") as f:
+            f.write(data)
+    key.set_string(g, "Icon", icon)
+    os.makedirs(_entries(), exist_ok=True)
+    key.save_to_file(entry)
+    return entry
 
 
 def install_appimage(source):
     """Move the AppImage at source into the Applications folder, let it run, and put it in the start menu.
-    Its URI there. OSError if it cannot be, or if one of its name is there already."""
+    Its URI there. BadAppImage if it is not a whole one; OSError if it cannot be, or if one of its name is
+    there already."""
+    reason = check_appimage(source)
+    if reason:
+        raise BadAppImage(reason, source)
     os.makedirs(folder(), exist_ok=True)
     dest = os.path.join(folder(), os.path.basename(source))
     if os.path.realpath(source) != os.path.realpath(dest):
@@ -154,15 +456,38 @@ def install_appimage(source):
             raise FileExistsError(17, os.strerror(17), dest)
         shutil.move(source, dest)
     os.chmod(dest, os.stat(dest).st_mode | 0o700)
-    if "\n" not in dest:
-        name = app_name(os.path.basename(dest)).replace("\n", " ")
-        entry = os.path.join(GLib.get_user_data_dir(), "applications",
-                             "lumen-appimage-%s.desktop" % re.sub(r"[^\w.-]", "_", name))
-        os.makedirs(os.path.dirname(entry), exist_ok=True)
-        with open(entry, "w", errors="surrogateescape") as f:
-            f.write("[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nTryExec=%s\n"
-                    "Icon=application-x-executable\n" % (name, _exec_quoted(dest), dest.replace("\\", "\\\\")))
+    add_to_menu(dest)
     return Gio.File.new_for_path(dest).get_uri()
+
+
+_adopting = threading.Lock()
+
+
+def adopt_appimages():
+    """Put in the start menu the AppImages of the Applications folder that are not there yet (as ones copied in
+    by hand): only whole ones, that may run. Their entries' paths."""
+    with _adopting:
+        return _adopt()
+
+
+def _adopt():
+    try:
+        names = sorted(os.listdir(folder()))
+    except OSError:
+        return []
+    made = []
+    for name in names:
+        path = os.path.join(folder(), name)
+        try:
+            if (not name.lower().endswith(".appimage") or not os.path.isfile(path) or os.path.islink(path)
+                    or not os.access(path, os.X_OK) or _entry_of(path) or check_appimage(path)):
+                continue
+            entry = add_to_menu(path)
+        except OSError:
+            continue
+        if entry:
+            made.append(entry)
+    return made
 
 
 def package_of(link):
@@ -171,34 +496,31 @@ def package_of(link):
         return None
     target = os.path.normpath(os.path.join(os.path.dirname(link), os.readlink(link)))
     for path in (target, os.path.realpath(target)):
-        r = subprocess.run(["dpkg", "-S", path], capture_output=True, text=True, errors="replace")
-        name, sep, _rest = r.stdout.partition(": ")
-        if r.returncode == 0 and sep and name.strip() and "," not in name:
-            return name.strip().split(":")[0]
+        name = lumen_distro.owner(path, FAMILY)
+        if name:
+            return name
     return None
 
 
 def removed_with(package):
-    """What `apt-get remove package` would remove, the package first: it may take others that need it."""
-    r = subprocess.run(["apt-get", "-s", "remove", package], capture_output=True, text=True, errors="replace",
-                       env=dict(os.environ, LC_ALL="C"))
-    found = [m[1] for line in r.stdout.splitlines() if (m := re.match(r"Remv (\S+)", line))]
-    return [package] + [n for n in found if n != package]
+    """What uninstalling package would remove, the package first: it may take others that need it."""
+    return lumen_distro.removed_with(package, FAMILY)
 
 
 def forget_appimage(path):
-    """Take out of the start menu the entry made for the AppImage at path."""
-    folder_ = os.path.join(GLib.get_user_data_dir(), "applications")
-    try:
-        names = os.listdir(folder_)
-    except OSError:
+    """Take out of the start menu the entry made for the AppImage at path, and its icon."""
+    entry = _entry_of(path)
+    if entry is None:
         return
-    for name in names:
-        if name.startswith("lumen-appimage-") and name.endswith(".desktop"):
-            entry = os.path.join(folder_, name)
-            try:
-                app = Gio.DesktopAppInfo.new_from_filename(entry)
-                if app is not None and app.get_string("TryExec") == path.replace("\\", "\\\\"):
-                    os.unlink(entry)
-            except (OSError, TypeError):
-                pass
+    key = GLib.KeyFile()
+    try:
+        key.load_from_file(entry, GLib.KeyFileFlags.NONE)
+        icon = key.get_string("Desktop Entry", "Icon")
+    except GLib.Error:
+        icon = ""
+    try:
+        os.unlink(entry)
+        if os.path.dirname(icon) == _icons():
+            os.unlink(icon)
+    except OSError:
+        pass

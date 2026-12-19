@@ -1,0 +1,89 @@
+name: distros
+
+# Lumen beyond Debian: in a Fedora, an Arch and an openSUSE container, installs
+# what tools/install-deps names for each, builds and installs Lumen, runs the
+# unit tests, the first setup's and the contract tests on X11, and builds the
+# package of dist/ (an RPM from dist/fedora, one for pacman from dist/arch).
+# What the README tells to install is what is tested here.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  distro:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: fedora
+            image: fedora:latest
+            git: dnf -y install git-core
+          - distro: arch
+            image: archlinux:latest
+            git: pacman -Syu --noconfirm git
+          - distro: opensuse
+            image: opensuse/tumbleweed:latest
+            git: zypper -n install git-core tar gzip
+    container: ${{ matrix.image }}
+    steps:
+      - name: Git
+        run: ${{ matrix.git }}
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Dependencies (tools/install-deps)
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          tools/install-deps -y build tests
+      - name: Build, unit tests and install
+        run: |
+          meson setup build --prefix=/usr --sysconfdir=/etc
+          meson compile -C build
+          meson test -C build --print-errorlogs
+          meson install -C build
+          meson configure build | grep -E '^\s*(wayland|compositor)\s' || true
+          test -x /usr/bin/lumen-compositor
+      - name: First setup (tests/setup)
+        run: tests/setup/run.sh /usr
+      - name: Contract tests on X11
+        timeout-minutes: 10
+        run: tests/contract/run.sh /usr
+      - name: RPM (dist/fedora)
+        if: matrix.distro == 'fedora'
+        run: |
+          dnf -y install rpm-build dnf-plugins-core
+          version=$(sed -n "s/^  version: '\(.*\)',/\1/p" meson.build)
+          mkdir -p ~/rpmbuild/SOURCES
+          git archive --prefix="lumen-wm-$version/" -o ~/rpmbuild/SOURCES/"lumen-wm-$version.tar.gz" HEAD
+          dnf -y builddep dist/fedora/lumen-wm.spec
+          rpmbuild -bb dist/fedora/lumen-wm.spec
+          ls ~/rpmbuild/RPMS/*/
+      - name: Package for pacman (dist/arch)
+        if: matrix.distro == 'arch'
+        run: |
+          # makepkg builds as a user, from a repository whose main is this commit
+          useradd -m builder
+          git init -q --bare -b main /tmp/lumen.git
+          git push -q /tmp/lumen.git HEAD:refs/heads/main
+          cp -r dist/arch /tmp/pkg
+          sed -i 's|git+https://github.com/madkoding/lumen-wm.git|git+file:///tmp/lumen.git|' /tmp/pkg/PKGBUILD
+          (. /tmp/pkg/PKGBUILD && pacman -S --needed --noconfirm "${depends[@]}" "${makedepends[@]}")
+          chown -R builder /tmp/pkg /tmp/lumen.git
+          su builder -c 'cd /tmp/pkg && makepkg --noconfirm'
+          ls /tmp/pkg/*.pkg.tar.*
+      - name: lumen-files' AUR builds (tests/files/aur_arch.sh)
+        if: matrix.distro == 'arch'
+        run: tests/files/aur_arch.sh /usr builder

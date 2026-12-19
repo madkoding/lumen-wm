@@ -82,6 +82,7 @@ commands_for_window_body(struct layer *layer, struct backend_command *cmd_base,
 	    .wobble = layer->wobbling ? &layer->wobble : NULL,
 	    .wobble_shading = layer->wobbling,
 	    .dust = layer->dusting ? &layer->dust : NULL,
+	    .window_content = true,
 	};
 	region_scale(&cmd->target_mask, layer->window.origin, layer->scale);
 	region_scale(&cmd->opaque_region, layer->window.origin, layer->scale);

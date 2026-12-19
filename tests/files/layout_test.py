@@ -137,5 +137,70 @@ class Visible(unittest.TestCase):
         self.assertTrue(0 < len(visible(lay, 5000, 5900)) < 200)
 
 
+class Masonry(unittest.TestCase):
+    """Columns of pictures as tall as their thumbnails, each under the shortest column."""
+
+    shapes = [1.5, 0.5, 1.0, 2.0, 0.75, None, 1.25, 0.6, 1.8, 1.0, None, 0.9] * 5
+
+    def lay(self, width=1000, groups=None, collapsed=()):
+        groups = groups or [group("all", len(self.shapes), "")]
+        shape = {en.uri: self.shapes[i % len(self.shapes)] for i, en in enumerate(en for g in groups for en in g.entries)}
+        return layout(groups, set(collapsed), width, "masonry", 1, lambda en: shape[en.uri])
+
+    def test_columns_and_heights(self):
+        lay = self.lay()
+        boxes = items(lay)
+        self.assertGreater(columns(lay), 2)
+        self.assertEqual(len({b.w for b in boxes}), 1)              # every column as wide
+        tall, flat = boxes[3], boxes[1]                             # 2.0 and 0.5 over their widths
+        self.assertGreater(tall.h, flat.h * 2)
+        for b in boxes:
+            self.assertLessEqual(b.x + b.w, 1000)
+        self.assertLess(columns(self.lay(200)), columns(lay))
+
+    def test_under_the_shortest_column(self):
+        lay = self.lay()
+        bottoms = {}
+        for b in items(lay):
+            if bottoms:
+                shortest = min(bottoms.values())
+                # it goes where the column ends highest, once each column has one
+                if b.x in bottoms:
+                    self.assertEqual(bottoms[b.x], shortest)
+            bottoms[b.x] = b.y + b.h
+        self.assertGreaterEqual(lay.height, max(bottoms.values()))
+
+    def test_visible_and_hit(self):
+        lay = self.lay(groups=[group("a", 30), group("b", 30)])
+        seen = visible(lay, 400, 900)
+        expected = [b for b in lay.boxes if b.y < 900 and b.y + b.h > 400]
+        self.assertEqual(seen, expected)
+        for b in items(lay)[:20]:
+            self.assertEqual(hit(lay, b.x + 3, b.y + 3), b)
+        self.assertGreater(heads(lay)[1].y, max(b.y + b.h for b in items(lay) if b.group_id == "a"))
+
+    def test_up_and_down_its_column(self):
+        lay = self.lay()
+        boxes = {b.index: b for b in items(lay)}
+        for i, b in boxes.items():
+            down = boxes[neighbor(lay, i, "down")]
+            if down.index != i:
+                self.assertEqual(down.x, b.x)
+                self.assertGreater(down.y, b.y)
+                between = [o for o in boxes.values() if o.x == b.x and b.y < o.y < down.y]
+                self.assertEqual(between, [])
+            self.assertEqual(neighbor(lay, i, "right"), min(i + 1, len(boxes) - 1))
+
+    def test_a_folded_group(self):
+        lay = self.lay(groups=[group("a", 10), group("b", 10)], collapsed=["a"])
+        self.assertEqual({b.group_id for b in items(lay)}, {"b"})
+
+    def test_shapes_kept_within_reason(self):
+        from lumen_files_layout import picture_height
+        self.assertEqual(picture_height(100, 10, 1), 250)
+        self.assertEqual(picture_height(100, 0.01, 1), 40)
+        self.assertEqual(picture_height(100, None, 1), picture_height(100, None, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

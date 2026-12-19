@@ -32,9 +32,9 @@ class Case(unittest.TestCase):
         self.has("picom", 'echo "v12.5"')
         self.has("fc-list", 'echo "Sansation"')
 
-    def run_setup(self, *args):
+    def run_setup(self, *args, distro="debian"):
         env = {"HOME": self.home, "PATH": self.bin, "XDG_CONFIG_HOME": self.conf,
-               "XDG_DATA_DIRS": self.dir + "/share"}
+               "XDG_DATA_DIRS": self.dir + "/share", "LUMEN_DISTRO": distro}
         return subprocess.run([SETUP, *args], env=env, capture_output=True, text=True)
 
     def read(self, name):
@@ -91,6 +91,18 @@ class Case(unittest.TestCase):
                              capture_output=True, text=True)
         self.assertEqual(ran.stderr, "")
         self.assertIn("apt install", done.stdout)
+
+    def test_the_packages_are_named_as_the_distribution_does(self):
+        fedora = self.run_setup(distro="fedora").stdout
+        self.assertIn("sudo dnf install", fedora)
+        self.assertIn(" xset", fedora)
+        self.assertNotIn("x11-xserver-utils", fedora)
+        lacking, = [line for line in fedora.splitlines() if line.startswith("Not in")]
+        self.assertIn("xcape", lacking)                 # Fedora has none: said apart
+        arch = self.run_setup("--force", distro="arch").stdout     # a second run, so --force
+        self.assertIn("sudo pacman -S --needed", arch)
+        self.assertIn("xorg-xinput", arch)
+        self.assertIn("nitrogen", [line for line in arch.splitlines() if line.startswith("Not in")][0])
 
     def test_lumens_own_compositor_comes_before_picom(self):
         self.everything()

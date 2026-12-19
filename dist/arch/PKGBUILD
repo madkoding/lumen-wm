@@ -1,0 +1,53 @@
+# Lumen from git, for Arch and the distributions made from it:
+#   cd dist/arch && makepkg -si
+# Arch has no wlroots 0.17, so this Lumen is built for X11 alone.
+pkgname=lumen-wm-git
+pkgver=3.7.r0
+pkgrel=1
+pkgdesc='A light, fast window manager with a floating shelf and colour themes (a fork of Openbox)'
+arch=(x86_64 aarch64)
+url='https://github.com/madkoding/lumen-wm'
+license=(GPL-2.0-or-later)
+depends=(startup-notification glib2 libxml2 pango cairo libx11 libxext libxrandr libxinerama libxcursor libxau libxkbcommon imlib2
+         librsvg libsm libice libxtst
+         # lumen-compositor
+         libev libconfig libepoxy pcre2 dbus libdrm pixman libxcb xcb-util xcb-util-image xcb-util-renderutil
+         # the desktop programs (lumen-settings, lumen-files…)
+         python python-gobject python-cairo gtk3)
+makedepends=(git meson ninja pkgconf gettext cmake uthash xcb-util-wm)
+optdepends=('picom: the compositor, when lumen-compositor is not built'
+            'xcape: the Super key alone opens the start menu'
+            'xdotool: the start menu and the wallpaper on the monitor of the pointer'
+            'xorg-xinput: the settings of the mouse and the touchpad'
+            'xorg-xset: the screen saver and the keyboard repeat'
+            'xorg-setxkbmap: the keyboard layout'
+            'xorg-xrandr: the settings of the screens'
+            'upower: the battery on the shelf'
+            'papirus-icon-theme: the icons of the pictures'
+            'vte3: lumen-terminal'
+            'gtksourceview4: lumen-edit'
+            'ffmpeg: recordings with lumen-shot'
+            'xclip: lumen-shot copies to the clipboard')
+provides=(lumen-wm openbox)
+conflicts=(lumen-wm openbox)
+source=('lumen-wm::git+https://github.com/madkoding/lumen-wm.git')
+sha256sums=('SKIP')
+
+pkgver() {
+  cd lumen-wm
+  printf '%s.r%s.g%s' "$(sed -n "s/^  version: '\(.*\)',/\1/p" meson.build)" \
+    "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  arch-meson lumen-wm build -Dwayland=disabled -Dxwayland=disabled
+  meson compile -C build
+}
+
+check() {
+  meson test -C build --print-errorlogs
+}
+
+package() {
+  meson install -C build --destdir "$pkgdir"
+}

@@ -740,15 +740,27 @@ static guint x11_output_count(void)
     if (obt_display_extension_xinerama &&
         (info = XineramaQueryScreens(obt_display, &n)))
     {
+        Rect root;
         gint i;
 
-        n_outputs = n;
-        outputs = g_new(Rect, n_outputs);
-        for (i = 0; i < n; ++i)
-            RECT_SET(outputs[i], info[i].x_org, info[i].y_org,
+        /* a monitor is only what of it is on the screen: some X servers
+           (Xvfb, as Arch builds it) give a mode bigger than the screen */
+        RECT_SET(root, 0, 0, WidthOfScreen(scr), HeightOfScreen(scr));
+        n_outputs = 0;
+        outputs = g_new(Rect, n);
+        for (i = 0; i < n; ++i) {
+            Rect r;
+
+            RECT_SET(r, info[i].x_org, info[i].y_org,
                      info[i].width, info[i].height);
+            RECT_SET_INTERSECTION(outputs[n_outputs], r, root);
+            if (outputs[n_outputs].width > 0 && outputs[n_outputs].height > 0)
+                ++n_outputs;
+        }
         XFree(info);
-        return n_outputs;
+        if (n_outputs)
+            return n_outputs;
+        g_free(outputs);
     }
 #endif
     n_outputs = 1;

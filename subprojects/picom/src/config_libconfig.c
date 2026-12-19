@@ -1084,6 +1084,10 @@ bool parse_config_libconfig(options_t *opt, const char *config_file) {
 	// --use-damage
 	lcfg_lookup_bool(&cfg, "use-damage", &opt->use_damage);
 	lcfg_lookup_bool(&cfg, "smooth-move", &opt->smooth_move);
+	lcfg_lookup_bool(&cfg, "supersample-windows", &opt->supersample_windows);
+	if (config_lookup_float(&cfg, "supersample-sharpness", &dval)) {
+		opt->supersample_sharpness = dval < 0 ? 0 : dval > 1 ? 1 : dval;
+	}
 	if (config_lookup_float(&cfg, "smooth-move-time", &dval)) {
 		// in milliseconds
 		opt->smooth_move_time = (dval < 1 ? 1 : dval > 200 ? 200 : dval) / 1000.0;

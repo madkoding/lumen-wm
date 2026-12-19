@@ -13,6 +13,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango
 
+import lumen_files_archive as arc
 import lumen_files_icons as icons
 from lumen_files_ops import FORMATS, Callbacks, Journal, Ops, archive_kind
 from lumen_files_view import label
@@ -170,6 +171,7 @@ class Clipboard:
         self.widget = Gtk.Invisible()
         self.widget.realize()
         self.data = None
+        self.uris, self.cut, self._real = [], False, None
         self.widget.connect("selection-get", self._get)
         self.widget.connect("selection-clear-event", self._cleared)
         for i, t in enumerate(_TARGETS):
@@ -181,7 +183,26 @@ class Clipboard:
             self.app.hold() if hold else self.app.release()
 
     def set(self, uris, cut):
+        self.uris, self.cut = list(uris), cut
         self.data = clipboard_data(uris, cut)
+        self._real = None
+        if any(arc.split_uri(u) is not None for u in uris):
+            # other programs read only real files: what is in an archive is taken out for them now, off the main
+            # loop; until it is, they are offered nothing (a clipboard manager asking at once must not freeze us)
+            asked = self.uris
+
+            def work():
+                try:
+                    got = clipboard_data(arc.real_files(asked), False)
+                except (arc.TooBig, arc.NeedPassword, arc.Unreadable, ValueError, OSError, GLib.Error):
+                    got = None
+
+                def ready():
+                    if self.uris is asked:
+                        self._real = got
+                    return False
+                GLib.idle_add(ready)
+            threading.Thread(target=work, daemon=True).start()
         if not Gtk.selection_owner_set(self.widget, Gdk.SELECTION_CLIPBOARD, Gtk.get_current_event_time()):
             self.data = None
         self._hold(self.data is not None)
@@ -198,10 +219,11 @@ class Clipboard:
         self._hold(False)
 
     def _get(self, widget, selection, info, time_):
-        if self.data is None or not 0 <= info < len(_TARGETS):
+        data = self._real if any(arc.split_uri(u) is not None for u in self.uris) else self.data
+        if data is None or not 0 <= info < len(_TARGETS):
             return
         t = _TARGETS[info]
-        selection.set(selection.get_target(), 8, self.data.get(t, self.data[TEXT]))
+        selection.set(selection.get_target(), 8, data.get(t, data[TEXT]))
 
     def _cleared(self, *args):
         self.data = None
@@ -210,6 +232,10 @@ class Clipboard:
 
     def request(self, callback):
         """callback(uris, cut) with the files on the clipboard, or (None, False) if there are none."""
+        if self.data is not None and self.uris:      # ours: as they were copied, also what is in an archive
+            uris, cut = list(self.uris), self.cut
+            GLib.idle_add(lambda: callback(uris, cut) and False)
+            return
         board = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         order = [GNOME, URIS, TEXT]
 
@@ -762,9 +788,14 @@ class Progress(Gtk.Revealer):
         return row, title, bar, text
 
 
+def takes_password(end):
+    """Whether an archive of this end can be made with a password: .zip and .7z."""
+    return end in (".zip", ".7z")
+
+
 def compress_dialog(parent, stem, existing, done):
-    """Ask for an archive's name and kind (.zip by default); done(name with its end). existing: the names in
-    the folder, which it may not take."""
+    """Ask for an archive's name and kind (.zip by default), and a password if wanted; done(name with its end,
+    password or None). existing: the names in the folder, which it may not take."""
     d = _dialog(parent, _("Compress"))
     d.set_modal(True)
     box = d.get_content_area()
@@ -777,7 +808,10 @@ def compress_dialog(parent, stem, existing, done):
     line.pack_start(entry, True, True, 0)
     line.pack_start(kind, False, False, 0)
     note = _text("", dim=True)
+    secret = Gtk.Entry(visibility=False, activates_default=True, input_purpose=Gtk.InputPurpose.PASSWORD,
+                       placeholder_text=_("Password (optional)"))
     box.pack_start(line, False, False, 0)
+    box.pack_start(secret, False, False, 0)
     box.pack_start(note, False, False, 0)
     d.add_button(_("_Cancel"), Gtk.ResponseType.CANCEL)
     ok = d.add_button(_("C_reate"), Gtk.ResponseType.OK)
@@ -788,6 +822,7 @@ def compress_dialog(parent, stem, existing, done):
         return archive_filename(entry.get_text(), kind.get_active_id() or FORMATS[0])
 
     def check():
+        secret.set_sensitive(takes_password(kind.get_active_id()))
         problem = None if entry.get_text() else _("not a valid name")
         problem = problem or name_problems([""], [name()], existing)[0]
         note.set_text(problem or "")
@@ -801,7 +836,7 @@ def compress_dialog(parent, stem, existing, done):
         if r == Gtk.ResponseType.OK:
             if check() is not None:
                 return
-            done(name())
+            done(name(), secret.get_text() if secret.get_sensitive() and secret.get_text() else None)
         dialog.destroy()
     d.connect("response", response)
     d.show_all()

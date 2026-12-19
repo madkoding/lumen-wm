@@ -25,14 +25,11 @@ def fitting(count, height):
     return len(_SIZES) - 1      # then it scrolls
 
 
-_XDG = ((GLib.UserDirectory.DIRECTORY_DESKTOP, "user-desktop-symbolic"),
-        (GLib.UserDirectory.DIRECTORY_DOCUMENTS, "folder-documents-symbolic"),
+_XDG = ((GLib.UserDirectory.DIRECTORY_DOCUMENTS, "folder-documents-symbolic"),
         (GLib.UserDirectory.DIRECTORY_DOWNLOAD, "folder-download-symbolic"),
         (GLib.UserDirectory.DIRECTORY_MUSIC, "folder-music-symbolic"),
         (GLib.UserDirectory.DIRECTORY_PICTURES, "folder-pictures-symbolic"),
-        (GLib.UserDirectory.DIRECTORY_VIDEOS, "folder-videos-symbolic"),
-        (GLib.UserDirectory.DIRECTORY_PUBLIC_SHARE, "folder-publicshare-symbolic"),
-        (GLib.UserDirectory.DIRECTORY_TEMPLATES, "folder-templates-symbolic"))
+        (GLib.UserDirectory.DIRECTORY_VIDEOS, "folder-videos-symbolic"))
 
 
 # ---- the bookmarks file: one bookmark a line, its URI and maybe a name after a space
@@ -316,7 +313,7 @@ class Sidebar(Gtk.Box):
             b.drag_dest_add_uri_targets()
             b.connect("drag-motion", self._over_place, place)
             b.connect("drag-leave", self._left_place)
-            b.connect("drag-drop", self._drop_place)
+            b.connect("drag-drop", self._drop_place, place)
             b.connect("drag-data-received", self._received_place, place)
         return b
 
@@ -367,7 +364,13 @@ class Sidebar(Gtk.Box):
         self._spring.cancel()
         button.get_style_context().remove_class("target")
 
-    def _drop_place(self, button, context, x, y, time_):
+    def _drop_place(self, button, context, x, y, time_, place):
+        src = Gtk.drag_get_source_widget(context)
+        if src is not None and isinstance(src.get_parent(), FileView):
+            # from a view of this program: its URIs as they are, never its data (see FileView._drag_drop)
+            self._over = context
+            self._land(context, list(src.get_parent().dragging), time_, place)
+            return True
         target = button.drag_dest_find_target(context, None)
         if target is None or target.name() == "NONE":
             return False
@@ -380,8 +383,10 @@ class Sidebar(Gtk.Box):
         if self._over is not context:       # only a look, while dragging over
             self._got = (context, uris)
             return
+        self._land(context, self._sources(context) or uris, time_, place)
+
+    def _land(self, context, uris, time_, place):
         self._over = None
-        uris = self._sources(context) or uris
         plan = self._plan(context, place, uris)
         Gtk.drag_finish(context, bool(plan), False, time_)
         self._got = (None, None)

@@ -880,6 +880,9 @@ msgstr "Píxeles antes de empezar a arrastrar"
 msgid "Time at a screen edge before switching desktops (ms)"
 msgstr "Tiempo en el borde antes de cambiar de escritorio (ms)"
 
+msgid "Time the wheel waits between desktop switches (ms)"
+msgstr "Espera de la rueda entre cambios de escritorio (ms)"
+
 msgid "Button: Left, Middle, Right, Up, Down, with C- A- S- W- in front"
 msgstr "Botón: Left, Middle, Right, Up, Down, con C- A- S- W- delante"
 
@@ -2159,6 +2162,10 @@ msgid "List"
 msgstr "Lista"
 
 #: desktop/lumen_files_window.py.in
+msgid "Masonry"
+msgstr "Mosaico"
+
+#: desktop/lumen_files_window.py.in
 msgid "Zoom in"
 msgstr "Ampliar"
 
@@ -3037,6 +3044,63 @@ msgstr "Copiada al portapapeles"
 msgid "lumen-shot: unknown option %s"
 msgstr "lumen-shot: opción desconocida %s"
 
+msgid "Screenshot"
+msgstr "Captura de pantalla"
+
+msgid "Keep the picture in Pictures  (Enter)"
+msgstr "Guardar la imagen en Imágenes  (Enter)"
+
+msgid "Copy the picture  (Ctrl+C)"
+msgstr "Copiar la imagen al portapapeles  (Ctrl+C)"
+
+msgid "Record a video to Videos  (R)"
+msgstr "Grabar un video en Vídeos  (R)"
+
+msgid "Cancel  (Esc)"
+msgstr "Cancelar  (Esc)"
+
+msgid "The microphone is recorded"
+msgstr "Se graba el micrófono"
+
+msgid "The microphone is not recorded"
+msgstr "No se graba el micrófono"
+
+msgid "The desktop's sound is recorded"
+msgstr "Se graba el sonido del escritorio"
+
+msgid "The desktop's sound is not recorded"
+msgstr "No se graba el sonido del escritorio"
+
+msgid "Drag to choose; a click takes the monitor  ·  Esc cancels"
+msgstr "Arrastra para elegir; un clic elige el monitor  ·  Esc cancela"
+
+msgid "with the microphone and the desktop's sound"
+msgstr "con el micrófono y el sonido del escritorio"
+
+msgid "with the microphone"
+msgstr "con el micrófono"
+
+msgid "with the desktop's sound"
+msgstr "con el sonido del escritorio"
+
+msgid "without sound"
+msgstr "sin sonido"
+
+msgid "Recording"
+msgstr "Grabando"
+
+msgid "%(w)d × %(h)d, %(sound)s. Run lumen-shot again or press ⏹ to stop"
+msgstr "%(w)d × %(h)d, %(sound)s. Vuelve a abrir lumen-shot o pulsa ⏹ para terminar"
+
+msgid "Stop recording"
+msgstr "Terminar la grabación"
+
+msgid "Recording saved"
+msgstr "Grabación guardada"
+
+msgid "The recording failed"
+msgstr "La grabación falló"
+
 msgid "What should the computer do?"
 msgstr "¿Qué debe hacer el equipo?"
 
@@ -3228,3 +3292,278 @@ msgstr "La asistente del escritorio: dónde vive, sus teclas y su modelo."
 #: desktop/lumen_pages_kitty.py.in
 msgid "Kitty"
 msgstr "Kitty"
+#: desktop/lumen-notes.py.in
+msgid "Bold"
+msgstr "Negrita"
+
+msgid "Code"
+msgstr "Código"
+
+msgid "Code block"
+msgstr "Bloque de código"
+
+msgid "Edit (Ctrl+E)"
+msgstr "Editar (Ctrl+E)"
+
+msgid "Heading 1"
+msgstr "Título 1"
+
+msgid "Heading 2"
+msgstr "Título 2"
+
+msgid "Heading 3"
+msgstr "Título 3"
+
+msgid "Italic"
+msgstr "Cursiva"
+
+msgid "Markdown"
+msgstr "Markdown"
+
+msgid "Markdown notes"
+msgstr "Notas en Markdown"
+
+msgid "Notes"
+msgstr "Notas"
+
+msgid "Numbered list"
+msgstr "Lista numerada"
+
+msgid "Picture"
+msgstr "Imagen"
+
+msgid "Quote"
+msgstr "Cita"
+
+msgid "Separator"
+msgstr "Separador"
+
+msgid "Strikethrough"
+msgstr "Tachado"
+
+msgid "Task list"
+msgstr "Lista de tareas"
+
+#, c-format
+msgid "lumen-notes: unknown option %s"
+msgstr "lumen-notes: opción desconocida %s"
+
+#: desktop/lumen_files_install.py.in
+msgid "Remove them to install it"
+msgstr "Quitarlos para instalarlo"
+
+msgid "Looking at what it changes…"
+msgstr "Revisando qué cambia…"
+
+msgid "Optional dependencies"
+msgstr "Dependencias opcionales"
+
+#, c-format
+msgid "It also installs: %s"
+msgstr "También instala: %s"
+
+#, c-format
+msgid "To install it, these are removed: %s"
+msgstr "Para instalarlo se quitan: %s"
+
+#, c-format
+msgid "It can't be installed as it is: %s"
+msgstr "No se puede instalar así: %s"
+
+msgid "It needs nothing else."
+msgstr "No necesita nada más."
+
+msgid "Build from the AUR"
+msgstr "Compilar desde el AUR"
+
+#, c-format
+msgid "Build “%s”?"
+msgstr "¿Compilar «%s»?"
+
+msgid "Read each PKGBUILD before building it: building runs it as you, and what it installs runs as administrator. Build stays off until every tab was seen."
+msgstr "Lee cada PKGBUILD antes de compilarlo: compilar lo ejecuta como tú, y lo que instala se ejecuta como administrador. «Compilar» no se activa hasta que hayas visto todas las pestañas."
+
+msgid "What it says"
+msgstr "Lo que dice"
+
+msgid "_Build and Install"
+msgstr "_Compilar e instalar"
+
+msgid "Looking for what it needs…"
+msgstr "Buscando lo que necesita…"
+
+#, c-format
+msgid "These need each other to be built: %s"
+msgstr "Estos se necesitan entre sí para compilarse: %s"
+
+#, c-format
+msgid "Also built from the AUR: %s"
+msgstr "También se compila desde el AUR: %s"
+
+#, c-format
+msgid "Installed from the repositories: %s"
+msgstr "Se instala desde los repositorios: %s"
+
+#, c-format
+msgid "Not found in the repositories nor in the AUR: %s"
+msgstr "No está en los repositorios ni en el AUR: %s"
+
+msgid "makepkg is not installed: install base-devel."
+msgstr "makepkg no está instalado: instala base-devel."
+
+msgid "Installing what it needs from the repositories…"
+msgstr "Instalando lo que necesita de los repositorios…"
+
+#, python-format
+msgid "Building %(name)s (%(n)d of %(count)d)…"
+msgstr "Compilando %(name)s (%(n)d de %(count)d)…"
+
+msgid "It stopped."
+msgstr "Se detuvo."
+
+msgid "The file is empty: the download may not have finished. Download it again."
+msgstr "El archivo está vacío: puede que la descarga no haya terminado. Descárgalo de nuevo."
+
+msgid "It is not an AppImage: it may be a web page saved by mistake. Download it again."
+msgstr "No es un AppImage: puede ser una página web guardada por error. Descárgalo de nuevo."
+
+msgid "The AppImage is incomplete: the download may not have finished. Download it again."
+msgstr "El AppImage está incompleto: puede que la descarga no haya terminado. Descárgalo de nuevo."
+
+msgid "Wrong password"
+msgstr "Contraseña incorrecta"
+
+msgid "Password"
+msgstr "Contraseña"
+
+#, python-format
+msgid "That is not the password of “%s”. Try again:"
+msgstr "Esa no es la contraseña de «%s». Prueba de nuevo:"
+
+#, python-format
+msgid "“%s” is protected by a password:"
+msgstr "«%s» está protegido con contraseña:"
+
+msgid "It needs a password"
+msgstr "Necesita una contraseña"
+
+msgid "It is not an archive that can be read"
+msgstr "No es un archivo comprimido que se pueda leer"
+
+msgid "zstd is not installed"
+msgstr "zstd no está instalado"
+
+msgid "Only archives on this computer can be opened"
+msgstr "Solo se pueden abrir archivos comprimidos de este equipo"
+
+#, python-format
+msgid "“%s” is not in the archive"
+msgstr "«%s» no está en el archivo comprimido"
+
+msgid "This archive is refused: something in it would be written outside its folder"
+msgstr "Se rechaza este archivo comprimido: algo en él se escribiría fuera de su carpeta"
+
+#, python-format
+msgid "“%s” could not be taken out"
+msgstr "No se pudo extraer «%s»"
+
+#, python-format
+msgid "“%s” is not a name that can be given"
+msgstr "«%s» no es un nombre válido"
+
+#, python-format
+msgid "“%s” is there already"
+msgstr "«%s» ya existe"
+
+msgid "A folder can't be moved into itself"
+msgstr "Una carpeta no se puede mover dentro de sí misma"
+
+msgid "Extract To"
+msgstr "Extraer en"
+
+msgid "_Extract"
+msgstr "_Extraer"
+
+msgid "Extract To…"
+msgstr "Extraer en…"
+
+msgid "Open With Other Application…"
+msgstr "Abrir con otra aplicación…"
+
+msgid "Delete from the Archive…"
+msgstr "Eliminar del archivo comprimido…"
+
+msgid "Files can't go from one archive into another yet: take them out first"
+msgstr "Los archivos aún no pueden pasar de un comprimido a otro: extráelos primero"
+
+msgid "Files are taken out of an archive only to a folder on this computer"
+msgstr "Los archivos de un comprimido solo se extraen a una carpeta de este equipo"
+
+msgid "It is too big, or can't be read, to hand over: extract it first"
+msgstr "Es demasiado grande, o no se puede leer, para entregarlo: extráelo primero"
+
+msgid "Only files on this computer can be put into an archive"
+msgstr "Solo los archivos de este equipo se pueden poner en un comprimido"
+
+msgid "Adding to the archive"
+msgstr "Añadiendo al archivo comprimido"
+
+msgid "The archive could not be changed"
+msgstr "No se pudo cambiar el archivo comprimido"
+
+msgid "Delete"
+msgstr "Eliminar"
+
+#, python-format
+msgid "Delete “%s” from the archive? It can't be undone."
+msgstr "¿Eliminar «%s» del archivo comprimido? No se puede deshacer."
+
+#, python-format
+msgid "Delete these %d items from the archive? It can't be undone."
+msgstr "¿Eliminar estos %d elementos del archivo comprimido? No se puede deshacer."
+
+msgid "Unsaved changes"
+msgstr "Cambios sin guardar"
+
+#, python-format
+msgid "Update “%(archive)s” with the changes to “%(file)s”?"
+msgstr "¿Actualizar «%(archive)s» con los cambios de «%(file)s»?"
+
+msgid "_Discard"
+msgstr "_Descartar"
+
+msgid "_Update"
+msgstr "_Actualizar"
+
+#, python-format
+msgid "“%(file)s” changed: put it back in “%(archive)s”?"
+msgstr "«%(file)s» cambió: ¿guardarlo de vuelta en «%(archive)s»?"
+
+msgid "Ignore"
+msgstr "Ignorar"
+
+msgid "Update in the Archive"
+msgstr "Actualizar en el comprimido"
+
+msgid "it is too big, or can't be read: extract it first"
+msgstr "es demasiado grande, o no se puede leer: extráelo primero"
+
+msgid "Only .zip and .7z archives can have a password"
+msgstr "Solo los archivos .zip y .7z pueden tener contraseña"
+
+msgid "Password (optional)"
+msgstr "Contraseña (opcional)"
+
+msgid "An archive can't be put into itself"
+msgstr "Un archivo comprimido no se puede poner dentro de sí mismo"
+
+msgid "Not updated"
+msgstr "No se actualizó"
+
+#, python-format
+msgid "“%(archive)s” was not updated with the changes to “%(file)s”: %(error)s"
+msgstr "«%(archive)s» no se actualizó con los cambios de «%(file)s»: %(error)s"
+
+#, python-format
+msgid "“%(file)s” was not put back: %(error)s"
+msgstr "«%(file)s» no se guardó de vuelta: %(error)s"

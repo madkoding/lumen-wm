@@ -122,6 +122,7 @@ gboolean config_keyboard_rebind_on_mapping_notify;
 gint     config_mouse_threshold;
 gint     config_mouse_dclicktime;
 gint     config_mouse_screenedgetime;
+guint    config_mouse_wheeldesktoptime;
 gboolean config_mouse_screenedgewarp;
 
 guint    config_menu_hide_delay;
@@ -583,6 +584,8 @@ static void parse_mouse(xmlNodePtr node, gpointer d)
     }
     if ((n = obt_xml_find_node(node, "screenEdgeWarpMouse")))
         config_mouse_screenedgewarp = obt_xml_node_bool(n);
+    if ((n = obt_xml_find_node(node, "wheelDesktopTime")))
+        config_mouse_wheeldesktoptime = MAX(0, obt_xml_node_int(n));
 
     for (n = obt_xml_find_node(node, "context");
          n;
@@ -1605,6 +1608,7 @@ void config_startup(ObtXmlInst *i)
     config_mouse_dclicktime = 500;
     config_mouse_screenedgetime = 400;
     config_mouse_screenedgewarp = FALSE;
+    config_mouse_wheeldesktoptime = 300;
 
     bind_default_mouse();
 

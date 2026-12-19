@@ -195,7 +195,7 @@ void focus_cycle_popup_startup(gboolean reconfig)
                     a = 0x22;
                 }
 
-                p[o++] = color + (a << RrDefaultAlphaOffset);
+                p[o++] = color + ((guint32)a << RrDefaultAlphaOffset);
             }
     }
 

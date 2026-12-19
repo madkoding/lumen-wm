@@ -191,7 +191,7 @@ void screen_startup(gboolean reconfig)
                                screen_num_desktops) - 1, FALSE);
     if (prev.has_last)
         screen_last_desktop = prev.last;
-    if (screen_last_desktop < 0 || screen_last_desktop >= screen_num_desktops) {
+    if (screen_last_desktop >= screen_num_desktops) {
         screen_last_desktop = screen_desktop;
         ob_backend->publish_last_desktop(screen_last_desktop);
     }
@@ -738,7 +738,7 @@ void screen_hide_desktop_popup(void)
 guint screen_find_desktop(guint from, ObDirection dir,
                           gboolean wrap, gboolean linear)
 {
-    guint r, c;
+    guint r = 0, c = 0;
     guint d;
 
     d = from;

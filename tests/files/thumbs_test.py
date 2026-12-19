@@ -34,7 +34,7 @@ class CachedPath(unittest.TestCase):
 
     def tearDown(self):
         if self.old is None:
-            del os.environ["XDG_CACHE_HOME"]
+            os.environ.pop("XDG_CACHE_HOME", None)      # a test may have taken it away already
         else:
             os.environ["XDG_CACHE_HOME"] = self.old
         self.dir.cleanup()

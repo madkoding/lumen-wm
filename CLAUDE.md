@@ -32,14 +32,21 @@
 - The start menu, the wallpaper and the player's script, in `desktop/`: `tests/desktop/run.sh $PREFIX`.
 - The programs that replace XFCE's, each on Xvfb: `tests/settingsd/run.sh $PREFIX` (needs `xset`), `tests/power/run.sh $PREFIX`,
   `tests/terminal/run.sh $PREFIX` (needs `gir1.2-vte-2.91`), `tests/shot/run.sh $PREFIX` (needs `xclip`, `xterm`),
-  `tests/tasks/run.sh $PREFIX`, `tests/edit/run.sh $PREFIX` (needs `gir1.2-gtksource-4`), `tests/thumbd/run.sh $PREFIX`. They are not in CI, like the
-  file manager's (`tests/files/run.sh $PREFIX`).
+  `tests/tasks/run.sh $PREFIX`, `tests/edit/run.sh $PREFIX` (needs `gir1.2-gtksource-4`), `tests/notes/run.sh $PREFIX` (Markdown: `desktop/lumen_md.py.in`), `tests/thumbd/run.sh $PREFIX`. CI runs all of them but `edit`
+  (Ctrl+S through xdotool is flaky); the file manager's (`tests/files/run.sh $PREFIX`; `KEEP_LOG=file` keeps the program's stderr) is not in CI; its archives
+  (`desktop/lumen_files_archive.py.in`, needs `7z`): `tests/files/archive_{read,out,write}_test.py`. Its AUR builds (`desktop/lumen_aur.py.in`): `tests/files/aur_test.py`, and `tests/files/aur_arch.sh /usr USER` in CI's Arch container (as root).
 - The first setup (`desktop/lumen-setup.py.in`): `tests/setup/run.sh $PREFIX`.
 - The pointer's stabilizer: `tests/smoothmouse/run.sh $PREFIX` (as root: it makes test mice through uinput).
 - The pictures of the README: `tools/readme-shots.sh $PREFIX` (a made-up desktop on Xvfb; `ONLY="hero snap"` shoots some).
 - Snap layouts and the gap around maximised windows (`openbox/snap.c`): `tests/snap/run.sh $PREFIX` (the zones alone:
   `meson test -C build`).
-- Notifications (`desktop/lumen-notify.py.in`): `tests/notify/run.sh $PREFIX` (its position over the shelf needs picom; HTML in them: `markup_test.py`).
+- Notifications (`desktop/lumen-notify.py.in`): `tests/notify/run.sh $PREFIX` (its position over the shelf needs picom; HTML in them: `markup_test.py`; links and their pages, `desktop/lumen_link.py.in`: `link_test.py`).
+- The compositor's partial repaints (`use-damage`) under the curtain wobble and the dust:
+  `tests/compositor/damage.sh $PREFIX` (Xvfb with Mesa's GLX; `KEEP=dir` keeps the screenshots).
+- Beyond Debian: `tools/install-deps [build] [desktop] [tests]` installs the packages on Debian/Ubuntu, Fedora,
+  openSUSE and Arch; `desktop/lumen_distro.py.in` is what the programs know of each (package names, package files).
+  `.github/workflows/distros.yml` builds and tests in their containers, and the packages of `dist/`. A new runtime
+  dependency goes in `tools/install-deps` (and in `_NAMES` of `lumen_distro` when lumen-setup suggests it) for every family.
 - Shelf and menus: `tools/shelf-themes.sh $PREFIX` shoots every bundled theme and checks contrast;
   `COMPOSITOR=1` runs picom so the menus take the cairo path. CI runs it
   (`.github/workflows/shelf-themes.yml`).

@@ -17,7 +17,7 @@ A fork of <a href="http://openbox.org">Openbox</a>: same speed, themes and <code
 | ![The start menu](docs/screenshots/start-menu.jpg) | ![Dragging a window to the top of the screen shows the snap layouts and the zone it will take](docs/screenshots/snap.jpg) |
 | **Start menu.** Search apps and settings, browse by category, pinned and most used. The Super key opens it. | **Snap layouts.** Drag a window to the top of a monitor and drop it in a half, a third or a quarter. Works on any monitor size. |
 | ![The pointer on the terminal's tile shows its two windows, one of them minimised](docs/screenshots/previews.jpg) | ![Three notification cards rising from the shelf](docs/screenshots/notifications.jpg) |
-| **Window previews.** The pointer on a tile shows its windows, the minimised ones too. Click to bring one back. | **Notifications.** Cards in your theme's colours that rise from the shelf, with images and HTML parsed. The bell keeps what is pending. |
+| **Window previews.** The pointer on a tile shows its windows, the minimised ones too. Click to bring one back. | **Notifications.** Cards in your theme's colours that rise from the shelf, with images and HTML parsed, and links shown as their page's preview. The bell keeps what is pending. |
 | ![Maximised editor: round corners and a gap all around, above the shelf](docs/screenshots/maximized.jpg) | ![The wifi, volume and power menus](docs/screenshots/menus.jpg) |
 | **Round corners, always.** Windows keep them when maximised, with a gap that leaves the shelf free. | **Shelf menus.** Wifi, volume, power and battery, plus music and weather islands that hide when they have nothing to show. |
 
@@ -54,15 +54,18 @@ the curtain.
 
 `lumen-files` is Lumen's file manager: an icon sidebar, a breadcrumb, groups, previews on the space bar, undo,
 folders that open when files are held over them, and your own picture on any folder. Each folder opens in a window
-of its own, that comes back where you left it; a `.deb` or an AppImage dropped on `~/Applications` is installed. `lumen-files --set-default` makes
-it yours for folders and for "show in folder"; [more about it](docs/configuration.md).
+of its own, that comes back where you left it; a `.deb` or an AppImage dropped on `~/Applications` is installed. Archives
+(`.zip`, `.7z`, `.rar`, tars, `.iso`) open as folders, to take files out, change them and put edits back, with
+passwords: no Engrampa needed. `lumen-files --set-default` makes
+it yours for folders, archives and "show in folder"; [more about it](docs/configuration.md).
 
 ### No XFCE needed
 
 The session has its own programs where it used to borrow XFCE's: `lumen-settingsd` applies the look of GTK programs, the
 keyboard and the pointers from the settings; `lumen-power` keeps the screen, suspends the computer, takes the power
 button and warns of a low battery; `lumen-terminal`, `lumen-files`, `lumen-edit`, `lumen-tasks` (task manager) and
-`lumen-shot` (screenshots) are the terminal, file manager, text editor, task manager and screenshot tool.
+`lumen-shot` (screenshots and screen recordings) are the terminal, file manager, text editor, task manager and screenshot
+tool. `lumen-notes` reads Markdown as formatted text and edits it on that same text, with a toolbar.
 [More](docs/configuration.md#the-programs-of-the-session).
 
 ### Themes
@@ -82,25 +85,55 @@ The shelf and the menus take their colours from the theme, with text at 4.5:1 co
 
 ## Install
 
-```sh
-sudo apt-get install build-essential meson ninja-build pkg-config gettext \
-  libglib2.0-dev libxml2-dev libpango1.0-dev libcairo2-dev libx11-dev libxft-dev \
-  libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libsm-dev librsvg2-dev libimlib2-dev
+Lumen builds on any Linux with X11 (and wlroots 0.17 for Wayland). `tools/install-deps` installs what it needs with
+your distribution's own package manager: Debian, Ubuntu and Mint (`apt`), Fedora and RHEL (`dnf`), openSUSE
+(`zypper`), Arch, Manjaro and EndeavourOS (`pacman`). CI builds and tests it on Debian/Ubuntu, Fedora, Arch and openSUSE.
 
+```sh
 git clone https://github.com/madkoding/lumen-wm && cd lumen-wm
+tools/install-deps build
 meson setup build --prefix=/usr --sysconfdir=/etc
 meson compile -C build && sudo meson install -C build
 ```
 
+Or let an AI agent do it: [two prompts to copy and paste](docs/install-with-ai.md), one for only the dock and one for
+the full suite.
+
 <details>
-<summary>Wayland build</summary>
+<summary>As a package: Arch, Fedora, Debian</summary>
+
+- **Arch** (and Manjaro, EndeavourOS…): `cd dist/arch && makepkg -si` builds `lumen-wm-git` from this repository.
+- **Fedora** (and RHEL, Rocky, Alma…): the steps are at the top of [`dist/fedora/lumen-wm.spec`](dist/fedora/lumen-wm.spec)
+  (`git archive`, `dnf builddep`, `rpmbuild -bb`).
+- **Debian and Ubuntu**: `dpkg-buildpackage` with [`debian/`](debian/).
+</details>
+
+<details>
+<summary>The packages by hand</summary>
+
+`tools/install-deps` lists them for each distribution. On Fedora and openSUSE, the build's are meson's pkg-config names,
+as `sudo dnf install 'pkgconfig(x11)' 'pkgconfig(pangocairo)' …`. On Debian and Ubuntu:
 
 ```sh
-sudo apt-get install libwlroots-dev libwayland-dev wayland-protocols libxkbcommon-dev \
-  libxcb-icccm4-dev libxcb-ewmh-dev
+sudo apt-get install build-essential meson ninja-build pkg-config gettext \
+  libglib2.0-dev libxml2-dev libpango1.0-dev libcairo2-dev libx11-dev libxft-dev \
+  libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libsm-dev librsvg2-dev libimlib2-dev
 ```
 
-The build includes the Wayland backend when wlroots 0.17 is found, and skips it otherwise.
+On Arch:
+
+```sh
+sudo pacman -Syu --needed base-devel meson ninja gettext glib2 libxml2 pango cairo libx11 libxext \
+  libxrandr libxinerama libxcursor libxkbcommon imlib2 librsvg libsm libice libxtst
+```
+</details>
+
+<details>
+<summary>Wayland</summary>
+
+The build includes the Wayland backend when wlroots 0.17 is found, and skips it otherwise. Debian, Ubuntu 24.04 and
+Fedora 44 (`wlroots0.17-devel`) have it, and `tools/install-deps build` installs it there; Arch's repositories have only newer
+wlroots, so there Lumen is built for X11 alone.
 </details>
 
 ## First run
@@ -111,10 +144,13 @@ and as a Wayland compositor otherwise; `LUMEN_BACKEND=x11` or `wayland` forces o
 For the desktop in the pictures, install what it uses and run `lumen-setup` once, as your user:
 
 ```sh
-sudo apt-get install picom nitrogen xcape xdotool xinput x11-xserver-utils x11-xkb-utils upower \
-  papirus-icon-theme python3-gi gir1.2-gtk-3.0 gir1.2-vte-2.91 gir1.2-gtksource-4
+tools/install-deps desktop
 lumen-setup
 ```
+
+`lumen-setup` says what is still missing, by the names your distribution gives those packages. Not every one is in
+every distribution: Fedora has no `xcape` (the Super key alone then does not open the start menu; a shortcut still
+does), and Arch has `nitrogen`, which sets the wallpaper, in the AUR only.
 
 It turns the shelf on with a terminal, a file manager and a browser pinned, picks Lumen-Mocha, puts the start menu on
 the Super key, and writes the autostart, the menu and picom's configuration, using only what is installed. A
@@ -129,6 +165,7 @@ By hand: set `<shelf><enabled>yes</enabled></shelf>` in `~/.config/lumen/rc.xml`
 
 ## Documentation
 
+- [Install with an AI agent](docs/install-with-ai.md): prompts to paste for only the dock or the full suite.
 - [Configuration](docs/configuration.md): themes, pins, fonts and icons, menus, wifi, volume, power, music, weather,
   troubleshooting and every shelf option.
 - [Shelf internals](doc/shelf.md), [screenshots for r/unixporn](doc/screenshots.md), [backends](docs/design/backends.md)

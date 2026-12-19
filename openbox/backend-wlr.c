@@ -479,16 +479,16 @@ static void publish_workareas(const Rect *areas, guint n)
 static void nothing_surface(ObSurfaceId s) {}
 static void nothing_surface_bool(ObSurfaceId s, gboolean b) {}
 static void nothing_surface_int(ObSurfaceId s, gint i) {}
-static void nothing_surface_uint(ObSurfaceId s, guint i) {}
-static void nothing_ids(const ObSurfaceId *s, guint n) {}
+G_GNUC_UNUSED static void nothing_surface_uint(ObSurfaceId s, guint i) {}
+G_GNUC_UNUSED static void nothing_ids(const ObSurfaceId *s, guint n) {}
 static void nothing_uint(guint u) {}
 static void nothing_bool(gboolean b) {}
 static void nothing_string(const gchar *s) {}
 static void nothing_size(gint w, gint h) {}
-static void nothing_surface_geometry(ObSurfaceId s, const Rect *a, gint b) {}
+G_GNUC_UNUSED static void nothing_surface_geometry(ObSurfaceId s, const Rect *a, gint b) {}
 static void nothing_names(const gchar *const *names) {}
 static void nothing_icon(ObSurfaceId s, const ObIcon *icon) {}
-static void nothing_titles(ObSurfaceId s, const gchar *t, const gchar *i) {}
+G_GNUC_UNUSED static void nothing_titles(ObSurfaceId s, const gchar *t, const gchar *i) {}
 static void nothing_actions(ObSurfaceId s, ObSurfaceActions a) {}
 static void nothing_app(ObSurfaceId s, const ObSurfaceApp *a) {}
 static void nothing_dockapp_adopt(ObSurfaceId i, ObSurfaceId n, ObCanvasId d,

@@ -79,8 +79,8 @@ class SetDefault(Home):
         before = "[Added Associations]\ntext/plain=gedit.desktop;\n"
         self.write(self.mimeapps, before)
         self.default().set()
-        self.assertEqual(self.read(self.mimeapps),
-                         before + "\n[Default Applications]\ninode/directory=lumen-files.desktop\n")
+        self.assertTrue(self.read(self.mimeapps).startswith(
+            before + "\n[Default Applications]\ninode/directory=lumen-files.desktop\n"))
         self.default().unset()
         self.assertEqual(self.read(self.mimeapps), before)
 
@@ -113,6 +113,55 @@ class SetDefault(Home):
         self.default().unset()
         self.assertEqual(self.read(self.mimeapps), "[Default Applications]\ninode/directory=nautilus.desktop\n")
         self.assertIn("nautilus", self.read(self.service))
+
+    def test_it_is_the_default_for_archives_too_and_gives_them_back(self):
+        from lumen_files_archive import ARCHIVE_TYPES
+        before = ("[Default Applications]\ninode/directory=thunar.desktop\napplication/zip=engrampa.desktop\n"
+                  "application/x-7z-compressed=engrampa.desktop\n")
+        self.write(self.mimeapps, before)
+        self.default().set()
+        text = self.read(self.mimeapps)
+        for mime in sorted(ARCHIVE_TYPES):
+            self.assertIn("%s=lumen-files.desktop\n" % mime, text)
+        self.assertNotIn("engrampa", text)
+        # another program adds something meanwhile: each type is given back on its own
+        with open(self.mimeapps, "a") as f:
+            f.write("video/mp4=mpv.desktop\n")
+        self.default().unset()
+        text = self.read(self.mimeapps)
+        self.assertIn("application/zip=engrampa.desktop\n", text)
+        self.assertIn("application/x-7z-compressed=engrampa.desktop\n", text)
+        self.assertIn("inode/directory=thunar.desktop\n", text)
+        self.assertIn("video/mp4=mpv.desktop\n", text)
+        self.assertNotIn("lumen-files", text)
+
+    def test_untouched_since_comes_back_to_the_byte(self):
+        before = "[Default Applications]\ninode/directory=thunar.desktop\napplication/zip=engrampa.desktop\n"
+        self.write(self.mimeapps, before)
+        self.default().set()
+        self.default().unset()
+        self.assertEqual(self.read(self.mimeapps), before)
+
+    def test_a_record_of_before_archives_gives_back_the_folders_only(self):
+        # what an older lumen-files kept: the folders' default alone
+        import base64, json
+        before = "[Default Applications]\ninode/directory=thunar.desktop\n"
+        now = ("[Default Applications]\ninode/directory=lumen-files.desktop\n"
+               "application/zip=lumen-files.desktop\n")
+        self.write(self.mimeapps, now)
+        self.write(os.path.join(self.state, "lumen-files", "default.json"), json.dumps(
+            {"mimeapps": base64.b64encode(before.encode()).decode(), "default": "thunar.desktop", "service": None}))
+        self.default().unset()
+        self.assertEqual(self.read(self.mimeapps),
+                         "[Default Applications]\ninode/directory=thunar.desktop\n"
+                         "application/zip=lumen-files.desktop\n")
+
+    def test_the_desktop_file_names_every_archive_type(self):
+        from lumen_files_archive import ARCHIVE_TYPES
+        with open(os.path.join(ROOT, "data", "lumen-files.desktop")) as f:
+            line = next(l for l in f if l.startswith("MimeType="))
+        listed = set(line.strip()[len("MimeType="):].split(";")) - {""}
+        self.assertEqual(listed, {"inode/directory"} | set(ARCHIVE_TYPES))
 
     def test_unset_without_set_changes_nothing(self):
         before = "[Default Applications]\ninode/directory=thunar.desktop\n"
