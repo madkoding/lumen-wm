@@ -3,7 +3,7 @@
 import unittest
 
 from lumen_files_dialogs import (archive_filename, archive_name, clipboard_data, mode_text, name_problems, number_names,
-                                 parse_clipboard, replace_names, split_name, with_mode)
+                                 parse_clipboard, replace_names, split_name, takes_password, with_mode)
 
 
 class Properties(unittest.TestCase):
@@ -25,6 +25,12 @@ class Archives(unittest.TestCase):
         self.assertEqual(archive_name(["/d/photos.d"], True, "Archive"), "photos.d")
         self.assertEqual(archive_name(["/d/a", "/d/b"], False, "Archive"), "Archive")
         self.assertEqual(archive_name(["/d/x.tar.gz"], False, "Archive"), "x")
+
+    def test_only_zip_and_7z_take_a_password(self):
+        for end in (".zip", ".7z"):
+            self.assertTrue(takes_password(end), end)
+        for end in (".tar.gz", ".tar.xz", ".tar.bz2", ".tar", ".tar.zst", None):
+            self.assertFalse(takes_password(end), end)
 
     def test_archive_filename_keeps_an_end_typed(self):
         self.assertEqual(archive_filename("foo", ".zip"), "foo.zip")

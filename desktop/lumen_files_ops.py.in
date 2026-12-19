@@ -288,20 +288,25 @@ def _seven():
     return None
 
 
-def _run_7z(args, cancellable):
-    """Run 7z with args (bytes or str); its output. Never asks: no terminal, an empty password. A failure raises."""
+def _run_7z(args, cancellable, password=None):
+    """Run 7z with args (bytes or str); its output. Never asks: no terminal, an empty password, or the password given
+    (on stdin, never in its arguments). A failure raises."""
     exe = _seven()
     if exe is None:
         _fail(Gio.IOErrorEnum.NOT_SUPPORTED, _("7-Zip (7z) is not installed"))
     env = dict(os.environ, LC_ALL="C.UTF-8")
-    p = subprocess.Popen([exe] + [os.fsencode(a) for a in args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    p = subprocess.Popen([exe] + [os.fsencode(a) for a in args],
+                         stdin=subprocess.DEVNULL if password is None else subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, env=env, cwd="/")
     out = b""
+    # asked for, then again to be sure: it is given three times, so a third question finds it too
+    feed = None if password is None else (password + "\n").encode() * 3
     while True:
         try:
-            out = p.communicate(timeout=0.2)[0]
+            out = p.communicate(feed, timeout=0.2)[0]
             break
         except subprocess.TimeoutExpired:
+            feed = None
             if cancellable is not None and cancellable.is_cancelled():
                 p.kill()
                 p.communicate()
@@ -1276,9 +1281,10 @@ class Ops:
 
     # -- archives --
 
-    def compress(self, uris, dest_uri, cancellable=None):
+    def compress(self, uris, dest_uri, cancellable=None, password=None):
         """Put uris (local files, links as links) in a new archive at dest_uri, its format told by its end (.zip,
-        .7z, .tar.gz, .tar.xz, .tar.bz2, .tar); taken, it gets the first free name like it. Its URI, or None."""
+        .7z, .tar.gz, .tar.xz, .tar.bz2, .tar); taken, it gets the first free name like it. Its URI, or None.
+        password: for .zip (its contents, AES-256) and .7z (its names too) only."""
         uris = list(uris)
         dest = Gio.File.new_for_uri(dest_uri)
         name = dest.get_basename() or ""
@@ -1293,25 +1299,29 @@ class Ops:
         _valid_name(name)
         if any(Gio.File.new_for_path(p).get_basename() in (None, "/") for p in paths):
             raise ValueError(_("The whole file system cannot be compressed"))
+        if password and kind[0] != "7z":
+            raise ValueError(_("Only .zip and .7z archives can have a password"))
 
         def body(run, result):
             run.total = len(paths)
             try:
-                got = run.attempt(uris[0], lambda: self._compress_once(run, paths, dest, kind))
+                got = run.attempt(uris[0], lambda: self._compress_once(run, paths, dest, kind, password))
             except _Skip:
                 got = None
             result.append(got)
         got = self._run("compress", (uris, dest_uri), cancellable, body)
         return got[0] if got else None
 
-    def _compress_once(self, run, paths, dest, kind):
+    def _compress_once(self, run, paths, dest, kind, password=None):
         tmp = dest.get_parent().get_child(_TEMP + uuid.uuid4().hex[:12] + (".7z" if kind == ("7z", "7z") else
                                                                             ".zip" if kind[0] == "7z" else ".tar"))
         tpath = tmp.get_path()
         try:
             if kind[0] == "7z":
                 # absolute paths: none starts with - or @; -spd: * and ? are no wildcards; -snl: links as links
-                _run_7z(["a", "-t" + kind[1], "-spd", "-snl", "-bd", "-y", "--", tpath] + paths, run.cancellable)
+                secret = [] if not password else ["-p", "-mhe=on"] if kind[1] == "7z" else ["-p", "-mem=AES256"]
+                _run_7z(["a", "-t" + kind[1], "-spd", "-snl", "-bd", "-y"] + secret + ["--", tpath] + paths,
+                        run.cancellable, password or None)
             else:
                 with tarfile.open(tpath, kind[1]) as tf:
                     for p in paths:

@@ -3314,3 +3314,141 @@ msgstr "No es un AppImage: puede ser una página web guardada por error. Descár
 
 msgid "The AppImage is incomplete: the download may not have finished. Download it again."
 msgstr "El AppImage está incompleto: puede que la descarga no haya terminado. Descárgalo de nuevo."
+
+msgid "Wrong password"
+msgstr "Contraseña incorrecta"
+
+msgid "Password"
+msgstr "Contraseña"
+
+#, python-format
+msgid "That is not the password of “%s”. Try again:"
+msgstr "Esa no es la contraseña de «%s». Prueba de nuevo:"
+
+#, python-format
+msgid "“%s” is protected by a password:"
+msgstr "«%s» está protegido con contraseña:"
+
+msgid "It needs a password"
+msgstr "Necesita una contraseña"
+
+msgid "It is not an archive that can be read"
+msgstr "No es un archivo comprimido que se pueda leer"
+
+msgid "zstd is not installed"
+msgstr "zstd no está instalado"
+
+msgid "Only archives on this computer can be opened"
+msgstr "Solo se pueden abrir archivos comprimidos de este equipo"
+
+#, python-format
+msgid "“%s” is not in the archive"
+msgstr "«%s» no está en el archivo comprimido"
+
+msgid "This archive is refused: something in it would be written outside its folder"
+msgstr "Se rechaza este archivo comprimido: algo en él se escribiría fuera de su carpeta"
+
+#, python-format
+msgid "“%s” could not be taken out"
+msgstr "No se pudo extraer «%s»"
+
+#, python-format
+msgid "“%s” is not a name that can be given"
+msgstr "«%s» no es un nombre válido"
+
+#, python-format
+msgid "“%s” is there already"
+msgstr "«%s» ya existe"
+
+msgid "A folder can't be moved into itself"
+msgstr "Una carpeta no se puede mover dentro de sí misma"
+
+msgid "Extract To"
+msgstr "Extraer en"
+
+msgid "_Extract"
+msgstr "_Extraer"
+
+msgid "Extract To…"
+msgstr "Extraer en…"
+
+msgid "Open With Other Application…"
+msgstr "Abrir con otra aplicación…"
+
+msgid "Delete from the Archive…"
+msgstr "Eliminar del archivo comprimido…"
+
+msgid "Files can't go from one archive into another yet: take them out first"
+msgstr "Los archivos aún no pueden pasar de un comprimido a otro: extráelos primero"
+
+msgid "Files are taken out of an archive only to a folder on this computer"
+msgstr "Los archivos de un comprimido solo se extraen a una carpeta de este equipo"
+
+msgid "It is too big, or can't be read, to hand over: extract it first"
+msgstr "Es demasiado grande, o no se puede leer, para entregarlo: extráelo primero"
+
+msgid "Only files on this computer can be put into an archive"
+msgstr "Solo los archivos de este equipo se pueden poner en un comprimido"
+
+msgid "Adding to the archive"
+msgstr "Añadiendo al archivo comprimido"
+
+msgid "The archive could not be changed"
+msgstr "No se pudo cambiar el archivo comprimido"
+
+msgid "Delete"
+msgstr "Eliminar"
+
+#, python-format
+msgid "Delete “%s” from the archive? It can't be undone."
+msgstr "¿Eliminar «%s» del archivo comprimido? No se puede deshacer."
+
+#, python-format
+msgid "Delete these %d items from the archive? It can't be undone."
+msgstr "¿Eliminar estos %d elementos del archivo comprimido? No se puede deshacer."
+
+msgid "Unsaved changes"
+msgstr "Cambios sin guardar"
+
+#, python-format
+msgid "Update “%(archive)s” with the changes to “%(file)s”?"
+msgstr "¿Actualizar «%(archive)s» con los cambios de «%(file)s»?"
+
+msgid "_Discard"
+msgstr "_Descartar"
+
+msgid "_Update"
+msgstr "_Actualizar"
+
+#, python-format
+msgid "“%(file)s” changed: put it back in “%(archive)s”?"
+msgstr "«%(file)s» cambió: ¿guardarlo de vuelta en «%(archive)s»?"
+
+msgid "Ignore"
+msgstr "Ignorar"
+
+msgid "Update in the Archive"
+msgstr "Actualizar en el comprimido"
+
+msgid "it is too big, or can't be read: extract it first"
+msgstr "es demasiado grande, o no se puede leer: extráelo primero"
+
+msgid "Only .zip and .7z archives can have a password"
+msgstr "Solo los archivos .zip y .7z pueden tener contraseña"
+
+msgid "Password (optional)"
+msgstr "Contraseña (opcional)"
+
+msgid "An archive can't be put into itself"
+msgstr "Un archivo comprimido no se puede poner dentro de sí mismo"
+
+msgid "Not updated"
+msgstr "No se actualizó"
+
+#, python-format
+msgid "“%(archive)s” was not updated with the changes to “%(file)s”: %(error)s"
+msgstr "«%(archive)s» no se actualizó con los cambios de «%(file)s»: %(error)s"
+
+#, python-format
+msgid "“%(file)s” was not put back: %(error)s"
+msgstr "«%(file)s» no se guardó de vuelta: %(error)s"

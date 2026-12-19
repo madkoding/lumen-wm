@@ -13,6 +13,7 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango, PangoCairo
 
 import cairo
+import lumen_files_archive as arc
 import lumen_files_dust as dust
 from lumen_files_layout import LINE, MPAD, clamp_zoom, hit, icon_size, layout, neighbor, picture_height, visible
 from lumen_files_model import folder_icon
@@ -73,6 +74,14 @@ def drop_plan(uris, folder, how, can_move):
         if not is_trash(folder) or any(in_trash(u) for u in uris):
             return None
         return "trash"
+    into = arc.split_uri(folder)
+    if into is not None or any(arc.split_uri(u) is not None for u in uris):
+        # into an archive files are added, out of one taken out: both copies; within one archive, a move
+        if how == "link":
+            return None
+        if into is not None and all((arc.split_uri(u) or ("",))[0] == into[0] for u in uris):
+            return "move"
+        return "copy"
     if any(in_trash(u) for u in uris):
         return "copy" if how in ("default", "copy", "move") else None
     if how != "default":
@@ -172,6 +181,8 @@ class FileView(Gtk.Box):
         "escape": (GObject.SignalFlags.RUN_LAST, None, ()),
         # files dropped: their URIs, the folder they go into, and what to do (drop_plan: never None)
         "dropped": (GObject.SignalFlags.RUN_LAST, None, (object, str, str)),
+        # something could not be done, and why
+        "refused": (GObject.SignalFlags.RUN_LAST, None, (str,)),
     }
 
     _ACTIONS = Gdk.DragAction.COPY | Gdk.DragAction.MOVE | Gdk.DragAction.LINK | Gdk.DragAction.ASK
@@ -582,7 +593,15 @@ class FileView(Gtk.Box):
                 "inode/directory" if e.is_dir else e.content_type), 0, 0)
 
     def _drag_get(self, area, context, data, info, time_):
-        data.set_uris(self.dragging)
+        uris = self.dragging
+        if any(arc.split_uri(u) is not None for u in uris):
+            # another program reads only real files: what is dragged out of an archive is taken out for it
+            try:
+                uris = arc.real_files(uris)
+            except (arc.TooBig, arc.NeedPassword, arc.Unreadable, ValueError, OSError, GLib.Error):
+                self.emit("refused", _("It is too big, or can't be read, to hand over: extract it first"))
+                return
+        data.set_uris(uris)
 
     def _drop_target(self, x, y, context):
         """The folder entry under x, y that is not being dragged itself, or None."""
@@ -590,9 +609,20 @@ class FileView(Gtk.Box):
         if b is None or b.kind != "item":
             return None
         e = self.entries[b.index]
-        if not e.is_dir or (Gtk.drag_get_source_widget(context) is self.area and e.uri in self.dragging):
+        if not (e.is_dir or self._takes_drops(e)) or (Gtk.drag_get_source_widget(context) is self.area and
+                                                      e.uri in self.dragging):
             return None
         return e
+
+    @staticmethod
+    def _takes_drops(e):
+        """An archive (not inside another) takes what is dropped on its icon."""
+        return arc.is_archive(e.content_type) and Gio.File.new_for_uri(e.uri).get_path() is not None
+
+    @classmethod
+    def _into(cls, target):
+        """The folder what is dropped on target goes into: an archive's top for an archive."""
+        return arc.make_uri(target.uri, "") if not target.is_dir and cls._takes_drops(target) else target.uri
 
     def _action(self, context):
         """What the keys held ask for: 'link' (Ctrl+Shift), 'copy' (Ctrl), 'move' (Shift), else 'default'."""
@@ -615,7 +645,7 @@ class FileView(Gtk.Box):
         if uris is None:
             return None
         target = self._drop_target(x, y, context)
-        folder = target.uri if target is not None else self.folder_uri
+        folder = self._into(target) if target is not None else self.folder_uri
         if not uris or not folder:
             return target, None
         if self._dragged[0] is not context:
@@ -667,6 +697,12 @@ class FileView(Gtk.Box):
             self.area.queue_draw()
 
     def _drag_drop(self, area, context, x, y, time_):
+        src = Gtk.drag_get_source_widget(context)
+        if src is not None and isinstance(src.get_parent(), FileView):
+            # from a view of this program: its URIs as they are (inside an archive too), never its data, which
+            # for other programs takes what is in an archive out
+            self._land(context, x, y, list(src.get_parent().dragging), time_)
+            return True
         target = area.drag_dest_find_target(context, None)
         if target is None or target.name() == "NONE":
             return False
@@ -682,11 +718,15 @@ class FileView(Gtk.Box):
             return
         self._dropping = False
         self._dragged = (context, uris, {}) if Gtk.drag_get_source_widget(context) is None else self._dragged
+        self._land(context, x, y, uris, time_)
+
+    def _land(self, context, x, y, uris, time_):
+        """Files dropped at x, y: what is done with them is said with "dropped"."""
         got = self._plan(context, x, y)
         self._drop = None
         self.area.queue_draw()
         target, plan = got if got is not None else (None, None)
-        folder = target.uri if target is not None else self.folder_uri
+        folder = self._into(target) if target is not None else self.folder_uri
         Gtk.drag_finish(context, bool(uris and plan), False, time_)
         self._dragged = (None, None, {})
         if uris and plan:

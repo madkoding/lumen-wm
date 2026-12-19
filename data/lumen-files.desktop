@@ -14,7 +14,7 @@ StartupWMClass=lumen-files
 Categories=System;Core;GTK;FileTools;FileManager;
 Keywords=folder;manager;explore;disk;filesystem;
 Keywords[es]=carpeta;administrador;explorar;disco;archivos;
-MimeType=inode/directory;
+MimeType=inode/directory;application/zip;application/x-zip-compressed;application/x-7z-compressed;application/x-rar;application/vnd.rar;application/x-rar-compressed;application/x-tar;application/x-compressed-tar;application/x-bzip-compressed-tar;application/x-bzip2-compressed-tar;application/x-xz-compressed-tar;application/x-zstd-compressed-tar;application/x-lzma-compressed-tar;application/gzip;application/x-gzip;application/x-bzip2;application/x-bzip;application/x-xz;application/x-lzma;application/zstd;application/x-iso9660-image;application/x-cd-image;application/vnd.ms-cab-compressed;application/x-cpio;application/x-lha;application/x-arj;
 Actions=new-window;
 
 [Desktop Action new-window]

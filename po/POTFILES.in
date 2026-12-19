@@ -24,8 +24,10 @@ desktop/lumen-shot.py.in
 desktop/lumen-tasks.py.in
 desktop/lumen-edit.py.in
 desktop/lumen-notes.py.in
+desktop/lumen_files_archive.py.in
 desktop/lumen_files_dbus.py.in
 desktop/lumen_files_dialogs.py.in
+desktop/lumen_files_list.py.in
 desktop/lumen_files_model.py.in
 desktop/lumen_files_ops.py.in
 desktop/lumen_files_preview.py.in

@@ -6,6 +6,7 @@ the default touches this user's files only, and keeps what was there to put it b
 import base64, gettext, json, os, sys, tempfile
 
 from gi.repository import Gio, GLib
+from lumen_files_archive import ARCHIVE_TYPES
 
 _ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
 
@@ -158,21 +159,21 @@ def _unb64(text):
     return None if text is None else base64.b64decode(text)
 
 
-def get_default(text):
-    """The value of inode/directory in [Default Applications] of mimeapps.list text, or None."""
+def get_default(text, mime=MIME):
+    """The value of mime (inode/directory) in [Default Applications] of mimeapps.list text, or None."""
     section = None
     for line in text.splitlines():
         s = line.strip()
         if s.startswith("["):
             section = s
-        elif section == SECTION and "=" in s and s.split("=", 1)[0].strip() == MIME:
+        elif section == SECTION and "=" in s and s.split("=", 1)[0].strip() == mime:
             return s.split("=", 1)[1].strip()
     return None
 
 
-def set_default(text, value):
-    """mimeapps.list text with inode/directory set to value (removed for None) in [Default Applications], every
-    other line as it was."""
+def set_default(text, value, mime=MIME):
+    """mimeapps.list text with mime (inode/directory) set to value (removed for None) in [Default Applications],
+    every other line as it was."""
     lines = text.splitlines(keepends=True)
     section, start, found = None, None, False
     out = []
@@ -182,9 +183,9 @@ def set_default(text, value):
             section = s
             if s == SECTION and start is None:
                 start = len(out) + 1
-        elif section == SECTION and "=" in s and s.split("=", 1)[0].strip() == MIME:
+        elif section == SECTION and "=" in s and s.split("=", 1)[0].strip() == mime:
             if not found and value is not None:
-                out.append("%s=%s\n" % (MIME, value))
+                out.append("%s=%s\n" % (mime, value))
             found = True
             continue
         out.append(line)
@@ -193,12 +194,12 @@ def set_default(text, value):
     if start is not None:
         if start > 0 and not out[start - 1].endswith("\n"):
             out[start - 1] += "\n"
-        out.insert(start, "%s=%s\n" % (MIME, value))
+        out.insert(start, "%s=%s\n" % (mime, value))
         return "".join(out)
     text = "".join(out)
     if text and not text.endswith("\n"):
         text += "\n"
-    return text + ("\n" if text.strip() else "") + "%s\n%s=%s\n" % (SECTION, MIME, value)
+    return text + ("\n" if text.strip() else "") + "%s\n%s=%s\n" % (SECTION, mime, value)
 
 
 def service_text():
@@ -259,9 +260,18 @@ def refusal(env, euid):
     return None
 
 
+def _claim(text, archives=True):
+    """mimeapps.list text with lumen-files the default for folders and, unless told not to, for archives."""
+    # each new line goes first in its section: the archives backwards, then folders, so they read in order
+    for mime in sorted(ARCHIVE_TYPES, reverse=True) if archives else ():
+        text = set_default(text, DESKTOP, mime)
+    return set_default(text, DESKTOP)
+
+
 class Default:
-    """This user's default file manager. set() keeps what was there in state/lumen-files/default.json the first
-    time; unset() puts it back, but leaves what someone else changed since."""
+    """This user's default file manager, and for archives. set() keeps what was there in
+    state/lumen-files/default.json the first time; unset() puts it back, but leaves what someone else changed
+    since. A record without "archives" (kept before lumen-files opened archives) gives back the folders only."""
 
     def __init__(self, config, data, state, reload=None):
         self.reload = reload or (lambda: None)
@@ -282,9 +292,14 @@ class Default:
         if data is None:
             return None
         before = json.loads(data)
+        archives = before.pop("archives", None) if isinstance(before, dict) else None
         if not isinstance(before, dict) or set(before) != {"mimeapps", "default", "service"} or \
-                not all(v is None or isinstance(v, str) for v in before.values()):
+                not all(v is None or isinstance(v, str) for v in before.values()) or \
+                not (archives is None or isinstance(archives, dict) and
+                     all(isinstance(k, str) and (v is None or isinstance(v, str)) for k, v in archives.items())):
             raise ValueError(_("%s is damaged") % self.saved)
+        if archives is not None:
+            before["archives"] = archives
         try:
             for k in ("mimeapps", "service"):
                 base64.b64decode(before[k] or "", validate=True)
@@ -309,6 +324,11 @@ class Default:
         before = dict(old) if old is not None else {"mimeapps": None, "default": None, "service": None}
         if old is None or get_default(text) != DESKTOP:
             before.update(mimeapps=_b64(mimeapps), default=get_default(text))
+        archives = dict(before.get("archives") or {})
+        for mime in ARCHIVE_TYPES:
+            if mime not in archives or get_default(text, mime) != DESKTOP:
+                archives[mime] = get_default(text, mime)
+        before["archives"] = archives
         if old is None or not ours(service):
             before["service"] = _b64(service)
         os.makedirs(os.path.dirname(self.saved), exist_ok=True)
@@ -316,7 +336,7 @@ class Default:
             _write(self.saved, json.dumps(before, indent=1).encode())
         try:
             _write(self.service, service_text().encode())
-            _write(self.mimeapps, set_default(text, DESKTOP).encode("utf-8", "surrogateescape"))
+            _write(self.mimeapps, _claim(text).encode("utf-8", "surrogateescape"))
         except BaseException:
             for path, data in ((self.service, service), (self.mimeapps, mimeapps)):
                 try:
@@ -336,13 +356,21 @@ class Default:
         mimeapps = _read(self.mimeapps)
         if mimeapps is not None:
             text = mimeapps.decode("utf-8", "surrogateescape")
-            if get_default(text) == DESKTOP:
-                old = _unb64(before["mimeapps"])
-                if mimeapps == set_default((old or b"").decode("utf-8", "surrogateescape"), DESKTOP).encode(
-                        "utf-8", "surrogateescape"):
-                    _write(self.mimeapps, old)         # untouched since: as it was, to the byte
-                else:
-                    _write(self.mimeapps, set_default(text, before["default"]).encode("utf-8", "surrogateescape"))
+            archives = before.get("archives")
+            old = _unb64(before["mimeapps"])
+            if get_default(text) == DESKTOP and mimeapps == _claim(
+                    (old or b"").decode("utf-8", "surrogateescape"), archives is not None).encode(
+                    "utf-8", "surrogateescape"):
+                _write(self.mimeapps, old)         # untouched since: as it was, to the byte
+            else:
+                new = text
+                if get_default(new) == DESKTOP:
+                    new = set_default(new, before["default"])
+                for mime, value in sorted((archives or {}).items()):
+                    if get_default(new, mime) == DESKTOP:
+                        new = set_default(new, value, mime)
+                if new != text:
+                    _write(self.mimeapps, new.encode("utf-8", "surrogateescape"))
         if ours(_read(self.service)):
             _write(self.service, _unb64(before["service"]))
         os.unlink(self.saved)

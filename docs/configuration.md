@@ -338,8 +338,21 @@ local files; *Build and Install* stays off until every tab was seen. Then the re
 dependencies, the AUR ones are built with `makepkg` as you, in `~/.cache/lumen-files/aur`, those that others need
 first, and each group is installed with `pacman -U` (the AUR dependencies as dependencies). It needs `base-devel`.
 
-`lumen-files --set-default` makes it your file manager, for you alone: folders open in it
-(`inode/directory` in `~/.config/mimeapps.list`), and "show in folder" from browsers and other applications
+Archives are folders in `lumen-files`, in place of Engrampa (it needs `7z`, from `7zip` or `p7zip-full`; `zstd` to
+write `.tar.zst`). A double click on a `.zip`, `.7z`, `.rar`, a tar (`.tar.gz`, `.tar.xz`, `.tar.bz2`, `.tar.zst`), an
+`.iso` or a single compressed file goes into it, with the archive in the path bar; Up and Back leave it. What is in
+it is taken out by Copy and Paste, a drag to a folder or another program, *Extract Here* and *Extract To…*; it
+changes by Paste, a drop (also on the archive's icon), F2, New Folder and Delete (asked first: it can't be undone).
+A file opened from an archive is a copy in `~/.cache/lumen-files/archives` (gone after a day); once it changes, a
+bar offers to put it back, and quitting asks about the changes not put back. Archives with a password ask for it,
+again if it was wrong; it is kept in memory until `lumen-files` quits, never written anywhere. *Compress…* makes a
+`.zip` (AES-256) or `.7z` (its names hidden too) with a password if one is typed. These can only be read: `.rar`,
+`.iso`, `.cab`, `.cpio`, `.lha`, `.arj`, single compressed files, archives inside archives, and archives in a folder
+you can't write; nothing in an archive is written outside the folder it goes to, by its name or by a link.
+Programs given a file from an archive (by a drag, the clipboard or *Open With*) get it taken out first, up to 200 MB.
+
+`lumen-files --set-default` makes it your file manager, for you alone: folders and archives open in it
+(`inode/directory` and the archive types in `~/.config/mimeapps.list`), and "show in folder" from browsers and other applications
 (`org.freedesktop.FileManager1`) opens it with the file selected, through a service file in
 `~/.local/share/dbus-1/services`. `lumen-files --unset-default` puts back what was there before, and leaves
 anything you changed since. Run both as yourself, not with `sudo`. If your desktop has its own list

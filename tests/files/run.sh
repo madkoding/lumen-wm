@@ -44,7 +44,7 @@ stop_mpvs() {
     done
 }
 BUS2_PID= PID2=
-trap 'stop_mpvs; kill $(jobs -p) $PID2 $BUS2_PID 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
+trap '[ -n "$KEEP_LOG" ] && cp "$WORK/log" "$KEEP_LOG"; stop_mpvs; kill $(jobs -p) $PID2 $BUS2_PID 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
 # a stand-in mpv first in PATH: it writes its pid and arguments, one a line,
 # to $WORK/mpv/<pid>, and waits to be killed; once $WORK/real-mpv exists it
 # writes them to $WORK/real/<pid> and runs the real mpv, silent and drawing
@@ -1243,6 +1243,223 @@ case "|$MENU|" in *"|Desinstalar|"*) ok 0 "the menu of an installed application 
     *) ok 1 "the menu of an installed application says Uninstall ($MENU)";; esac
 case "|$MENU|" in *"|Mover a la papelera|"*|*"|Eliminar definitivamente…|"*|*"Eliminar"*) ok 1 "and not Trash or Delete ($MENU)";;
     *) ok 0 "and not Trash or Delete";; esac
+
+# archives are folders (lumen_files_archive)
+if command -v 7z >/dev/null; then
+quit_app
+A="$WORK/arc"; mkdir -p "$A/src/a"
+echo inner >"$A/src/a/b.txt"; echo top >"$A/src/top.txt"
+(cd "$A/src" && 7z a -bd -y ../t.zip a top.txt >/dev/null && 7z a -bd -y -pS -mhe=on ../e.7z top.txt >/dev/null)
+# the URI of what is inside an archive: lumen-archive://<the archive's URI, encoded>/<inside>
+inside() { python3 -c 'import sys; from urllib.parse import quote
+print("lumen-archive://" + quote(sys.argv[1], safe="") + "/" + quote(sys.argv[2], safe="/"))' "$1" "$2"; }
+TZ_TOP=$(inside "file://$A/t.zip" "")
+# actions of the window $ON
+do_() { gdbus call --session --dest org.lumen.Files --object-path "/org/lumen/Files/window/$ON" \
+    --method org.gtk.Actions.Activate "$1" "${2:-[]}" {} >/dev/null; sleep 0.3; }
+lumen-files --new-window "$A" 2>>"$WORK/log" &
+until_ newest_window >/dev/null; sleep 1
+W=$(newest_window); ON=$(numbers | tail -1)
+dclick() { xdotool mousemove --window "$W" $1 $2 click --repeat 2 --delay 80 1; sleep 0.5; }
+until_ eval '[ -n "$(centre "file://$A/t.zip")" ]'
+dclick $(centre "file://$A/t.zip")
+until_ eval '[ "$(state location)" = "'"'$TZ_TOP'"'" ]'; ok $? "a double click on an archive goes into it"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" a)")" ]'; ok $? "and shows what is in it"
+dclick $(centre "$(inside "file://$A/t.zip" a)")
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" a/b.txt)")" ]'; ok $? "its folders open as any folder"
+do_ up; do_ up
+until_ at "$A"; ok $? "and Up leaves the archive for its folder"
+quit_app
+lumen-files --new-window "$A/t.zip" 2>>"$WORK/log" &
+until_ newest_window >/dev/null; sleep 1
+W=$(newest_window); ON=$(numbers | tail -1)
+until_ eval '[ "$(state location)" = "'"'$TZ_TOP'"'" ]'; ok $? "lumen-files FILE.zip opens inside the archive"
+# the archive changed on disk: the tab follows
+(cd "$A/src" && echo more >more.txt && 7z a -bd -y ../t.zip more.txt >/dev/null)
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" more.txt)")" ]'; ok $? "an archive changed on disk is read again"
+# a password, a wrong one, then the right one
+do_ location "[<'$(inside "file://$A/e.7z" "")'>]"
+until_ dialog '^Contraseña$'; ok $? "an archive with hidden names asks for its password"
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Contraseña$' | head -1)"
+xdotool type --delay 40 no; key Return
+until_ dialog '^Contraseña incorrecta$'; ok $? "a wrong one asks again, saying so"
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Contraseña incorrecta$' | head -1)"
+xdotool type --delay 40 S; key Return
+until_ eval '[ -n "$(centre "$(inside "file://$A/e.7z" top.txt)")" ]'; ok $? "and the right one shows what is in it"
+# taking out: copy and paste, the clipboard for other programs, Extract Here and to a folder, a drag
+mkdir -p "$A/dst" "$A/to"
+do_ location "[<'$TZ_TOP'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" top.txt)")" ]'
+xdotool mousemove --window "$W" $(centre "$(inside "file://$A/t.zip" top.txt)") click 1; sleep 0.5
+! enabled cut; ok $? "Cut is not offered inside an archive"
+key ctrl+c
+until_ eval 'clip text/uri-list | grep -q "^file://$XDG_CACHE_HOME/lumen-files/archives/.*/top.txt"'
+ok $? "other programs get a real file from the clipboard"
+do_ location "[<'file://$A/dst'>]"; until_ at "$A/dst"
+key ctrl+v
+until_ eval '[ "$(cat "$A/dst/top.txt" 2>/dev/null)" = top ]'; ok $? "pasting a file copied from an archive takes it out"
+do_ location "[<'$TZ_TOP'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" a)")" ]'
+xdotool mousemove --window "$W" $(centre "$(inside "file://$A/t.zip" a)") click 1; sleep 0.5
+do_ extract
+until_ eval '[ "$(cat "$A/a/b.txt" 2>/dev/null)" = inner ]'; ok $? "Extract Here on a folder inside takes it out beside the archive"
+do_ extract-to "[<'file://$A/to'>]"
+until_ eval '[ "$(cat "$A/to/a/b.txt" 2>/dev/null)" = inner ]'; ok $? "and Extract to puts it in the folder chosen"
+rm -rf "$A/a"
+drag "$(inside "file://$A/t.zip" a)" $(side "file://$HOME")
+until_ eval '[ "$(cat "$HOME/a/b.txt" 2>/dev/null)" = inner ]'; ok $? "a folder dragged out of an archive is taken out with what is in it"
+[ -n "$(7z l -ba "$A/t.zip" a/b.txt)" ]; ok $? "and stays in the archive"
+rm -rf "$HOME/a"
+# changing an archive: paste into it, Delete, F2, New Folder, a drop on its icon; a .gz can only be read
+echo added >"$A/dst/added.txt"; echo onicon >"$A/dst/onicon.txt"; echo cut >"$A/dst/cut.txt"
+printf one | gzip >"$A/one.txt.gz"
+in_zip() { [ -n "$(7z l -ba "$A/t.zip" "$1" 2>/dev/null)" ]; }
+do_ location "[<'file://$A/dst'>]"; until_ at "$A/dst"
+until_ eval '[ -n "$(centre "file://$A/dst/added.txt")" ]'
+xdotool mousemove --window "$W" $(centre "file://$A/dst/added.txt") click 1; sleep 0.3; key ctrl+c
+do_ location "[<'$(inside "file://$A/t.zip" a)'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" a/b.txt)")" ]'
+key ctrl+v
+until_ in_zip a/added.txt; ok $? "pasting into an archive's folder adds there"
+[ -e "$A/dst/added.txt" ]; ok $? "and a copy leaves the file where it was"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" a/added.txt)")" ]'; ok $? "and the tab shows it"
+xdotool mousemove --window "$W" $(centre "$(inside "file://$A/t.zip" a/added.txt)") click 1; sleep 0.3
+key F2; sleep 0.5; key ctrl+a; xdotool type --delay 40 renamed.txt; key Return
+until_ in_zip a/renamed.txt; ok $? "F2 renames inside an archive"
+! in_zip a/added.txt; ok $? "and the old name is gone"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" a/renamed.txt)")" ]'
+xdotool mousemove --window "$W" $(centre "$(inside "file://$A/t.zip" a/renamed.txt)") click 1; sleep 0.3
+key Delete
+until_ dialog '^Eliminar$'; ok $? "Delete inside an archive asks first"
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Eliminar$' | head -1)"; key Return
+until_ eval '! in_zip a/renamed.txt'; ok $? "and then deletes it from the archive"
+do_ new-folder; sleep 0.5; key ctrl+a; xdotool type --delay 40 hecha; key Return
+until_ in_zip a/hecha; ok $? "New Folder makes one inside an archive"
+# a file cut outside and pasted inside moves in
+do_ location "[<'file://$A/dst'>]"; until_ at "$A/dst"
+until_ eval '[ -n "$(centre "file://$A/dst/cut.txt")" ]'
+xdotool mousemove --window "$W" $(centre "file://$A/dst/cut.txt") click 1; sleep 0.3; key ctrl+x
+do_ location "[<'$TZ_TOP'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" a)")" ]'
+key ctrl+v
+until_ in_zip cut.txt; ok $? "a file cut outside and pasted into an archive goes in"
+until_ eval '[ ! -e "$A/dst/cut.txt" ]'; ok $? "and leaves where it was"
+# dropped on an archive's icon: added to its top
+do_ location "[<'file://$A'>]"; until_ at "$A"
+cp "$A/dst/onicon.txt" "$A/onicon.txt"
+until_ eval '[ -n "$(centre "file://$A/onicon.txt")" ] && [ -n "$(centre "file://$A/t.zip")" ]'
+drag "file://$A/onicon.txt" $(centre "file://$A/t.zip")
+until_ in_zip onicon.txt; ok $? "a file dropped on an archive's icon is added to it"
+[ -e "$A/onicon.txt" ]; ok $? "and stays where it was"
+# what can only be read
+SUM=$(md5sum <"$A/one.txt.gz")
+do_ location "[<'$(inside "file://$A/one.txt.gz" "")'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/one.txt.gz" one.txt)")" ]'
+! enabled paste && ! enabled new-folder; ok $? "an archive that can only be read offers no changes"
+do_ location "[<'file://$A'>]"; until_ at "$A"
+until_ eval '[ -n "$(centre "file://$A/onicon.txt")" ] && [ -n "$(centre "file://$A/one.txt.gz")" ]'
+drag "file://$A/onicon.txt" $(centre "file://$A/one.txt.gz")
+sleep 1
+[ "$(md5sum <"$A/one.txt.gz")" = "$SUM" ]; ok $? "and a drop on it changes nothing"
+# a drag between folders of one archive moves there
+do_ location "[<'$TZ_TOP'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" more.txt)")" ] && [ -n "$(centre "$(inside "file://$A/t.zip" a)")" ]'
+drag "$(inside "file://$A/t.zip" more.txt)" $(centre "$(inside "file://$A/t.zip" a)")
+until_ eval 'in_zip a/more.txt && ! in_zip more.txt'; ok $? "a drag between folders of one archive moves there"
+[ -z "$(ls "$XDG_CACHE_HOME/lumen-files/archives/"*/more.txt 2>/dev/null)" ]; ok $? "without taking it out"
+# an archive cut and pasted into itself is refused, and stays
+(cd "$A/src" && 7z a -bd -y ../self.zip top.txt >/dev/null)
+do_ location "[<'file://$A'>]"; until_ at "$A"
+until_ eval '[ -n "$(centre "file://$A/self.zip")" ]'
+xdotool mousemove --window "$W" $(centre "file://$A/self.zip") click 1; sleep 0.3; key ctrl+x
+do_ location "[<'$(inside "file://$A/self.zip" "")'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/self.zip" top.txt)")" ]'
+key ctrl+v; sleep 1
+until_ eval '[ -n "$(state message | tr -d "\047")" ]'; ok $? "an archive pasted into itself is refused, saying so"
+[ -n "$(7z l -ba "$A/self.zip" top.txt 2>/dev/null)" ]; ok $? "and is still there, whole"
+# opening what is in an archive, and the changes made to it put back
+grep -q -x 'text/plain=lumen-test-open.desktop' "$MIMEAPPS" ||
+    printf '[Default Applications]\ntext/plain=lumen-test-open.desktop\n' >>"$MIMEAPPS"
+mkdir -p "$A/src2/a" && echo first >"$A/src2/a/n.txt" && (cd "$A/src2" && 7z a -bd -y ../inner.zip a/n.txt >/dev/null)
+(cd "$A/src2" && 7z a -bd -y ../t.zip a/n.txt >/dev/null && cp ../inner.zip . && 7z a -bd -y ../t.zip inner.zip >/dev/null)
+member() { 7z x -so "$A/t.zip" "$1" 2>/dev/null; }
+rm -f "$WORK/opened"
+do_ location "[<'$(inside "file://$A/t.zip" a)'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" a/n.txt)")" ]'
+dclick $(centre "$(inside "file://$A/t.zip" a/n.txt)")
+until_ eval 'grep -q "^$XDG_CACHE_HOME/lumen-files/archives/.*/a/n.txt$" "$WORK/opened"'
+ok $? "a file in an archive opens with its application, as a file taken out"
+COPY=$(cat "$WORK/opened" 2>/dev/null)
+sleep 0.5; echo second >"$COPY"
+until_ eval '[ -n "$(state archive-changed | tr -d "\047")" ]'; ok $? "changing it offers to put it back"
+do_ update-archive
+until_ eval '[ "$(member a/n.txt)" = second ]'; ok $? "and Update puts it in the archive"
+until_ eval '[ -z "$(state archive-changed | tr -d "\047")" ]'; ok $? "and the offer goes"
+# Open With hands a file taken out
+rm -f "$WORK/opened"
+xdotool mousemove --window "$W" $(centre "$(inside "file://$A/t.zip" a/n.txt)") click 1; sleep 0.3
+do_ open-with "[<'lumen-test-open.desktop'>]"
+until_ eval 'grep -q "^$XDG_CACHE_HOME/lumen-files/archives/.*/a/n.txt$" "$WORK/opened"'
+ok $? "Open With on a file in an archive hands it a file taken out"
+# a change that can't be put back is said, and still offered
+(cd "$A/src2" && 7z a -bd -y ../u.zip a/n.txt >/dev/null)
+rm -f "$WORK/opened"
+do_ location "[<'$(inside "file://$A/u.zip" a)'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/u.zip" a/n.txt)")" ]'
+dclick $(centre "$(inside "file://$A/u.zip" a/n.txt)")
+until_ eval '[ -s "$WORK/opened" ]'
+UCOPY=$(cat "$WORK/opened")
+do_ location "[<'file://$A'>]"; until_ at "$A"
+sleep 0.5; echo changed >"$UCOPY"
+until_ eval '[ -n "$(state archive-changed | tr -d "\047")" ]'
+mv "$A/u.zip" "$A/u.moved"
+do_ update-archive; sleep 1
+until_ eval '[ -n "$(state message | tr -d "\047")" ]'; ok $? "Update that fails says why"
+[ -n "$(state archive-changed | tr -d "\047")" ]; ok $? "and keeps offering it"
+do_ ignore-change
+until_ eval '[ -z "$(state archive-changed | tr -d "\047")" ]'
+# a member that is an archive is gone into
+do_ location "[<'$TZ_TOP'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" inner.zip)")" ]'
+dclick $(centre "$(inside "file://$A/t.zip" inner.zip)")
+until_ eval '[ "$(state location)" = "'"'$(inside "$(inside "file://$A/t.zip" inner.zip)" "")'"'" ]'
+ok $? "an archive in an archive is gone into, not opened"
+# quitting with a change not put back asks first
+sleep 0.5; echo third >"$COPY"
+until_ eval '[ -n "$(state archive-changed | tr -d "\047")" ]'
+gdbus call --session --dest org.lumen.Files --object-path /org/lumen/Files \
+    --method org.gtk.Actions.Activate quit '[]' {} >/dev/null 2>&1
+until_ dialog '^Cambios sin guardar$'; ok $? "quitting with a change not put back asks"
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Cambios sin guardar$' | head -1)"; key Return
+until_ eval '[ "$(member a/n.txt)" = third ]'; ok $? "and Update puts it back before it ends"
+quit_app
+# quitting, when Update fails: it says so, and does not end
+mv "$A/u.moved" "$A/u.zip"
+rm -f "$WORK/opened"
+lumen-files --new-window "$A/u.zip" 2>>"$WORK/log" &
+until_ newest_window >/dev/null; sleep 1
+W=$(newest_window); ON=$(numbers | tail -1)
+do_ location "[<'$(inside "file://$A/u.zip" a)'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/u.zip" a/n.txt)")" ]'
+dclick $(centre "$(inside "file://$A/u.zip" a/n.txt)")
+until_ eval '[ -s "$WORK/opened" ]'
+UCOPY=$(cat "$WORK/opened"); sleep 0.5; echo again >"$UCOPY"
+until_ eval '[ -n "$(state archive-changed | tr -d "\047")" ]'
+mv "$A/u.zip" "$A/u.moved"
+gdbus call --session --dest org.lumen.Files --object-path /org/lumen/Files \
+    --method org.gtk.Actions.Activate quit '[]' {} >/dev/null 2>&1
+until_ dialog '^Cambios sin guardar$'
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Cambios sin guardar$' | head -1)"; key Return
+until_ dialog '^No se actualizó$'; ok $? "quitting when Update fails says so"
+xdotool search --onlyvisible --classname '^lumen-files$' >/dev/null; ok $? "and does not end"
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^No se actualizó$' | head -1)"; key Return
+gdbus call --session --dest org.lumen.Files --object-path /org/lumen/Files \
+    --method org.gtk.Actions.Activate quit '[]' {} >/dev/null 2>&1
+until_ dialog '^Cambios sin guardar$'
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Cambios sin guardar$' | head -1)"; key alt+d
+until_ eval '! xdotool search --onlyvisible --classname "^lumen-files$" >/dev/null'; ok $? "Discard then ends it"
+ON=
+fi
 
 # but for GVfs' volume monitors, which this bus doesn't start
 ! grep -v 'failed for remote volume monitor' "$WORK/log" | grep -E 'Traceback|Error|Warning|CRITICAL'; ok $? "with nothing to complain about"

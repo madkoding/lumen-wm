@@ -1,0 +1,190 @@
+import io, os, shutil, tarfile, tempfile, time, unittest, zipfile
+from unittest import mock
+
+from gi.repository import Gio, GLib
+
+import lumen_files_archive as arc
+from archive_fixtures import SEVEN, make
+
+
+@unittest.skipUnless(SEVEN, "no 7z")
+class TakingOut(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.addCleanup(arc.passwords.clear)
+        self.dest = os.path.join(self.dir, "out")
+        os.mkdir(self.dest)
+        self.cache = os.path.join(self.dir, "cache")
+        patch = mock.patch.object(GLib, "get_user_cache_dir", return_value=self.cache)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.uri = make(os.path.join(self.dir, "t.zip"), {"a/b/c.txt": b"hello", "a/d.txt": b"d", "top.txt": b"t"})
+
+    def read(self, path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def test_one_file_out(self):
+        got = arc.extract_members(self.uri, ["a/b/c.txt"], self.dest)
+        self.assertEqual(got, [self.dest + "/c.txt"])
+        self.assertEqual(self.read(got[0]), b"hello")
+        self.assertEqual(os.listdir(self.dest), ["c.txt"])
+
+    def test_a_folder_out_with_all_below(self):
+        got = arc.extract_members(self.uri, ["a"], self.dest)
+        self.assertEqual(got, [self.dest + "/a"])
+        self.assertEqual(self.read(self.dest + "/a/b/c.txt"), b"hello")
+        self.assertEqual(self.read(self.dest + "/a/d.txt"), b"d")
+        self.assertEqual(os.listdir(self.dest), ["a"])
+
+    def test_clash_gets_another_name(self):
+        with open(self.dest + "/c.txt", "wb") as f:
+            f.write(b"mine")
+        got = arc.extract_members(self.uri, ["a/b/c.txt"], self.dest)
+        self.assertEqual(got, [self.dest + "/c (2).txt"])
+        self.assertEqual(self.read(self.dest + "/c.txt"), b"mine")
+
+    def test_odd_names_come_out(self):
+        names = ["-x", "a*b", "q?", "sp ace"]
+        uri = make(os.path.join(self.dir, "odd.7z"), {n: n.encode() for n in names})
+        got = arc.extract_members(uri, names, self.dest)
+        self.assertEqual(sorted(os.path.basename(p) for p in got), sorted(names))
+        for n in names:
+            self.assertEqual(self.read(os.path.join(self.dest, n)), n.encode())
+
+    def windows_zip(self):
+        """A zip as Windows tools make them: \\ between folders, a name in the OEM code page (not UTF-8)."""
+        path = os.path.join(self.dir, "w.zip")
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("dir\\back.txt", b"back")
+            z.writestr("dir\\sub\\deep.txt", b"deep")
+            z.writestr("cafX.txt", b"cafe")
+        with open(path, "rb") as f:
+            data = f.read().replace(b"cafX", b"caf\x82")
+        with open(path, "wb") as f:
+            f.write(data)
+        return Gio.File.new_for_path(path).get_uri()
+
+    def test_windows_names_come_out(self):
+        uri = self.windows_zip()
+        odd = os.fsdecode(b"caf\x82.txt")
+        self.assertEqual(sorted(m.path for m in arc.listing(uri).children("")), sorted(["dir", odd]))
+        got = arc.extract_members(uri, ["dir/back.txt"], self.dest)
+        self.assertEqual(self.read(got[0]), b"back")
+        got = arc.extract_members(uri, [odd], self.dest)
+        self.assertEqual(os.listdir(self.dest).count(odd), 1)
+        self.assertEqual(self.read(got[0]), b"cafe")
+        got = arc.extract_members(uri, ["dir"], self.dest)
+        self.assertEqual(self.read(os.path.join(got[0], "sub", "deep.txt")), b"deep")
+        self.assertEqual(self.read(os.path.join(got[0], "back.txt")), b"back")
+        # and its address goes and comes back
+        self.assertEqual(arc.split_uri(arc.make_uri(uri, odd)), (uri, odd))
+
+    def test_a_folder_that_does_not_come_out_is_an_error(self):
+        arc.listing(self.uri)
+        with mock.patch.object(arc, "run_7z", return_value=(0, "")):     # 7z says it went well, but nothing came
+            with self.assertRaises(arc.Unreadable):
+                arc.extract_members(self.uri, ["a"], self.dest)
+        self.assertEqual(os.listdir(self.dest), [])
+
+    def test_open_copy_writes_nothing_outside_the_cache(self):
+        bad = os.path.join(self.dir, "deep", "deeper", "bad.zip")
+        os.makedirs(os.path.dirname(bad))
+        with zipfile.ZipFile(bad, "w") as z:
+            z.writestr("../../../../outside/x", b"x")
+        uri = Gio.File.new_for_path(bad).get_uri()
+        inner = "../" * 4 + "outside/x"        # from the archive's folder in the cache, up to self.dir
+        where = os.path.normpath(os.path.join(arc.cache_root(), arc.key_of(uri), inner))
+        self.assertEqual(where, os.path.join(self.dir, "outside", "x"))
+        with self.assertRaises(ValueError):
+            arc.open_copy(uri, inner)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "outside")))
+
+    def test_an_edited_copy_is_kept_and_a_fresh_one_is_no_edit(self):
+        copy = arc.open_copy(self.uri, "top.txt")
+        self.assertFalse(arc.copy_changed(copy))
+        # the archive changes: an unedited copy is taken out again, and that is no edit
+        os.unlink(self.dir + "/t.zip")
+        time.sleep(0.01)
+        make(os.path.join(self.dir, "t.zip"), {"top.txt": b"new", "a/d.txt": b"d"})
+        self.assertEqual(arc.open_copy(self.uri, "top.txt"), copy)
+        self.assertEqual(self.read(copy), b"new")
+        self.assertFalse(arc.copy_changed(copy))
+        # edited, it is: and taken out again, it keeps the edits
+        with open(copy, "wb") as f:
+            f.write(b"mine")
+        self.assertTrue(arc.copy_changed(copy))
+        os.unlink(self.dir + "/t.zip")
+        time.sleep(0.01)
+        make(os.path.join(self.dir, "t.zip"), {"top.txt": b"newer"})
+        self.assertEqual(self.read(arc.open_copy(self.uri, "top.txt")), b"mine")
+        # once put back (or let go), it is settled
+        arc.copy_settled(copy)
+        self.assertFalse(arc.copy_changed(copy))
+
+    def test_members_outside_are_refused(self):
+        bad = os.path.join(self.dir, "bad.zip")
+        with zipfile.ZipFile(bad, "w") as z:
+            z.writestr("../evil", b"x")
+            z.writestr("ok.txt", b"ok")
+        uri = Gio.File.new_for_path(bad).get_uri()
+        with self.assertRaises(ValueError):
+            arc.extract_members(uri, ["evil"], self.dest)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "evil")))
+        self.assertEqual(os.listdir(self.dest), [])
+        tar = os.path.join(self.dir, "bad.tar")
+        with tarfile.open(tar, "w") as tf:
+            link = tarfile.TarInfo("l")
+            link.type, link.linkname = tarfile.SYMTYPE, "../../etc"
+            tf.addfile(link)
+            inside = tarfile.TarInfo("l/x")
+            inside.size = 1
+            tf.addfile(inside, io.BytesIO(b"x"))
+        with self.assertRaises(ValueError):
+            arc.extract_members(Gio.File.new_for_path(tar).get_uri(), ["l"], self.dest)
+        self.assertEqual(os.listdir(self.dest), [])
+
+    def test_wrong_password_leaves_nothing(self):
+        uri = make(os.path.join(self.dir, "e.zip"), {"x.txt": b"secret"}, password="S")
+        with self.assertRaises(arc.NeedPassword):
+            arc.extract_members(uri, ["x.txt"], self.dest)
+        arc.passwords[uri] = "no"
+        with self.assertRaises(arc.WrongPassword):
+            arc.extract_members(uri, ["x.txt"], self.dest)
+        self.assertEqual(os.listdir(self.dest), [])
+        arc.passwords[uri] = "S"
+        got = arc.extract_members(uri, ["x.txt"], self.dest)
+        self.assertEqual(self.read(got[0]), b"secret")
+
+    def test_cancel_leaves_nothing(self):
+        c = Gio.Cancellable()
+        c.cancel()
+        with self.assertRaises(GLib.Error) as caught:
+            arc.extract_members(self.uri, ["a"], self.dest, c)
+        self.assertTrue(caught.exception.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED))
+        self.assertEqual(os.listdir(self.dest), [])
+
+    def test_tars_come_out(self):
+        uri = make(os.path.join(self.dir, "t.tar.gz"), {"a/b/c.txt": b"tgz"})
+        got = arc.extract_members(uri, ["a/b"], self.dest)
+        self.assertEqual(self.read(got[0] + "/c.txt"), b"tgz")
+
+    def test_open_copy_and_cache_cleaning(self):
+        path = arc.open_copy(self.uri, "a/b/c.txt")
+        self.assertTrue(path.startswith(arc.cache_root() + "/"))
+        self.assertTrue(path.endswith("/a/b/c.txt"))
+        self.assertEqual(self.read(path), b"hello")
+        self.assertEqual(arc.open_copy(self.uri, "a/b/c.txt"), path)
+        arc.clean_cache(now=time.time())
+        self.assertTrue(os.path.exists(path))
+        arc.clean_cache(now=time.time() + 2 * 86400)
+        self.assertFalse(os.path.exists(path))
+
+    def test_selection_size(self):
+        got = arc.listing(self.uri)
+        self.assertEqual(arc.selection_size(got, ["a", "top.txt"]), 7)
+
+
+if __name__ == "__main__":
+    unittest.main()
