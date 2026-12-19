@@ -651,6 +651,14 @@ msgstr "Fijar en la barra"
 msgid "Unpin from dock"
 msgstr "Quitar de la barra"
 
+#: openbox/shelf.c
+msgid "Stop task"
+msgstr "Detener tarea"
+
+#: openbox/shelf.c
+msgid "Quit Kitty"
+msgstr "Salir de Kitty"
+
 #: desktop/lumen-notify.py.in
 msgid "now"
 msgstr "ahora"
@@ -3177,6 +3185,113 @@ msgstr "Editor de texto"
 msgid "lumen-edit: unknown option %s"
 msgstr "lumen-edit: opción desconocida %s"
 
+#: desktop/lumen_pages_kitty.py.in
+msgid "Kitty is not installed: there is no “kitty” command."
+msgstr "Kitty no está instalada: no hay comando «kitty»."
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Where she lives"
+msgstr "Dónde vive"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Kitty in the taskbar"
+msgstr "Kitty en la barra de tareas"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Her face in an island of the bar; a click opens her bubble. Off: a cat on the desktop."
+msgstr "Su cara en una isla de la barra; un clic abre su globo. Apagado: un gatito en el escritorio."
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Control"
+msgstr "Control"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Emergency key"
+msgstr "Tecla de emergencia"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Stops what she is doing at once, e.g. Pause or ctrl+alt+k."
+msgstr "Detiene lo que hace al instante, p. ej. Pause o ctrl+alt+k."
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Steps per task"
+msgstr "Pasos por tarea"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Seconds per command"
+msgstr "Segundos por comando"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "The model"
+msgstr "El modelo"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Server"
+msgstr "Servidor"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Applies when Kitty is opened again."
+msgstr "Vale al abrir Kitty otra vez."
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Model"
+msgstr "Modelo"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "File with the API key"
+msgstr "Archivo con la clave de la API"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Only for a server in the cloud; the key itself is never kept here."
+msgstr "Solo para un servidor en la nube; la clave nunca se guarda aquí."
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Temperature"
+msgstr "Temperatura"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Starting her"
+msgstr "Arrancarla"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Running now"
+msgstr "Corriendo ahora"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Not running"
+msgstr "No está corriendo"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "The first click on her island starts her, once she is registered with the session."
+msgstr "El primer clic en su isla la arranca, una vez registrada en la sesión."
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Done: a click on her island starts her."
+msgstr "Listo: un clic en su isla la arranca."
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "It could not be done: %s"
+msgstr "No se pudo: %s"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Register her with the session"
+msgstr "Registrarla en la sesión"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Register"
+msgstr "Registrar"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Close and open Kitty again for this to apply."
+msgstr "Cierra y abre Kitty otra vez para que esto valga."
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "The desktop assistant: where she lives, her keys and her model."
+msgstr "La asistente del escritorio: dónde vive, sus teclas y su modelo."
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Kitty"
+msgstr "Kitty"
 #: desktop/lumen-notes.py.in
 msgid "Bold"
 msgstr "Negrita"

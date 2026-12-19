@@ -10,7 +10,9 @@ How the shelf is built (sizes, islands, drawing without a compositor) is in [`do
 
 `lumen-settings` holds it all in one window, in the theme's colours: appearance, wallpaper, displays,
 windows, desktops, the taskbar, keyboard shortcuts and mouse actions, application rules, keyboard and
-mouse, sound, Bluetooth, power, notifications, startup programs and default applications, and an
+mouse, sound, Bluetooth, power, notifications, **Kitty** (the desktop assistant: whether she lives in the taskbar, her
+emergency key and the model server she talks to; it edits her `~/.config/kitty/config.toml` and tells a running
+Kitty to read it again), startup programs and default applications, and an
 **Advanced** page with `rc.xml` itself. `lumen-settings taskbar` opens a given page.
 
 Changes apply at once. **Undo changes** puts `rc.xml` back as it was when the window opened, and the
@@ -428,6 +430,23 @@ Sun|67°|cloud
   <interval>900</interval>   <!-- refresh every 15 minutes -->
 </weather>
 ```
+
+### Kitty
+
+Kitty, the desktop assistant of the Lumen suite, can live in the shelf as an island between the dock and the
+clock. It is off until you ask:
+
+```xml
+<shelf>
+  <kitty><enabled>yes</enabled></kitty>
+</shelf>
+```
+
+The island shows her face. A bar under it means she is working on something, and a dot means a task failed or the
+model server does not answer. It fades while Kitty is not running. A left click opens or closes her bubble next to
+the island (the first click starts her if she is not running, once `kitty --install-service` has been run), a right
+click offers **Stop task** and **Quit Kitty**. The shelf and Kitty talk over the session bus (`org.lumen.Kitty`);
+nothing else is shared.
 
 ## Troubleshooting
 

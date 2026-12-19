@@ -16,6 +16,7 @@
 */
 
 #include "shelf.h"
+#include "shelf_kitty.h"
 #include "openbox.h"
 #include "config.h"
 #include "client.h"
@@ -92,7 +93,11 @@
 #define DAY_W       50   /* a day of the forecast: its glyph and temperature */
 #define DAY_GLYPH   18
 #define WPAD        16
+#define KITTY_COLS 22        /* the grid kitty/sprites.py draws */
+#define KITTY_ROWS 22
+#define KITTY_PX   2
 #define MENU_GAP    10    /* between a menu and the island it opens from */
+#define HIT_KITTY   (-80)
 #define HIT_NET     (-90)
 #define HIT_VOL     (-91)
 #define HIT_POWER   (-92)
@@ -425,6 +430,7 @@ static struct {
     gchar           *art_file;   /* the picture the media island shows */
     RrImage         *art;
     gint             media_x, media_w, weather_x, weather_w;
+    gint             kitty_x, kitty_w;   /* Kitty's island, 0 wide when off */
     gint             text_w;     /* the title's room in the media island */
     gboolean         argb;       /* a compositor is running */
     gboolean         shown;
@@ -456,9 +462,9 @@ static struct {
                                     want attention: those move */
     guint            anim_id;
     GHashTable      *icons;      /* what icon_scaled() drew */
-    ObWindowId       backs[4];   /* behind each island, when it lets see */
+    ObWindowId       backs[5];   /* behind each island, when it lets see */
     cairo_surface_t *islands;    /* what islands() drew, and for which sizes */
-    gint             islands_x[4], islands_w[4];
+    gint             islands_x[5], islands_w[5];
     const Material  *m;
     gboolean         ready;
 } S;
@@ -1136,7 +1142,7 @@ static void layout_islands(void)
     cairo_surface_t *sc = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
     cairo_t *cr = cairo_create(sc);
 
-    S.media_w = S.weather_w = 0;
+    S.media_w = S.weather_w = S.kitty_w = 0;
     if (media_shown()) {
         gchar *title = feed_line(&S.media, 1), *artist = feed_line(&S.media, 2);
         gint tw = MAX(text_width(cr, title, 15, PANGO_WEIGHT_SEMIBOLD),
@@ -1159,6 +1165,10 @@ static void layout_islands(void)
         days_free(days, n);
         g_free(temp);
         g_free(sky);
+    }
+    if (config_shelf_kitty) {
+        /* her sprite has one size for every face, so the island never jumps */
+        S.kitty_w = 2 * WPAD + KITTY_COLS * KITTY_PX;
     }
     cairo_destroy(cr);
     cairo_surface_destroy(sc);
@@ -1652,6 +1662,7 @@ static void layout(void)
     row_w = S.dock_w + ISLAND_GAP + S.status_w;
     if (S.media_w) row_w += ISLAND_GAP + S.media_w;
     if (S.weather_w) row_w += ISLAND_GAP + S.weather_w;
+    if (S.kitty_w) row_w += ISLAND_GAP + S.kitty_w;
     row_x = mon->x + (mon->width - row_w) / 2;
     bottom = mon->y + mon->height;
 
@@ -1666,6 +1677,8 @@ static void layout(void)
     if (S.media_w) x += S.media_w + ISLAND_GAP;
     S.weather_x = x;
     if (S.weather_w) x += S.weather_w + ISLAND_GAP;
+    S.kitty_x = x;
+    if (S.kitty_w) x += S.kitty_w + ISLAND_GAP;
     S.status_x = x;
 
     x = S.dock_x + PAD + TILE + DIVIDER_W;
@@ -1918,6 +1931,64 @@ static void paint_weather(cairo_t *cr, const Material *m, gint y)
     g_free(sky);
 }
 
+static gboolean kitty_colour(gchar c, gdouble *r, gdouble *g, gdouble *b)
+{
+    switch (c) {
+    case 'k': *r = 0.17; *g = 0.09; *b = 0.03; return TRUE;
+    case 'o': *r = 1.0;  *g = 0.604; *b = 0.18; return TRUE;
+    case 'd': *r = 0.80; *g = 0.40; *b = 0.08; return TRUE;
+    case 'l': *r = 1.0;  *g = 0.85; *b = 0.60; return TRUE;
+    case 'p': *r = 1.0;  *g = 0.45; *b = 0.58; return TRUE;
+    case 'w': *r = 1.0;  *g = 1.0;  *b = 1.0;  return TRUE;
+    case 'y': *r = 1.0;  *g = 0.86; *b = 0.20; return TRUE;
+    case 'b': *r = 0.55; *g = 0.80; *b = 1.0;  return TRUE;
+    }
+    return FALSE;
+}
+
+/* Her 8-bit sprite with its top left corner at (x, y): one square per pixel */
+static void paint_sprite(cairo_t *cr, const gchar *rows, gdouble x, gdouble y,
+                         gdouble alpha)
+{
+    gint col = 0, row = 0;
+    const gchar *p;
+
+    for (p = rows; *p; p++) {
+        gdouble r, g, b;
+        if (*p == '\n') { row++; col = 0; continue; }
+        if (col < KITTY_COLS && row < KITTY_ROWS &&
+            kitty_colour(*p, &r, &g, &b)) {
+            cairo_set_source_rgba(cr, r, g, b, alpha);
+            cairo_rectangle(cr, x + col * KITTY_PX, y + row * KITTY_PX,
+                            KITTY_PX, KITTY_PX);
+            cairo_fill(cr);
+        }
+        col++;
+    }
+}
+
+/* Kitty's island: her face, centred. A bar under it while she works, a dot
+   beside it when something went wrong; faded while she is not running. */
+static void paint_kitty(cairo_t *cr, const Material *m, gint y)
+{
+    const gchar *state = shelf_kitty_state();
+    gboolean off = !shelf_kitty_present();
+    gdouble cx = S.kitty_x + S.kitty_w / 2.0, cy = y + ISLAND_H / 2.0;
+    gint tw = KITTY_COLS * KITTY_PX;
+
+    paint_sprite(cr, shelf_kitty_sprite(), floor(cx - tw / 2.0),
+                 floor(cy - 3 - KITTY_ROWS * KITTY_PX / 2.0), off ? 0.45 : 1);
+    if (!strcmp(state, "working")) {
+        rrect(cr, cx - 9, cy + 22, 18, 3, 1.5);
+        set_rgb(cr, m->accent, 1);
+        cairo_fill(cr);
+    } else if (!strcmp(state, "error") || !strcmp(state, "confused")) {
+        cairo_arc(cr, cx + tw / 2.0 + 8, cy - 10, 3.5, 0, 2 * G_PI);
+        set_rgb(cr, m->accent, 1);
+        cairo_fill(cr);
+    }
+}
+
 static void update_art(void);
 
 /* The islands without what is on them: shadow, material, stroke. Kept until
@@ -1925,8 +1996,10 @@ static void update_art(void);
    shadows are most of the work. */
 static cairo_surface_t *islands(const Material *m, gint y)
 {
-    const gint xs[4] = { S.dock_x, S.media_x, S.weather_x, S.status_x };
-    const gint ws[4] = { S.dock_w, S.media_w, S.weather_w, S.status_w };
+    const gint xs[5] = { S.dock_x, S.media_x, S.weather_x, S.kitty_x,
+                         S.status_x };
+    const gint ws[5] = { S.dock_w, S.media_w, S.weather_w, S.kitty_w,
+                         S.status_w };
     const gdouble a = S.argb ? config_shelf_opacity / 100.0 : 1.0;
     cairo_t *cr;
     gint i;
@@ -1943,14 +2016,14 @@ static cairo_surface_t *islands(const Material *m, gint y)
     cr = cairo_create(S.islands);
     cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
 
-    for (i = 0; i < 4; ++i) {
+    for (i = 0; i < 5; ++i) {
         if (!ws[i]) continue;
         shadow(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R, 22, 52, -15, m->shadow,
                m->shadow_mid_a, S.ww, S.wh);
         shadow(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R, 3, 8, 0, m->shadow,
                m->shadow_near_a, S.ww, S.wh);
     }
-    for (i = 0; i < 4; ++i) {
+    for (i = 0; i < 5; ++i) {
         if (!ws[i]) continue;
         rrect(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R);
         if (a < 1) {
@@ -2168,6 +2241,7 @@ static void paint(void)
 
     if (S.media_w) paint_media(cr, m, y);
     if (S.weather_w) paint_weather(cr, m, y);
+    if (S.kitty_w) paint_kitty(cr, m, y);
 
     /* the status island: clock, rule, glyphs */
     localtime_r(&now, &tm);
@@ -2255,14 +2329,15 @@ static void paint(void)
 
 static void shape_input(void)
 {
-    Rect r[4] = {
+    Rect r[5] = {
         { S.dock_x,    S.island_y, S.dock_w,    ISLAND_H },
         { S.media_x,   S.island_y, S.media_w,   ISLAND_H },
         { S.weather_x, S.island_y, S.weather_w, ISLAND_H },
+        { S.kitty_x,   S.island_y, S.kitty_w,   ISLAND_H },
         { S.status_x,  S.island_y, S.status_w,  ISLAND_H }
     };
     gint n = 0, i;
-    for (i = 0; i < 4; ++i)
+    for (i = 0; i < 5; ++i)
         if (r[i].width) r[n++] = r[i];
     /* the pointer goes through between the islands */
     ob_backend->canvas_set_input(S.win, r, n);
@@ -2291,11 +2366,13 @@ static void snapshot(void)
 /* keep what the compositor blurs right under the islands */
 static void place_backs(void)
 {
-    const gint xs[4] = { S.dock_x, S.media_x, S.weather_x, S.status_x };
-    const gint ws[4] = { S.dock_w, S.media_w, S.weather_w, S.status_w };
+    const gint xs[5] = { S.dock_x, S.media_x, S.weather_x, S.kitty_x,
+                         S.status_x };
+    const gint ws[5] = { S.dock_w, S.media_w, S.weather_w, S.kitty_w,
+                         S.status_w };
     gint i;
 
-    for (i = 0; i < 4; ++i) {
+    for (i = 0; i < 5; ++i) {
         if (!S.backs[i]) continue;
         if (ws[i])
             paint_place(S.backs[i], S.wx + xs[i], S.wy + S.island_y, ws[i],
@@ -2315,10 +2392,10 @@ static void place(void)
 /* above every window */
 static void show_raised(void)
 {
-    guintptr w[5] = { S.win };
+    guintptr w[6] = { S.win };
     gint i, n = 1;
 
-    for (i = 0; i < 4; ++i)
+    for (i = 0; i < 5; ++i)
         if (S.backs[i]) w[n++] = S.backs[i];
     ob_backend->restack(OB_SURFACE_NONE, w, n);
     place_backs();
@@ -2375,6 +2452,9 @@ static gchar *signature(void)
     lan_poll();
     if (S.lan)
         g_string_append_printf(g, "|l:%s %s %s", S.lan, S.lan_down, S.lan_up);
+    if (config_shelf_kitty)
+        g_string_append_printf(g, "|k:%s:%s", shelf_kitty_state(),
+                               shelf_kitty_sprite());
     g_string_append_printf(g, "|m:%s|w:%s|n:%s|v:%s",
                            S.media.out ? S.media.out : "",
                            S.weather.out ? S.weather.out : "",
@@ -2577,8 +2657,21 @@ static gboolean feed_timer(gpointer data)
     return refresh_feed(data);
 }
 
+/* Kitty said something: show it now, not at the next tick */
+static gboolean kitty_changed_idle(gpointer data)
+{
+    if (S.win) tick(NULL);
+    return FALSE;
+}
+
+static void kitty_changed(void)
+{
+    if (S.win) g_idle_add(kitty_changed_idle, NULL);
+}
+
 static void start_feeds(void)
 {
+    if (config_shelf_kitty) shelf_kitty_start(kitty_changed);
     if (config_shelf_media) {
         S.has_media = TRUE;
         S.media.command = config_shelf_media->command;
@@ -2611,6 +2704,7 @@ static void start_feeds(void)
 
 static void stop_feeds(void)
 {
+    shelf_kitty_stop();
     if (S.media.timer) g_source_remove(S.media.timer);
     if (S.weather.timer) g_source_remove(S.weather.timer);
     if (S.net.timer) g_source_remove(S.net.timer);
@@ -3159,7 +3253,7 @@ void shelf_startup(gboolean reconfig)
     if (S.argb && config_shelf_opacity < 100) {
         const Rect none = { 0, 0, 0, 0 };
         gint i;
-        for (i = 0; i < 4; ++i) {
+        for (i = 0; i < 5; ++i) {
             S.backs[i] = (ObWindowId)ob_backend->canvas_new(
                 OB_CANVAS_BACKDROP, OB_SURFACE_NONE, OB_CANVAS_ALPHA);
             ob_backend->canvas_fill(S.backs[i], 0);
@@ -3205,7 +3299,7 @@ void shelf_shutdown(gboolean reconfig)
     g_slist_free_full(S.alerts, (GDestroyNotify)alert_free);
     g_slist_free_full(S.starts, start_free);
     ob_backend->canvas_free(S.win);
-    for (i = 0; i < 4; ++i)
+    for (i = 0; i < 5; ++i)
         if (S.backs[i]) ob_backend->canvas_free(S.backs[i]);
     if (S.bg) cairo_surface_destroy(S.bg);
     if (S.islands) cairo_surface_destroy(S.islands);
@@ -3225,6 +3319,9 @@ void shelf_shutdown(gboolean reconfig)
 static gint hit(gint x, gint y)
 {
     gint i;
+    if (S.kitty_w && x >= S.kitty_x && x < S.kitty_x + S.kitty_w &&
+        y >= S.island_y && y < S.island_y + ISLAND_H)
+        return HIT_KITTY;
     if (S.media_w && y >= S.island_y + (ISLAND_H - BTN) / 2 &&
         y < S.island_y + (ISLAND_H + BTN) / 2) {
         gint bx = S.media_x + PAD + ART + 12 + S.text_w + 16;
@@ -4066,7 +4163,23 @@ gboolean shelf_input(const ObInputEvent *e)
         /* the click is the answer: not again until the pointer changes
            tiles */
         preview_close();
-        if (h == 0 && e->button == 1 && config_shelf_launcher &&
+        if (h == HIT_KITTY) {
+            if (e->button == 1) {
+                shelf_kitty_toggle(S.wx + S.kitty_x, S.wy + S.island_y,
+                                   S.kitty_w, ISLAND_H);
+            } else if (e->button == 3 && shelf_kitty_present()) {
+                gchar *stop = shelf_kitty_command("Stop");
+                gchar *quit = shelf_kitty_command("Quit");
+                sys_menu_begin();
+                sys_menu_add(_("Stop task"), stop,
+                             !strcmp(shelf_kitty_state(), "working"));
+                sys_menu_add(_("Quit Kitty"), quit, TRUE);
+                g_free(stop);
+                g_free(quit);
+                show_menu(SHELF_MENU_NAME, S.wx + S.kitty_x,
+                          S.wy + S.island_y - MENU_GAP, NULL);
+            }
+        } else if (h == 0 && e->button == 1 && config_shelf_launcher &&
             *config_shelf_launcher) {
             /* where to open: over the tile, above the shelf */
             gchar *cmd = g_strdup_printf("export LUMEN_SHELF_X=%d "

@@ -233,6 +233,8 @@ extern GSList *config_shelf_power;
 extern gboolean config_shelf_battery;
 /*! Show the applications' status icons */
 extern gboolean config_shelf_tray;
+/*! Show Kitty's island (<kitty><enabled>); off unless asked */
+extern gboolean config_shelf_kitty;
 /*! Show the wired network's speed while a cable is connected */
 extern gboolean config_shelf_lan;
 /*! Where to look for it; NULL for /sys/class/net */
