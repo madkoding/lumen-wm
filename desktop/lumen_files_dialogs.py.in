@@ -776,9 +776,14 @@ class Progress(Gtk.Revealer):
         return row, title, bar, text
 
 
+def takes_password(end):
+    """Whether an archive of this end can be made with a password: .zip and .7z."""
+    return end in (".zip", ".7z")
+
+
 def compress_dialog(parent, stem, existing, done):
-    """Ask for an archive's name and kind (.zip by default); done(name with its end). existing: the names in
-    the folder, which it may not take."""
+    """Ask for an archive's name and kind (.zip by default), and a password if wanted; done(name with its end,
+    password or None). existing: the names in the folder, which it may not take."""
     d = _dialog(parent, _("Compress"))
     d.set_modal(True)
     box = d.get_content_area()
@@ -791,7 +796,10 @@ def compress_dialog(parent, stem, existing, done):
     line.pack_start(entry, True, True, 0)
     line.pack_start(kind, False, False, 0)
     note = _text("", dim=True)
+    secret = Gtk.Entry(visibility=False, activates_default=True, input_purpose=Gtk.InputPurpose.PASSWORD,
+                       placeholder_text=_("Password (optional)"))
     box.pack_start(line, False, False, 0)
+    box.pack_start(secret, False, False, 0)
     box.pack_start(note, False, False, 0)
     d.add_button(_("_Cancel"), Gtk.ResponseType.CANCEL)
     ok = d.add_button(_("C_reate"), Gtk.ResponseType.OK)
@@ -802,6 +810,7 @@ def compress_dialog(parent, stem, existing, done):
         return archive_filename(entry.get_text(), kind.get_active_id() or FORMATS[0])
 
     def check():
+        secret.set_sensitive(takes_password(kind.get_active_id()))
         problem = None if entry.get_text() else _("not a valid name")
         problem = problem or name_problems([""], [name()], existing)[0]
         note.set_text(problem or "")
@@ -815,7 +824,7 @@ def compress_dialog(parent, stem, existing, done):
         if r == Gtk.ResponseType.OK:
             if check() is not None:
                 return
-            done(name())
+            done(name(), secret.get_text() if secret.get_sensitive() and secret.get_text() else None)
         dialog.destroy()
     d.connect("response", response)
     d.show_all()

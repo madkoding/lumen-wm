@@ -3432,3 +3432,9 @@ msgstr "Actualizar en el comprimido"
 
 msgid "it is too big, or can't be read: extract it first"
 msgstr "es demasiado grande, o no se puede leer: extráelo primero"
+
+msgid "Only .zip and .7z archives can have a password"
+msgstr "Solo los archivos .zip y .7z pueden tener contraseña"
+
+msgid "Password (optional)"
+msgstr "Contraseña (opcional)"

@@ -130,6 +130,30 @@ class RoundTrip(Base):
         self.round_trip(".tar.xz")
 
     @unittest.skipUnless(HAVE_7Z, "no 7z")
+    def test_compress_with_a_password(self):
+        put(self.path("secret.txt"), b"hush")
+        seven = next(shutil.which(n) for n in ("7z", "7zz", "7za") if shutil.which(n))
+        for end in (".zip", ".7z"):
+            dest = self.path("s" + end)
+            got = self.ops.compress([uri(self.path("secret.txt"))], uri(dest), password="S")
+            self.assertEqual(got, uri(dest), self.cb.errors)
+            listing = subprocess.run([seven, "l", "-slt", "-p", dest], input=b"", capture_output=True)
+            # .zip: the members are encrypted; .7z: the names too, so not even listed without it
+            if end == ".zip":
+                self.assertIn(b"Encrypted = +", listing.stdout)
+            else:
+                self.assertNotIn(b"secret.txt", listing.stdout)
+            out = self.path("out" + end)
+            os.mkdir(out)
+            wrong = subprocess.run([seven, "x", "-pwrong", "-o" + out, dest], stdin=subprocess.DEVNULL,
+                                   capture_output=True)
+            self.assertNotEqual(wrong.returncode, 0)
+            right = subprocess.run([seven, "x", "-pS", "-y", "-o" + out, dest], stdin=subprocess.DEVNULL,
+                                   capture_output=True)
+            self.assertEqual(right.returncode, 0, right.stdout)
+            self.assertEqual(tree(out), {"secret.txt": ("f", b"hush")})
+
+    @unittest.skipUnless(HAVE_7Z, "no 7z")
     def test_archives_with_odd_names_of_their_own(self):
         put(self.path("@a"), b"a")
         for name in ("-x.zip", "@y.7z", "-z.tar.gz"):

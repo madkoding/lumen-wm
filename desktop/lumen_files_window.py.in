@@ -1795,9 +1795,9 @@ class Window(Gtk.ApplicationWindow):
         folder = Gio.File.new_for_uri(where)
         stem = label(archive_name([e.name for e in chosen], chosen[0].is_dir, _("Archive")))
 
-        def done(name):
+        def done(name, password=None):
             dest = folder.get_child(name).get_uri()
-            self._run(_("Compressing"), lambda ops, job: [ops.compress(uris, dest, job.cancellable)], tab,
+            self._run(_("Compressing"), lambda ops, job: [ops.compress(uris, dest, job.cancellable, password)], tab,
                       select=True)
         compress_dialog(self, stem, existing, done)
 
