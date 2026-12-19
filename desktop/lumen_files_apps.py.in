@@ -61,6 +61,17 @@ def shown(path, is_dir):
         if app is not None:
             icon = app.get_icon()
             return app.get_display_name(), icon.to_string() if icon else None
+    if filename.lower().endswith(".appimage"):
+        entry = _entry_of(path)         # an installed AppImage: as the start menu shows it
+        if entry is not None:
+            key = GLib.KeyFile()
+            try:
+                key.load_from_file(entry, GLib.KeyFileFlags.NONE)
+                name = key.get_locale_string("Desktop Entry", "Name", None)
+                icon = key.get_string("Desktop Entry", "Icon")
+                return name or app_name(filename), icon or None
+            except GLib.Error:
+                pass
     return app_name(filename), None
 
 
