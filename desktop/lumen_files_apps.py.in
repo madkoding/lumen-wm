@@ -397,6 +397,11 @@ def _entry_of(path):
     return None
 
 
+def menu_entry(path):
+    """The start menu entry of the installed AppImage at path, or None."""
+    return _entry_of(path)
+
+
 def add_to_menu(path, unsquashfs=None, fuse2=None):
     """Put the AppImage at path in the start menu, with its own name, icon and kinds of files where it tells
     them. The entry's path, or None for a path that can't be in one."""

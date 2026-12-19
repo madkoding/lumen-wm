@@ -743,8 +743,11 @@ class Tab(Gtk.Box):
         how = apps.launchable(path) if path and apps.is_apps(self.uri) else None
         if how:
             try:
-                if how == "desktop":
-                    Gio.DesktopAppInfo.new_from_filename(path).launch([], self.get_display().get_app_launch_context())
+                entry = apps.menu_entry(path) if how == "program" else None
+                if how == "desktop" or entry:
+                    # an installed AppImage as its start menu entry runs it, with what was added there
+                    Gio.DesktopAppInfo.new_from_filename(entry or path).launch(
+                        [], self.get_display().get_app_launch_context())
                 else:
                     Gio.Subprocess.new(apps.run_argv(path), Gio.SubprocessFlags.NONE)
             except (GLib.Error, TypeError) as e:

@@ -218,8 +218,10 @@ class Installing(unittest.TestCase):
         self.assertEqual(name, "Probe Studio")
         with open(Gio.Icon.new_for_string(icon).get_file().get_path(), "rb") as f:
             self.assertEqual(f.read(), png)
+        self.assertTrue(apps.menu_entry(dest).endswith("/lumen-appimage-probe.desktop"))
         apps.forget_appimage(dest)
         self.assertEqual(apps.shown(dest, False), ("probe", None))
+        self.assertIsNone(apps.menu_entry(dest))
 
     def test_appimages_copied_in_by_hand_join_the_start_menu(self):
         folder = self.home.name + "/Applications"
