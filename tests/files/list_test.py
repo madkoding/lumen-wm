@@ -302,6 +302,28 @@ class ArchiveListing(unittest.TestCase):
         self.assertTrue(run_until(lambda: "b.txt" in s.added))
         self.assertEqual(s.changed["a.txt"].size, 2)
 
+    def test_a_change_while_it_is_read_is_read_too(self):
+        import threading, time
+        from unittest import mock
+        self.make(self.zip, {"a.txt": b"a"})
+        s = self.seen(self.arc.make_uri(uri(self.zip), ""))
+        self.assertTrue(run_until(lambda: s.done))
+        reading, real = threading.Event(), self.arc.listing
+
+        def slow(*args, **kwargs):      # the first read again takes its time, after it read
+            got = real(*args, **kwargs)
+            if not reading.is_set():
+                reading.set()
+                time.sleep(1.5)
+            return got
+        with mock.patch.object(self.arc, "listing", slow):
+            os.unlink(self.zip)
+            self.make(self.zip, {"a.txt": b"a", "b.txt": b"b"})
+            self.assertTrue(run_until(reading.is_set))
+            os.unlink(self.zip)
+            self.make(self.zip, {"a.txt": b"a", "b.txt": b"b", "c.txt": b"c"})   # while that read goes on
+            self.assertTrue(run_until(lambda: "c.txt" in s.added, 6))
+
     def test_a_removed_archive_is_gone(self):
         self.make(self.zip, {"a.txt": b"a"})
         s = self.seen(self.arc.make_uri(uri(self.zip), ""))

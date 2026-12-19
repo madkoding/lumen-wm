@@ -234,6 +234,7 @@ class ArchiveFolder:
         self._first = True
         self._timer = 0
         self._reading = False
+        self._stale = False
 
     def load(self):
         real = self._archive
@@ -270,9 +271,12 @@ class ArchiveFolder:
         return False
 
     def _read(self):
-        if self._reading or self._cancel.is_cancelled():
+        if self._cancel.is_cancelled():
             return
-        self._reading = True
+        if self._reading:
+            self._stale = True      # it changed while it is read: read again once this read is done
+            return
+        self._reading, self._stale = True, False
         cancel = self._cancel
 
         def work():
@@ -299,6 +303,8 @@ class ArchiveFolder:
         self._reading = False
         if cancel.is_cancelled():
             return False
+        if self._stale:
+            GLib.idle_add(lambda: self._read() and False)
         what, value = result
         if what == "password":
             if self._ask is None:
