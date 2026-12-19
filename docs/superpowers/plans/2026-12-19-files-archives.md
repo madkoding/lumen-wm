@@ -280,7 +280,7 @@ open, paste, drop, delete, rename and new folder to the module when the tab is i
 ### Task 9: The default for archives, docs and install
 
 **Files:**
-- Modify: `data/lumen-files.desktop.in` (or the `.desktop` that ships: `MimeType=inode/directory;` + `ARCHIVE_TYPES`),
+- Modify: `data/lumen-files.desktop` (`MimeType=inode/directory;` + `ARCHIVE_TYPES`),
   `desktop/lumen_files_dbus.py.in` (`Default`: state version 2 `{"version": 2, "before": {mime: desktop_id|null}}`,
   version 1 read as `{"inode/directory": …}`; `set()` claims all, `unset()` gives each back),
   `docs/configuration.md`, `README.md`, `CLAUDE.md` (the archive tests), `po/es.po`
