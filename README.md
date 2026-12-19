@@ -54,8 +54,10 @@ the curtain.
 
 `lumen-files` is Lumen's file manager: an icon sidebar, a breadcrumb, groups, previews on the space bar, undo,
 folders that open when files are held over them, and your own picture on any folder. Each folder opens in a window
-of its own, that comes back where you left it; a `.deb` or an AppImage dropped on `~/Applications` is installed. `lumen-files --set-default` makes
-it yours for folders and for "show in folder"; [more about it](docs/configuration.md).
+of its own, that comes back where you left it; a `.deb` or an AppImage dropped on `~/Applications` is installed. Archives
+(`.zip`, `.7z`, `.rar`, tars, `.iso`) open as folders, to take files out, change them and put edits back, with
+passwords: no Engrampa needed. `lumen-files --set-default` makes
+it yours for folders, archives and "show in folder"; [more about it](docs/configuration.md).
 
 ### No XFCE needed
 

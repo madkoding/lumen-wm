@@ -68,7 +68,7 @@ debian)
       libxcb-sync-dev libxcb-util-dev libxcb-xfixes0-dev libxcb-icccm4-dev libxcb-ewmh-dev"
     wayland="libwlroots-dev libwayland-dev wayland-protocols"
     desktop="picom nitrogen xcape xdotool xinput x11-xserver-utils x11-xkb-utils upower papirus-icon-theme
-      python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-vte-2.91 gir1.2-gtksource-4"
+      python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-vte-2.91 gir1.2-gtksource-4 7zip zstd"
     tests="xvfb xdotool xterm x11-utils x11-xserver-utils imagemagick fonts-dejavu-core hsetroot
       dbus-daemon dbus-x11 libglib2.0-bin python3-gi python3-gi-cairo gir1.2-gtk-3.0 xclip"
     pm_install() { $sudo env DEBIAN_FRONTEND=noninteractive apt-get install ${yes:+-y} --no-install-recommends "$@"; }
@@ -80,7 +80,7 @@ fedora)
     wayland="$(pc $PC_WAYLAND)"
     # Fedora has no xcape: the Super key alone then does not open the start menu
     desktop="picom nitrogen xdotool xinput xset setxkbmap upower papirus-icon-theme python3-gobject python3-cairo
-      gtk3 vte291 gtksourceview4"
+      gtk3 vte291 gtksourceview4 p7zip p7zip-plugins zstd"
     tests="xorg-x11-server-Xvfb xdotool xterm xprop xwininfo xset xrandr ImageMagick dejavu-sans-fonts hsetroot
       dbus-daemon dbus-x11 glib2 python3-gobject python3-cairo gtk3 xclip"
     pm_install() { $sudo dnf install ${yes:+-y} "$@"; }
@@ -91,7 +91,7 @@ suse)
       $(pc $PC_BUILD $PC_COMPOSITOR)"
     wayland="$(pc $PC_WAYLAND)"
     desktop="picom nitrogen xdotool xinput xset setxkbmap upower papirus-icon-theme python3-gobject
-      python3-gobject-cairo python3-gobject-Gdk typelib-1_0-Gtk-3_0 typelib-1_0-Vte-2.91 typelib-1_0-GtkSource-4"
+      python3-gobject-cairo python3-gobject-Gdk typelib-1_0-Gtk-3_0 typelib-1_0-Vte-2.91 typelib-1_0-GtkSource-4 7zip zstd"
     tests="xorg-x11-server-Xvfb xdotool xterm xprop xwininfo xset xrandr ImageMagick dejavu-fonts hsetroot
       dbus-1 glib2-tools python3-gobject python3-gobject-cairo python3-gobject-Gdk typelib-1_0-Gtk-3_0
       xclip"
@@ -106,7 +106,7 @@ arch)
     wayland=
     # nitrogen is in the AUR only
     desktop="picom xcape xdotool xorg-xinput xorg-xset xorg-setxkbmap upower papirus-icon-theme python-gobject
-      python-cairo gtk3 vte3 gtksourceview4"
+      python-cairo gtk3 vte3 gtksourceview4 7zip zstd"
     tests="xorg-server-xvfb xdotool xterm xorg-xprop xorg-xwininfo xorg-xset xorg-xrandr imagemagick ttf-dejavu
       hsetroot dbus python-gobject python-cairo gtk3 xclip"
     # -Syu: Arch upgrades the whole system with what it installs, never a part of it
