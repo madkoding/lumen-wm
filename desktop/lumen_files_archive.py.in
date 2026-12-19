@@ -612,8 +612,8 @@ def open_copy(archive_uri, inner, cancellable=None):
         raise ValueError(_("This archive is refused: something in it would be written outside its folder"))
     dest = os.path.join(cache_root(), key_of(archive_uri), inner)
     stamp = _stamp(local_path(archive_uri, cancellable))
-    if _opened.get((archive_uri, inner)) == stamp and os.path.lexists(dest):
-        return dest
+    if os.path.lexists(dest) and (_opened.get((archive_uri, inner)) == stamp or copy_changed(dest)):
+        return dest         # as it is in the archive still, or edited: never taken out over edits
     folder = os.path.dirname(dest)
     os.makedirs(folder, mode=0o700, exist_ok=True)
     work = os.path.join(folder, _TEMP + "open")
@@ -627,7 +627,27 @@ def open_copy(archive_uri, inner, cancellable=None):
     finally:
         shutil.rmtree(work, ignore_errors=True)
     _opened[(archive_uri, inner)] = stamp
+    copy_settled(dest)
     return dest
+
+
+_copies = {}    # a copy's path -> its mtime (ns) when taken out, or when its changes were put back or let go
+
+
+def copy_changed(path):
+    """Whether the copy at path was changed since it was taken out (or settled): an edit, not a fresh copy."""
+    try:
+        return os.stat(path).st_mtime_ns != _copies.get(path)
+    except OSError:
+        return False
+
+
+def copy_settled(path):
+    """The copy at path as it is now is no edit to offer: taken out, put back or let go."""
+    try:
+        _copies[path] = os.stat(path).st_mtime_ns
+    except OSError:
+        _copies.pop(path, None)
 
 
 def clean_cache(now=None):

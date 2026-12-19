@@ -101,6 +101,28 @@ class TakingOut(unittest.TestCase):
             arc.open_copy(uri, inner)
         self.assertFalse(os.path.exists(os.path.join(self.dir, "outside")))
 
+    def test_an_edited_copy_is_kept_and_a_fresh_one_is_no_edit(self):
+        copy = arc.open_copy(self.uri, "top.txt")
+        self.assertFalse(arc.copy_changed(copy))
+        # the archive changes: an unedited copy is taken out again, and that is no edit
+        os.unlink(self.dir + "/t.zip")
+        time.sleep(0.01)
+        make(os.path.join(self.dir, "t.zip"), {"top.txt": b"new", "a/d.txt": b"d"})
+        self.assertEqual(arc.open_copy(self.uri, "top.txt"), copy)
+        self.assertEqual(self.read(copy), b"new")
+        self.assertFalse(arc.copy_changed(copy))
+        # edited, it is: and taken out again, it keeps the edits
+        with open(copy, "wb") as f:
+            f.write(b"mine")
+        self.assertTrue(arc.copy_changed(copy))
+        os.unlink(self.dir + "/t.zip")
+        time.sleep(0.01)
+        make(os.path.join(self.dir, "t.zip"), {"top.txt": b"newer"})
+        self.assertEqual(self.read(arc.open_copy(self.uri, "top.txt")), b"mine")
+        # once put back (or let go), it is settled
+        arc.copy_settled(copy)
+        self.assertFalse(arc.copy_changed(copy))
+
     def test_members_outside_are_refused(self):
         bad = os.path.join(self.dir, "bad.zip")
         with zipfile.ZipFile(bad, "w") as z:

@@ -697,6 +697,12 @@ class FileView(Gtk.Box):
             self.area.queue_draw()
 
     def _drag_drop(self, area, context, x, y, time_):
+        src = Gtk.drag_get_source_widget(context)
+        if src is not None and isinstance(src.get_parent(), FileView):
+            # from a view of this program: its URIs as they are (inside an archive too), never its data, which
+            # for other programs takes what is in an archive out
+            self._land(context, x, y, list(src.get_parent().dragging), time_)
+            return True
         target = area.drag_dest_find_target(context, None)
         if target is None or target.name() == "NONE":
             return False
@@ -712,6 +718,10 @@ class FileView(Gtk.Box):
             return
         self._dropping = False
         self._dragged = (context, uris, {}) if Gtk.drag_get_source_widget(context) is None else self._dragged
+        self._land(context, x, y, uris, time_)
+
+    def _land(self, context, x, y, uris, time_):
+        """Files dropped at x, y: what is done with them is said with "dropped"."""
         got = self._plan(context, x, y)
         self._drop = None
         self.area.queue_draw()

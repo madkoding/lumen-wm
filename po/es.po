@@ -3438,3 +3438,17 @@ msgstr "Solo los archivos .zip y .7z pueden tener contraseña"
 
 msgid "Password (optional)"
 msgstr "Contraseña (opcional)"
+
+msgid "An archive can't be put into itself"
+msgstr "Un archivo comprimido no se puede poner dentro de sí mismo"
+
+msgid "Not updated"
+msgstr "No se actualizó"
+
+#, python-format
+msgid "“%(archive)s” was not updated with the changes to “%(file)s”: %(error)s"
+msgstr "«%(archive)s» no se actualizó con los cambios de «%(file)s»: %(error)s"
+
+#, python-format
+msgid "“%(file)s” was not put back: %(error)s"
+msgstr "«%(file)s» no se guardó de vuelta: %(error)s"
