@@ -209,6 +209,20 @@ class Installing(unittest.TestCase):
         self.assertIsNone(meta["icon"])
         self.assertEqual(meta["entry"].get_string("Desktop Entry", "Name"), "X")
 
+    @unittest.skipUnless(shutil.which("mksquashfs") and shutil.which("unsquashfs"), "no squashfs-tools")
+    def test_the_applications_folder_shows_it_as_the_start_menu_does(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"icon" * 10
+        fs = self.squashfs({"p.desktop": b"[Desktop Entry]\nName=Probe Studio\nIcon=p\n", "p.png": png})
+        dest = Gio.File.new_for_uri(apps.install_appimage(self.file("probe-1.0.AppImage", appimage(fs)))).get_path()
+        name, icon = apps.shown(dest, False)
+        self.assertEqual(name, "Probe Studio")
+        with open(Gio.Icon.new_for_string(icon).get_file().get_path(), "rb") as f:
+            self.assertEqual(f.read(), png)
+        self.assertTrue(apps.menu_entry(dest).endswith("/lumen-appimage-probe.desktop"))
+        apps.forget_appimage(dest)
+        self.assertEqual(apps.shown(dest, False), ("probe", None))
+        self.assertIsNone(apps.menu_entry(dest))
+
     def test_appimages_copied_in_by_hand_join_the_start_menu(self):
         folder = self.home.name + "/Applications"
         os.makedirs(folder)
