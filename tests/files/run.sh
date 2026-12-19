@@ -1244,6 +1244,52 @@ case "|$MENU|" in *"|Desinstalar|"*) ok 0 "the menu of an installed application 
 case "|$MENU|" in *"|Mover a la papelera|"*|*"|Eliminar definitivamente…|"*|*"Eliminar"*) ok 1 "and not Trash or Delete ($MENU)";;
     *) ok 0 "and not Trash or Delete";; esac
 
+# archives are folders (lumen_files_archive)
+if command -v 7z >/dev/null; then
+quit_app
+A="$WORK/arc"; mkdir -p "$A/src/a"
+echo inner >"$A/src/a/b.txt"; echo top >"$A/src/top.txt"
+(cd "$A/src" && 7z a -bd -y ../t.zip a top.txt >/dev/null && 7z a -bd -y -pS -mhe=on ../e.7z top.txt >/dev/null)
+# the URI of what is inside an archive: lumen-archive://<the archive's URI, encoded>/<inside>
+inside() { python3 -c 'import sys; from urllib.parse import quote
+print("lumen-archive://" + quote(sys.argv[1], safe="") + "/" + quote(sys.argv[2], safe="/"))' "$1" "$2"; }
+TZ_TOP=$(inside "file://$A/t.zip" "")
+# actions of the window $ON
+do_() { gdbus call --session --dest org.lumen.Files --object-path "/org/lumen/Files/window/$ON" \
+    --method org.gtk.Actions.Activate "$1" "${2:-[]}" {} >/dev/null; sleep 0.3; }
+lumen-files --new-window "$A" 2>>"$WORK/log" &
+until_ newest_window >/dev/null; sleep 1
+W=$(newest_window); ON=$(numbers | tail -1)
+dclick() { xdotool mousemove --window "$W" $1 $2 click --repeat 2 --delay 80 1; sleep 0.5; }
+until_ eval '[ -n "$(centre "file://$A/t.zip")" ]'
+dclick $(centre "file://$A/t.zip")
+until_ eval '[ "$(state location)" = "'"'$TZ_TOP'"'" ]'; ok $? "a double click on an archive goes into it"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" a)")" ]'; ok $? "and shows what is in it"
+dclick $(centre "$(inside "file://$A/t.zip" a)")
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" a/b.txt)")" ]'; ok $? "its folders open as any folder"
+do_ up; do_ up
+until_ at "$A"; ok $? "and Up leaves the archive for its folder"
+quit_app
+lumen-files --new-window "$A/t.zip" 2>>"$WORK/log" &
+until_ newest_window >/dev/null; sleep 1
+W=$(newest_window); ON=$(numbers | tail -1)
+until_ eval '[ "$(state location)" = "'"'$TZ_TOP'"'" ]'; ok $? "lumen-files FILE.zip opens inside the archive"
+# the archive changed on disk: the tab follows
+(cd "$A/src" && echo more >more.txt && 7z a -bd -y ../t.zip more.txt >/dev/null)
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" more.txt)")" ]'; ok $? "an archive changed on disk is read again"
+# a password, a wrong one, then the right one
+do_ location "[<'$(inside "file://$A/e.7z" "")'>]"
+until_ dialog '^Contraseña$'; ok $? "an archive with hidden names asks for its password"
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Contraseña$' | head -1)"
+xdotool type --delay 40 no; key Return
+until_ dialog '^Contraseña incorrecta$'; ok $? "a wrong one asks again, saying so"
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Contraseña incorrecta$' | head -1)"
+xdotool type --delay 40 S; key Return
+until_ eval '[ -n "$(centre "$(inside "file://$A/e.7z" top.txt)")" ]'; ok $? "and the right one shows what is in it"
+quit_app
+ON=
+fi
+
 # but for GVfs' volume monitors, which this bus doesn't start
 ! grep -v 'failed for remote volume monitor' "$WORK/log" | grep -E 'Traceback|Error|Warning|CRITICAL'; ok $? "with nothing to complain about"
 

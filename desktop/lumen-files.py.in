@@ -20,6 +20,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk
 
+import lumen_files_archive as arc
 from lumen_theme import theme
 from lumen_files_dbus import Default, FileManager1, folders_to_show, items_to_show
 from lumen_files_dialogs import Jobs, Properties
@@ -141,9 +142,23 @@ class Files(Gtk.Application):
             return 0
         for uri in files or [self.home()]:
             w = self.window()
-            w.open(uri)
+            w.open(_inside_archive(uri))
             w.present()
         return 0
+
+
+def _inside_archive(uri):
+    """An archive given to open is opened as the folder it is."""
+    f = Gio.File.new_for_uri(uri)
+    if f.get_path() is None:
+        return uri
+    try:
+        info = f.query_info("standard::content-type,standard::type", Gio.FileQueryInfoFlags.NONE, None)
+    except GLib.Error:
+        return uri
+    if info.get_file_type() == Gio.FileType.REGULAR and arc.is_archive(info.get_content_type()):
+        return arc.make_uri(uri, "")
+    return uri
 
 
 def main():

@@ -3314,3 +3314,51 @@ msgstr "No es un AppImage: puede ser una página web guardada por error. Descár
 
 msgid "The AppImage is incomplete: the download may not have finished. Download it again."
 msgstr "El AppImage está incompleto: puede que la descarga no haya terminado. Descárgalo de nuevo."
+
+msgid "Wrong password"
+msgstr "Contraseña incorrecta"
+
+msgid "Password"
+msgstr "Contraseña"
+
+#, python-format
+msgid "That is not the password of “%s”. Try again:"
+msgstr "Esa no es la contraseña de «%s». Prueba de nuevo:"
+
+#, python-format
+msgid "“%s” is protected by a password:"
+msgstr "«%s» está protegido con contraseña:"
+
+msgid "It needs a password"
+msgstr "Necesita una contraseña"
+
+msgid "It is not an archive that can be read"
+msgstr "No es un archivo comprimido que se pueda leer"
+
+msgid "zstd is not installed"
+msgstr "zstd no está instalado"
+
+msgid "Only archives on this computer can be opened"
+msgstr "Solo se pueden abrir archivos comprimidos de este equipo"
+
+#, python-format
+msgid "“%s” is not in the archive"
+msgstr "«%s» no está en el archivo comprimido"
+
+msgid "This archive is refused: something in it would be written outside its folder"
+msgstr "Se rechaza este archivo comprimido: algo en él se escribiría fuera de su carpeta"
+
+#, python-format
+msgid "“%s” could not be taken out"
+msgstr "No se pudo extraer «%s»"
+
+#, python-format
+msgid "“%s” is not a name that can be given"
+msgstr "«%s» no es un nombre válido"
+
+#, python-format
+msgid "“%s” is there already"
+msgstr "«%s» ya existe"
+
+msgid "A folder can't be moved into itself"
+msgstr "Una carpeta no se puede mover dentro de sí misma"

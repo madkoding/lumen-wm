@@ -1,13 +1,18 @@
 """Listing a folder for lumen-files without blocking, and following what happens to it (no GTK)."""
+import gettext, os, threading
+
 from gi.repository import Gio, GLib
 
 import lumen_files_apps as apps
+import lumen_files_archive as arc
 from lumen_files_icons import ATTRIBUTE, icon_path
 from lumen_files_model import Entry
 
 _ATTRIBUTES = ",".join(("standard::name", "standard::type", "standard::size", "standard::content-type",
                         "standard::is-hidden", "standard::is-symlink", "time::modified", "time::created",
                         ATTRIBUTE))
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
 
 _BATCH = 200
 _DELAY = 100    # ms that changes are gathered before they are told
@@ -210,3 +215,144 @@ class Folder:
             self._on_change(added, removed, changed)
         if not self._cancel.is_cancelled():
             self._schedule()
+
+
+class ArchiveFolder:
+    """A folder inside an archive, with a Folder's ways: read with lumen_files_archive away from the main loop,
+    told in batches, and read again when the archive's file changes; on_gone when the archive, or this folder in
+    it, is not there. ask(archive_uri, wrong, then) is called when a password is needed (wrong: the last one was
+    not it); then() reads again."""
+
+    def __init__(self, uri, on_batch, on_done, on_change, on_gone, ask=None):
+        self.uri = uri
+        self._archive, self._inner = arc.split_uri(uri)
+        self._on_batch, self._on_done, self._on_change, self._on_gone = on_batch, on_done, on_change, on_gone
+        self._ask = ask
+        self._cancel = Gio.Cancellable()
+        self._monitor = None
+        self._known = {}            # URI -> Entry
+        self._first = True
+        self._timer = 0
+        self._reading = False
+
+    def load(self):
+        real = self._archive
+        while arc.split_uri(real) is not None:
+            real = arc.split_uri(real)[0]
+        f = Gio.File.new_for_uri(real)
+        try:
+            self._monitor = f.monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, self._cancel)
+            self._monitor.connect("changed", self._event)
+        except GLib.Error:
+            self._monitor = None
+        self._read()
+
+    def cancel(self):
+        self._cancel.cancel()
+        if self._monitor is not None:
+            self._monitor.cancel()
+            self._monitor = None
+        if self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = 0
+
+    def _event(self, monitor, f, other, event):
+        if event in (Gio.FileMonitorEvent.CHANGES_DONE_HINT, Gio.FileMonitorEvent.CREATED,
+                     Gio.FileMonitorEvent.DELETED, Gio.FileMonitorEvent.MOVED_OUT, Gio.FileMonitorEvent.RENAMED,
+                     Gio.FileMonitorEvent.MOVED_IN, Gio.FileMonitorEvent.CHANGED):
+            if self._timer:
+                GLib.source_remove(self._timer)
+            self._timer = GLib.timeout_add(200, self._again)
+
+    def _again(self):
+        self._timer = 0
+        self._read()
+        return False
+
+    def _read(self):
+        if self._reading or self._cancel.is_cancelled():
+            return
+        self._reading = True
+        cancel = self._cancel
+
+        def work():
+            try:
+                lst = arc.listing(self._archive, cancel)
+                result = ("ok", lst.children(self._inner) if self._inner in lst.members or not self._inner
+                          else None)
+            except arc.WrongPassword:
+                result = ("password", True)
+            except arc.NeedPassword:
+                result = ("password", False)
+            except arc.Unreadable as e:
+                result = ("error", str(e))
+            except (OSError, ValueError, GLib.Error) as e:
+                result = ("error", getattr(e, "message", None) or str(e))
+            GLib.idle_add(self._read_done, cancel, result)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _gone(self):
+        self.cancel()
+        self._on_gone(arc.parent_uri(self.uri) if self._inner else arc.parent_uri(arc.make_uri(self._archive, "")))
+
+    def _read_done(self, cancel, result):
+        self._reading = False
+        if cancel.is_cancelled():
+            return False
+        what, value = result
+        if what == "password":
+            if self._ask is None:
+                self._finish(_("It needs a password"))
+            else:
+                self._ask(self._archive, value, self._read)
+            return False
+        if what == "error":
+            if not self._archive_there():
+                self._gone()
+            else:
+                self._finish(value)
+            return False
+        if value is None:
+            self._gone()
+            return False
+        entries = {e.uri: e for e in (self._entry(m) for m in value)}
+        if self._first:
+            items = list(entries.values())
+            for i in range(0, len(items), _ARCHIVE_BATCH):
+                self._on_batch(items[i:i + _ARCHIVE_BATCH])
+            self._known = entries
+            self._finish(None)
+        else:
+            added = [e for u, e in entries.items() if u not in self._known]
+            removed = [u for u in self._known if u not in entries]
+            changed = [e for u, e in entries.items() if u in self._known and self._known[u] != e]
+            self._known = entries
+            if added or removed or changed:
+                self._on_change(added, removed, changed)
+        return False
+
+    def _finish(self, error):
+        if self._first:
+            self._first = False
+            self._on_done(error)
+
+    def _archive_there(self):
+        real = self._archive
+        while arc.split_uri(real) is not None:
+            real = arc.split_uri(real)[0]
+        path = Gio.File.new_for_uri(real).get_path()
+        return path is not None and os.path.exists(path)
+
+    def _entry(self, m):
+        name = m.path.rpartition("/")[2]
+        if m.is_dir:
+            content_type = "inode/directory"
+        else:
+            content_type, _uncertain = Gio.content_type_guess(name, None)
+            content_type = Gio.content_type_get_mime_type(content_type) or content_type
+        return Entry(uri=arc.make_uri(self._archive, m.path), name=name, is_dir=m.is_dir, size=m.size,
+                     mtime=m.mtime, created=None, content_type=content_type, hidden=name.startswith("."),
+                     is_link=m.link is not None)
+
+
+_ARCHIVE_BATCH = 500

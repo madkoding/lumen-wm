@@ -5,11 +5,12 @@ from datetime import datetime
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
 
 import lumen_files_apps as apps
+import lumen_files_archive as arc
 from lumen_files_install import BuildAur, Install, Uninstall
 from lumen_files_dialogs import (BatchRename, Progress, Properties, archive_name, compress_dialog, name_dialog,
                                  name_problems)
 from lumen_files_layout import clamp_zoom
-from lumen_files_list import _ATTRIBUTES, Folder, _entry
+from lumen_files_list import _ATTRIBUTES, ArchiveFolder, Folder, _entry
 from lumen_files_model import group_entries, sort_entries
 from lumen_files_ops import can_extract
 from lumen_files_preview import Preview
@@ -156,6 +157,8 @@ def display_name(f):
     """How a folder is called in a title or a path segment."""
     if is_recent(f.get_uri()):
         return _("Recent")
+    if arc.split_uri(f.get_uri()) is not None:
+        return label(arc.name_of(f.get_uri()))
     if f.get_path() == GLib.get_home_dir():
         return C_("folder", "Home")
     if f.get_parent() is None:
@@ -197,7 +200,17 @@ def _parent_is(uri, folder):
 
 
 def _child_towards(parent, f):
-    """The child of parent that leads to f, or None if f is not below parent."""
+    """The child of parent that leads to f, or None if f is not below parent. Inside archives too: coming out of
+    an archive, the archive itself."""
+    if arc.split_uri(parent.get_uri()) is not None or arc.split_uri(f.get_uri()) is not None:
+        here, x = parent.get_uri(), f.get_uri()
+        while x is not None:
+            up = arc.parent_uri(x)
+            if up == here:
+                split = arc.split_uri(x)
+                return Gio.File.new_for_uri(split[0] if split and not split[1] else x)
+            x = up
+        return None
     while f is not None:
         up = f.get_parent()
         if up is not None and up.equal(parent):
@@ -425,7 +438,12 @@ class Tab(Gtk.Box):
         self.view.reset()
         self._quiet = False
         self.loading = True
-        self.folder = (Recent if self.recent else Folder)(uri, self._batch, self._done, self._change, self._gone)
+        if arc.split_uri(uri) is not None:
+            self.folder = ArchiveFolder(uri, self._batch, self._done, self._change, self._gone,
+                                        ask=self.window.ask_password)
+        else:
+            self.folder = (Recent if self.recent else Folder)(uri, self._batch, self._done, self._change,
+                                                              self._gone)
         self.folder.load()
         self.emit("moved")
 
@@ -442,6 +460,9 @@ class Tab(Gtk.Box):
             self._go(self.forward.pop(), old=old)
 
     def go_up(self):
+        if arc.split_uri(self.uri) is not None:
+            self.navigate(arc.parent_uri(self.uri))
+            return
         parent = Gio.File.new_for_uri(self.uri).get_parent()
         if parent is not None:
             self.navigate(parent.get_uri())
@@ -739,6 +760,10 @@ class Tab(Gtk.Box):
         if entry.is_dir:
             self.navigate(entry.uri)
             return
+        if arc.is_archive(entry.content_type) and (arc.split_uri(entry.uri) is not None or
+                                                   Gio.File.new_for_uri(entry.uri).get_path() is not None):
+            self.navigate(arc.make_uri(entry.uri, ""))
+            return
         path = Gio.File.new_for_uri(entry.uri).get_path()
         how = apps.launchable(path) if path and apps.is_apps(self.uri) else None
         if how:
@@ -867,6 +892,37 @@ class Window(Gtk.ApplicationWindow):
             tab.navigate(uri, select)
         tab.view.area.grab_focus()
         return tab
+
+    def ask_password(self, archive_uri, wrong, then):
+        """Ask for the password of the archive (again if wrong); then() once there is one. Cancel leaves the
+        archive for the folder it is in."""
+        d = Gtk.Dialog(title=_("Wrong password") if wrong else _("Password"), transient_for=self, modal=True)
+        d.get_style_context().add_class("files-dialog")
+        box = d.get_content_area()
+        box.set_spacing(8)
+        box.set_border_width(16)
+        text = (_("That is not the password of “%s”. Try again:") if wrong else
+                _("“%s” is protected by a password:")) % label(arc.name_of(archive_uri))
+        box.pack_start(Gtk.Label(label=text, xalign=0, wrap=True, max_width_chars=50), False, False, 0)
+        entry = Gtk.Entry(visibility=False, activates_default=True, input_purpose=Gtk.InputPurpose.PASSWORD)
+        box.pack_start(entry, False, False, 0)
+        d.add_button(_("_Cancel"), Gtk.ResponseType.CANCEL)
+        ok = d.add_button(_("_Open"), Gtk.ResponseType.OK)
+        ok.get_style_context().add_class("suggested-action")
+        d.set_default_response(Gtk.ResponseType.OK)
+
+        def answered(dialog, response):
+            secret = entry.get_text()
+            dialog.destroy()
+            if response == Gtk.ResponseType.OK and secret:
+                arc.passwords[archive_uri] = secret
+                arc.forget(archive_uri)
+                then()
+            elif self.tab is not None and arc.split_uri(self.tab.uri) is not None:
+                self.tab.navigate(arc.parent_uri(arc.make_uri(archive_uri, "")))
+        d.connect("response", answered)
+        box.show_all()
+        d.present()
 
     @property
     def tab(self):
@@ -1158,7 +1214,7 @@ class Window(Gtk.ApplicationWindow):
         self.set_title(display_name(f))
         self.a_back.set_enabled(bool(tab.back))
         self.a_forward.set_enabled(bool(tab.forward))
-        self.a_up.set_enabled(f.get_parent() is not None)
+        self.a_up.set_enabled(f.get_parent() is not None or arc.split_uri(tab.uri) is not None)
         self.a_location.set_state(GLib.Variant("s", tab.uri))
         self.a_tab.set_state(GLib.Variant("i", self.notebook.get_current_page() if n is None else n))
         v = tab.view_prefs
@@ -1883,9 +1939,16 @@ class Window(Gtk.ApplicationWindow):
         return bar
 
     def _path(self, f):
-        """The path as buttons, from the root or the home folder down to f."""
+        """The path as buttons, from the root or the home folder down to f; inside an archive, down to the archive's
+        folder, then the archive and the folders in it."""
         for child in self.segments.get_children():
             child.destroy()
+        inside = arc.chain(f.get_uri())
+        if inside:
+            real = f.get_uri()
+            while arc.split_uri(real) is not None:
+                real = arc.split_uri(real)[0]
+            f = Gio.File.new_for_uri(real).get_parent()
         chain = []
         home = Gio.File.new_for_path(GLib.get_home_dir())
         x = f
@@ -1908,6 +1971,17 @@ class Window(Gtk.ApplicationWindow):
             b.connect("clicked", lambda _b, uri=uri: self.open(uri))
             b.connect("draw", self._crumb, i)
             self.segments.pack_start(b, False, False, 0)
+        if inside:
+            if self.segments.get_children():
+                self.segments.get_children()[-1].get_style_context().remove_class("here")
+            for j, (name, uri) in enumerate(inside):
+                b = Gtk.Button(label=label(name), can_focus=False)
+                b.get_child().set_property("ellipsize", Pango.EllipsizeMode.MIDDLE)
+                if j == len(inside) - 1:
+                    b.get_style_context().add_class("here")
+                b.connect("clicked", lambda _b, uri=uri: self.open(uri))
+                b.connect("draw", self._crumb, len(chain) + j)
+                self.segments.pack_start(b, False, False, 0)
         self.segments.show_all()
 
     def _crumb(self, button, cr, level):
