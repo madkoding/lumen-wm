@@ -1,0 +1,88 @@
+"""Kitty, the desktop assistant: where she lives, her keys and the model she talks to."""
+import lumen_kitty as kitty
+from lumen_ui import Card, Page, _, label
+
+HOMES = {True: "island", False: "floating"}
+
+
+class Kitty:
+    def __init__(self, app, page):
+        self.app, self.cfg = app, app.cfg
+        if not kitty.installed():
+            page.pack_start(label(_("Kitty is not installed: there is no “kitty” command."),
+                                  "note", wrap=True), False, False, 0)
+            return
+        self.values = kitty.read()
+        self.where(page)
+        self.keys(page)
+        self.model(page)
+        self.service(page)
+
+    def save(self, key, value):
+        """Written to config.toml, and told to a running Kitty, who says what needs her reopened."""
+        kitty.set_value(kitty.conf_path(), key, value)
+        self.values[key] = value
+        restart = kitty.reload_running()
+        if restart:
+            self.app.say(_("Close and open Kitty again for this to apply."))
+
+    def where(self, page):
+        app = self.app
+        card = Card(page, _("Where she lives"))
+
+        def island(on):
+            self.cfg.set("shelf/kitty/enabled", on)      # the shelf draws her island…
+            self.save("home", HOMES[bool(on)])           # …and the floating cat gives way to it
+        card.row(_("Kitty in the taskbar"),
+                 app.switch("kitty:island", self.cfg.flag("shelf/kitty/enabled"), island),
+                 _("Her face in an island of the bar; a click opens her bubble. Off: a cat on the desktop."))
+
+    def keys(self, page):
+        app = self.app
+        card = Card(page, _("Control"))
+        card.row(_("Emergency key"),
+                 app.entry("kitty:stop_key", self.values.get("stop_key", "Pause"),
+                           lambda v: self.save("stop_key", v.strip() or "Pause"), 14),
+                 _("Stops what she is doing at once, e.g. Pause or ctrl+alt+k."))
+        card.row(_("Steps per task"),
+                 app.number("kitty:max_steps", int(self.values.get("max_steps", 60)), 5, 500,
+                            lambda v: self.save("max_steps", int(v))))
+        card.row(_("Seconds per command"),
+                 app.number("kitty:cmd_timeout", int(self.values.get("cmd_timeout", 60)), 5, 600,
+                            lambda v: self.save("cmd_timeout", int(v))))
+
+    def model(self, page):
+        app = self.app
+        card = Card(page, _("The model"))
+        card.row(_("Server"),
+                 app.entry("kitty:base_url", self.values.get("base_url", "http://127.0.0.1:8080/v1"),
+                           lambda v: self.save("base_url", v.strip()), 30),
+                 _("Applies when Kitty is opened again."))
+        card.row(_("Model"),
+                 app.entry("kitty:model", self.values.get("model", "qwen"),
+                           lambda v: self.save("model", v.strip()), 18))
+        card.row(_("File with the API key"),
+                 app.entry("kitty:api_key_file", self.values.get("api_key_file", ""),
+                           lambda v: self.save("api_key_file", v.strip()), 30),
+                 _("Only for a server in the cloud; the key itself is never kept here."))
+        card.row(_("Temperature"),
+                 app.slider("kitty:temperature", float(self.values.get("temperature", 0.6)), 0, 1.5,
+                            lambda v: self.save("temperature", float(v)), 0.1))
+
+    def service(self, page):
+        app = self.app
+        card = Card(page, _("Starting her"))
+        on = kitty.running()
+        card.row(_("Running now") if on else _("Not running"), None,
+                 _("The first click on her island starts her, once she is registered with the session."))
+
+        def install():
+            ok, text = kitty.install_service()
+            app.say(_("Done: a click on her island starts her.") if ok else _("It could not be done: %s") % text)
+        card.row(_("Register her with the session"), app.button("kitty:service", _("Register"), install))
+
+
+PAGES = [
+    Page("kitty", _("Kitty"), "face-smile",
+         _("kitty assistant agent cat island taskbar model server emergency key"), Kitty),
+]

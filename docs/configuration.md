@@ -10,7 +10,9 @@ How the shelf is built (sizes, islands, drawing without a compositor) is in [`do
 
 `lumen-settings` holds it all in one window, in the theme's colours: appearance, wallpaper, displays,
 windows, desktops, the taskbar, keyboard shortcuts and mouse actions, application rules, keyboard and
-mouse, sound, Bluetooth, power, notifications, startup programs and default applications, and an
+mouse, sound, Bluetooth, power, notifications, **Kitty** (the desktop assistant: whether she lives in the taskbar, her
+emergency key and the model server she talks to; it edits her `~/.config/kitty/config.toml` and tells a running
+Kitty to read it again), startup programs and default applications, and an
 **Advanced** page with `rc.xml` itself. `lumen-settings taskbar` opens a given page.
 
 Changes apply at once. **Undo changes** puts `rc.xml` back as it was when the window opened, and the

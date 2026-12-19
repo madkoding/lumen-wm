@@ -297,6 +297,27 @@ class Case(unittest.TestCase):
         spin(3.5)
         self.assertFalse([w for w in Gtk.Window.list_toplevels() if w.get_name() == "lumen-badge"])
 
+    def test_kitty_lives_in_the_taskbar_and_keeps_her_settings(self):
+        import lumen_kitty
+        toml = os.environ["XDG_CONFIG_HOME"] + "/kitty/config.toml"
+        app.build("kitty")
+        w = app.widgets
+        self.assertFalse(w["kitty:island"].get_active())
+        w["kitty:island"].set_active(True)
+        spin()
+        self.assertTrue(lumen_config.Config(RC).flag("shelf/kitty/enabled"))
+        self.assertEqual(lumen_kitty.read(toml)["home"], "island")
+        w["kitty:island"].set_active(False)
+        spin()
+        self.assertFalse(lumen_config.Config(RC).flag("shelf/kitty/enabled"))
+        self.assertEqual(lumen_kitty.read(toml)["home"], "floating")
+        w["kitty:stop_key"].set_text("ctrl+alt+k")
+        w["kitty:stop_key"].emit("activate")
+        w["kitty:max_steps"].set_value(30)
+        spin(1)
+        got = lumen_kitty.read(toml)
+        self.assertEqual((got["stop_key"], got["max_steps"]), ("ctrl+alt+k", 30))
+
     def work_on(self):
         app.build("work")
         spin(0.4)
