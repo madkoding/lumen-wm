@@ -30,7 +30,8 @@ OWN_ICONS = {"lumen-terminal": "utilities-terminal", "lumen-files": "system-file
 
 # the package of each thing that is worth having, by Debian's name (lumen_distro has the other distributions')
 PACKAGES = [("picom", "picom"), ("nitrogen", "nitrogen"), ("xinput", "xinput"), ("xset", "x11-xserver-utils"),
-            ("setxkbmap", "x11-xkb-utils"), ("xcape", "xcape"), ("xdotool", "xdotool")]
+            ("setxkbmap", "x11-xkb-utils"), ("xcape", "xcape"), ("xdotool", "xdotool"),
+            ("unsquashfs", "squashfs-tools")]
 ICONS = ("Papirus-Dark", "papirus-icon-theme")
 
 

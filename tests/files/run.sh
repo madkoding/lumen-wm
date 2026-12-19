@@ -1166,7 +1166,14 @@ until_ newest_window >/dev/null; sleep 1
 # a .deb or an AppImage dropped on the Applications folder is installed there
 quit_app
 mkdir -p "$HOME/Applications" "$D/inst"
-printf '#!/bin/sh\n' >"$D/inst/Probe-1.2.3-x86_64.AppImage"
+# an AppImage's start: an ELF runtime ending at 128 ("AI" 2), then a SquashFS superblock that says it is whole
+python3 -c '
+import struct, sys
+h = bytearray(128); h[:6] = b"\x7fELF\x02\x01"; h[8:11] = b"AI\x02"
+struct.pack_into("<Q", h, 0x28, 64); struct.pack_into("<HH", h, 0x3A, 64, 1)
+fs = bytearray(96); fs[:4] = b"hsqs"; struct.pack_into("<Q", fs, 40, 96)
+open(sys.argv[1], "wb").write(h + fs)' "$D/inst/Probe-1.2.3-x86_64.AppImage"
+: >"$D/inst/Empty.AppImage"         # a download that did not finish
 lumen-files --new-window "$D/inst" 2>>"$WORK/log" &
 until_ newest_window >/dev/null; sleep 1
 W=$(newest_window)
@@ -1182,9 +1189,19 @@ gdbus call --session --dest org.lumen.Files --object-path "/org/lumen/Files/wind
     --method org.gtk.Actions.Activate bookmark '[]' {} >/dev/null 2>&1 || true
 printf 'file://%s\n' "$HOME/Applications" >>"$BOOKMARKS"
 until_ eval '[ -n "$(place "file://$HOME/Applications")" ]'
+dialog() { xdotool search --onlyvisible --name "$1" >/dev/null 2>&1; }
+until_ eval '[ -n "$(centre "file://$D/inst/Empty.AppImage")" ]'
+drag "file://$D/inst/Empty.AppImage" $(place "file://$HOME/Applications" |
+    awk -F'\t' '{ print $4 + int($6 / 2), $5 + int($7 / 2) }')
+until_ dialog '^Instalar$'
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Instalar$' | head -1)"; key alt+i
+sleep 1
+[ -e "$D/inst/Empty.AppImage" ] && [ ! -e "$HOME/Applications/Empty.AppImage" ]
+ok $? "an empty AppImage, a download that did not finish, can't be installed"
+key Escape
+until_ eval '! dialog "^Instalar$"'
 drag "file://$D/inst/Probe-1.2.3-x86_64.AppImage" $(place "file://$HOME/Applications" |
     awk -F'\t' '{ print $4 + int($6 / 2), $5 + int($7 / 2) }')
-dialog() { xdotool search --onlyvisible --name "$1" >/dev/null 2>&1; }
 until_ dialog '^Instalar$'; ok $? "an AppImage dropped on Applications asks before installing"
 [ -e "$D/inst/Probe-1.2.3-x86_64.AppImage" ]; ok $? "and does nothing until then"
 xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Instalar$' | head -1)"; key alt+i

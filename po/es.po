@@ -3305,3 +3305,12 @@ msgstr "Compilando %(name)s (%(n)d de %(count)d)…"
 
 msgid "It stopped."
 msgstr "Se detuvo."
+
+msgid "The file is empty: the download may not have finished. Download it again."
+msgstr "El archivo está vacío: puede que la descarga no haya terminado. Descárgalo de nuevo."
+
+msgid "It is not an AppImage: it may be a web page saved by mistake. Download it again."
+msgstr "No es un AppImage: puede ser una página web guardada por error. Descárgalo de nuevo."
+
+msgid "The AppImage is incomplete: the download may not have finished. Download it again."
+msgstr "El AppImage está incompleto: puede que la descarga no haya terminado. Descárgalo de nuevo."
