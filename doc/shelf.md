@@ -90,6 +90,16 @@ Sun|67°|cloud
 Commands run asynchronously (a slow one never stalls the window manager) and
 only one run of each is in flight at a time.
 
+### Kitty's island
+
+`<kitty><enabled>yes</enabled></kitty>` adds an island with Kitty's face between the dock and the clock. Unlike the
+media and weather islands it is not filled by a command: the shelf watches the name `org.lumen.Kitty` on the
+session bus and reads its `State` and `Face` properties (source in `openbox/shelf_kitty.c`). Every call is
+asynchronous and gives up after two seconds, so a Kitty that hangs never stalls the window manager. A click calls
+`ToggleBubble(x, y, w, h)` with the island's rectangle on the screen; a right click opens a menu whose entries run
+`gdbus call` for `Stop` and `Quit`. The island is as wide as the longest face, so it does not jump while she
+changes it. Test: `tests/shelf/kitty.sh $PREFIX`, with a stand-in for Kitty (`tests/shelf/fake_kitty.py`).
+
 The shelf takes its height from the work area (a bottom strut), is hidden
 while a fullscreen window has focus, and needs cairo and pangocairo to build.
 

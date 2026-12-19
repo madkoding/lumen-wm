@@ -378,6 +378,23 @@ Sun|67°|cloud
 </weather>
 ```
 
+### Kitty
+
+Kitty, the desktop assistant of the Lumen suite, can live in the shelf as an island between the dock and the
+clock. It is off until you ask:
+
+```xml
+<shelf>
+  <kitty><enabled>yes</enabled></kitty>
+</shelf>
+```
+
+The island shows her face. A bar under it means she is working on something, and a dot means a task failed or the
+model server does not answer. It fades while Kitty is not running. A left click opens or closes her bubble next to
+the island (the first click starts her if she is not running, once `kitty --install-service` has been run), a right
+click offers **Stop task** and **Quit Kitty**. The shelf and Kitty talk over the session bus (`org.lumen.Kitty`);
+nothing else is shared.
+
 ## Troubleshooting
 
 - **The shelf doesn't show up.** Check that `<enabled>yes</enabled>` is inside `<shelf>` and run

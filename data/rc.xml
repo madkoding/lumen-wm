@@ -235,6 +235,10 @@
   <!-- wifi, volume and battery show their levels by default (nmcli, wpctl,
        /sys/class/power_supply); <network>, <volume> and <battery>no</battery>
        replace them, see docs/configuration.md -->
+  <!-- Kitty's island (needs the kitty program; docs/configuration.md) -->
+  <!--
+  <kitty><enabled>yes</enabled></kitty>
+  -->
   <!-- optional islands between the dock and the clock. A command prints what
        they show (see doc/shelf.md); no output hides the island. -->
   <!--

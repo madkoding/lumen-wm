@@ -651,6 +651,14 @@ msgstr "Fijar en la barra"
 msgid "Unpin from dock"
 msgstr "Quitar de la barra"
 
+#: openbox/shelf.c
+msgid "Stop task"
+msgstr "Detener tarea"
+
+#: openbox/shelf.c
+msgid "Quit Kitty"
+msgstr "Salir de Kitty"
+
 #: desktop/lumen-notify.py.in
 msgid "now"
 msgstr "ahora"
