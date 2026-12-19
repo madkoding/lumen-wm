@@ -1,0 +1,95 @@
+"""Kitty's own settings (~/.config/kitty/config.toml), read and changed line by line so that
+comments and what is not touched stay as they were, and the way to tell a running Kitty."""
+import os, re, shutil, subprocess, tomllib
+
+NAME = "org.lumen.Kitty"
+PATH = "/org/lumen/Kitty"
+
+
+def conf_path():
+    home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(home, "kitty", "config.toml")
+
+
+def read(path=None):
+    """What the file sets ({} when there is none or it is broken)."""
+    try:
+        with open(path or conf_path(), "rb") as f:
+            return tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+
+
+def installed():
+    return shutil.which("kitty") is not None
+
+
+def literal(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def set_value(path, key, value):
+    """key = value at the top of the file: replaces the line that sets it (keeping a trailing
+    comment out of the way: it is dropped), else adds it before the first [table]."""
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+        raise ValueError(key)
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    line = "%s = %s" % (key, literal(value))
+    head = next((i for i, l in enumerate(lines) if l.lstrip().startswith("[")), len(lines))
+    for i in range(head):
+        if re.match(r"\s*%s\s*=" % re.escape(key), lines[i]):
+            lines[i] = line
+            break
+    else:
+        at = head
+        while at > 0 and not lines[at - 1].strip():      # after the last setting, not after the blank lines
+            at -= 1
+        lines.insert(at, line)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(path + ".new", path)
+
+
+def _gdbus(*args):
+    gdbus = shutil.which("gdbus")
+    if not gdbus:
+        return None
+    try:
+        r = subprocess.run([gdbus, "call", "--session", "--timeout", "3", "--dest", NAME,
+                            "--object-path", PATH] + list(args),
+                           capture_output=True, text=True, timeout=6)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def running():
+    return _gdbus("--method", "org.freedesktop.DBus.Properties.Get", "org.lumen.Kitty", "State") is not None
+
+
+def reload_running():
+    """Tells a running Kitty to read the file again. The keys that need her reopened, or None when
+    she is not running."""
+    out = _gdbus("--method", "org.lumen.Kitty.ReloadConfig")
+    return None if out is None else re.findall(r"'([^']+)'", out)
+
+
+def install_service():
+    """Lets the bus start Kitty on the first click on the island. (ok, text)"""
+    kitty = shutil.which("kitty")
+    if not kitty:
+        return False, "kitty"
+    try:
+        r = subprocess.run([kitty, "--install-service"], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, str(e)
+    return r.returncode == 0, (r.stdout or r.stderr).strip()
