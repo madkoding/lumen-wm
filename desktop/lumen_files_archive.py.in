@@ -1,0 +1,582 @@
+"""Archives as folders, for lumen-files: their addresses, what is in them (read with 7z, tars with tarfile), taking
+members out, and changing them. No GTK.
+
+Inside an archive an entry's URI is lumen-archive://<the archive's URI, percent-encoded as one segment>/<path inside>;
+an archive inside one is itself such a URI. Passwords go to 7z through its standard input, never on its command
+line, and are kept in `passwords` (the archive's URI → the password) until the program ends."""
+import gettext, hashlib, os, re, shutil, subprocess, tarfile, threading, time
+from dataclasses import dataclass
+from urllib.parse import quote, unquote
+
+from gi.repository import Gio, GLib
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+
+SCHEME = "lumen-archive"
+_PREFIX = SCHEME + "://"
+
+# what lumen-files goes into: matched exactly, so the documents made of zips (.docx, .odt, .epub, .apk, .jar) open in
+# their applications, and packages (.deb, .rpm) and AppImages stay what they are
+ARCHIVE_TYPES = frozenset((
+    "application/zip", "application/x-zip-compressed", "application/x-7z-compressed",
+    "application/x-rar", "application/vnd.rar", "application/x-rar-compressed",
+    "application/x-tar", "application/x-compressed-tar", "application/x-bzip-compressed-tar",
+    "application/x-bzip2-compressed-tar", "application/x-xz-compressed-tar", "application/x-zstd-compressed-tar",
+    "application/x-lzma-compressed-tar",
+    "application/gzip", "application/x-gzip", "application/x-bzip2", "application/x-bzip", "application/x-xz",
+    "application/x-lzma", "application/zstd",
+    "application/x-iso9660-image", "application/x-cd-image", "application/vnd.ms-cab-compressed",
+    "application/x-cpio", "application/x-lha", "application/x-arj"))
+
+# kinds (7z's "Type", or "tar") that can be changed
+_WRITABLE = ("zip", "7z", "tar")
+_TAR_END = re.compile(r"\.(tar|tar\.[^./]+|tgz|tbz2?|txz|tzst|tlz|taz)$", re.I)
+_ZST_TAR = re.compile(r"\.(tar\.zst|tzst)$", re.I)
+
+
+class NeedPassword(Exception):
+    """The archive (or this part of it) is encrypted and its password is not known."""
+
+
+class WrongPassword(NeedPassword):
+    """The password given for the archive is not its own."""
+
+
+class Unreadable(Exception):
+    """The archive can't be read: not one, damaged, or not on this computer."""
+
+
+class ReadOnly(Exception):
+    """This archive can't be changed: its kind, inside another, or its folder not writable."""
+
+
+@dataclass(frozen=True)
+class Member:
+    path: str               # inside the archive, / between parts, no leading /
+    is_dir: bool
+    size: int
+    mtime: int
+    encrypted: bool = False
+    link: str | None = None     # a link's target ("" when the archive does not tell it); None if no link
+
+
+# ---- addresses
+
+def make_uri(archive_uri, inner=""):
+    """The URI of inner (a path inside, "" for its top) in the archive at archive_uri."""
+    return _PREFIX + quote(archive_uri, safe="") + "/" + quote(inner.strip("/"), safe="/")
+
+
+def split_uri(uri):
+    """(the archive's URI, the path inside it) of a lumen-archive URI; None for any other."""
+    if not uri or not uri.startswith(_PREFIX):
+        return None
+    rest = uri[len(_PREFIX):]
+    head, _sep, inner = rest.partition("/")
+    return unquote(head), unquote(inner).strip("/")
+
+
+def name_of(uri):
+    """The last part's name of a URI (of a file, or inside an archive)."""
+    split = split_uri(uri)
+    if split is None:
+        f = Gio.File.new_for_uri(uri)
+        return f.get_basename() if f.get_path() is not None else unquote(uri.rstrip("/").rsplit("/", 1)[-1])
+    archive, inner = split
+    return inner.rsplit("/", 1)[-1] if inner else name_of(archive)
+
+
+def parent_uri(uri):
+    """The folder uri is in: inside an archive, or, for an archive's top, the folder the archive is in."""
+    split = split_uri(uri)
+    if split is None:
+        parent = Gio.File.new_for_uri(uri).get_parent()
+        return parent.get_uri() if parent is not None else None
+    archive, inner = split
+    if inner:
+        return make_uri(archive, inner.rpartition("/")[0])
+    return parent_uri(archive)
+
+
+def chain(uri):
+    """[(label, uri)] from the archive (the outermost one for archives inside archives) down to uri, for the path
+    bar; a real folder's URI gives []."""
+    split = split_uri(uri)
+    if split is None:
+        return []
+    archive, inner = split
+    outer = chain(archive)
+    steps = outer[:-1] + [(name_of(archive), make_uri(archive, ""))]
+    path = ""
+    for part in [p for p in inner.split("/") if p]:
+        path = path + "/" + part if path else part
+        steps.append((part, make_uri(archive, path)))
+    return steps
+
+
+def is_archive(content_type):
+    """lumen-files goes into a file of this content type."""
+    return bool(content_type) and content_type in ARCHIVE_TYPES
+
+
+# ---- 7z
+
+def seven():
+    """7-Zip's program, or None."""
+    for name in ("7z", "7zz", "7za"):
+        path = shutil.which(name)
+        if path:
+            return path
+    return None
+
+
+def run_7z(args, archive_uri=None, cancellable=None, password=None):
+    """Run 7z with args; (exit status, output). The archive's password, if known (or password), goes to its
+    standard input; without one 7z reads an empty one and stops where it needs it."""
+    exe = seven()
+    if exe is None:
+        raise Unreadable(_("7-Zip (7z) is not installed"))
+    if password is None and archive_uri is not None:
+        password = passwords.get(archive_uri)
+    stdin = (password + "\n").encode() if password is not None else b""
+    p = subprocess.Popen([exe] + [os.fsencode(a) for a in args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, env=dict(os.environ, LC_ALL="C.UTF-8"), cwd="/")
+    first = True
+    while True:
+        try:
+            out = p.communicate(stdin if first else None, timeout=0.2)[0]
+            break
+        except subprocess.TimeoutExpired:
+            first = False
+            if cancellable is not None and cancellable.is_cancelled():
+                p.kill()
+                p.communicate()
+                raise GLib.Error.new_literal(Gio.io_error_quark(), _("Cancelled"), Gio.IOErrorEnum.CANCELLED) from None
+    return p.returncode, out.decode("utf-8", "replace")
+
+
+def password_trouble(text, archive_uri):
+    """NeedPassword or WrongPassword if 7z's output says the password was missing or wrong, else None."""
+    if "Wrong password" in text or "Cannot open encrypted archive" in text or "Can not open encrypted archive" in text:
+        return WrongPassword(archive_uri) if passwords.get(archive_uri) else NeedPassword(archive_uri)
+    if "Break signaled" in text or ("Enter password" in text and archive_uri not in passwords):
+        return NeedPassword(archive_uri)
+    return None
+
+
+# ---- what is in an archive
+
+passwords = {}
+_cache = {}             # archive URI -> ((size, mtime_ns), Listing)
+_lock = threading.Lock()
+
+
+class Listing:
+    """What an archive holds: members by path, folders implied by their children included."""
+
+    def __init__(self, kind, members, names_hidden=False, writable=False):
+        self.kind, self.names_hidden, self.writable = kind, names_hidden, writable
+        self.members = {}
+        self._children = {}
+        for m in members:
+            self._add(m)
+        self.encrypted = names_hidden or any(m.encrypted for m in self.members.values())
+
+    def _add(self, m):
+        if not m.path or m.path in self.members and not m.is_dir:
+            return
+        known = self.members.get(m.path)
+        self.members[m.path] = m if known is None or not m.is_dir or known.mtime == 0 else known
+        parent = m.path.rpartition("/")[0]
+        self._children.setdefault(parent, set()).add(m.path)
+        if parent and parent not in self.members:
+            self._add(Member(parent, True, 0, 0))
+
+    def children(self, inner=""):
+        """The members right inside the folder inner ("" for the top), folders first, by name."""
+        found = [self.members[p] for p in self._children.get(inner.strip("/"), ())]
+        return sorted(found, key=lambda m: (not m.is_dir, m.path))
+
+    def below(self, inner):
+        """inner and every member under it."""
+        inner = inner.strip("/")
+        return [m for p, m in self.members.items() if p == inner or p.startswith(inner + "/")]
+
+
+def _clean(path):
+    """A member's name as a path inside: / between parts, none empty, no . ."""
+    return "/".join(p for p in re.split(r"[/\\]", path) if p not in ("", "."))
+
+
+def _time(text):
+    try:
+        return int(time.mktime(time.strptime(text[:19], "%Y-%m-%d %H:%M:%S")))
+    except (ValueError, OverflowError):
+        return 0
+
+
+def parse_listing(text, kind, names_hidden=False, writable=False):
+    """A Listing from 7z's technical listing (-slt) of the members, the blocks after its "----------" line or all
+    of them with -ba."""
+    if "\n----------\n" in text:
+        text = text.split("\n----------\n", 1)[1]
+    members = []
+    for block in text.split("\n\n"):
+        fields = {}
+        for line in block.splitlines():
+            key, sep, value = line.partition(" = ")
+            if sep:
+                fields[key] = value
+            elif line.endswith(" ="):
+                fields[line[:-2]] = ""
+        path = _clean(fields.get("Path", ""))
+        if not path:
+            continue
+        attributes = fields.get("Attributes", "")
+        unix = attributes.split()[-1] if attributes.split() else ""
+        is_dir = fields.get("Folder") == "+" or attributes.startswith("D") or unix.startswith("d")
+        link = fields.get("Symbolic Link") if "Symbolic Link" in fields else ("" if unix.startswith("l") else None)
+        try:
+            size = int(fields.get("Size") or 0)
+        except ValueError:
+            size = 0
+        members.append(Member(path, is_dir, 0 if is_dir else size, _time(fields.get("Modified", "")),
+                              fields.get("Encrypted") == "+", link if not is_dir else None))
+    return Listing(kind, members, names_hidden, writable)
+
+
+def _seven_listing(path, archive_uri, cancellable=None):
+    """(7z's kind of archive, its technical listing, whether it asked for a password) of the archive at path."""
+    status, text = run_7z(["l", "-slt", "-spd", "--", path], archive_uri, cancellable)
+    trouble = password_trouble(text, archive_uri)
+    if trouble is not None:
+        raise trouble
+    if status != 0 or "\n----------\n" not in text:
+        errors = [line.strip() for line in text.splitlines() if "ERROR" in line or "Error" in line]
+        raise Unreadable((errors or [_("It is not an archive that can be read")])[0])
+    head = text.split("\n----------\n", 1)[0]
+    kind = re.findall(r"^Type = (.*)$", head, re.M)
+    return (kind[-1].strip().lower() if kind else ""), text, "Enter password" in text
+
+
+def _open_tar(path):
+    """A tarfile reading the tar at path, and what else to close; .tar.zst through zstd."""
+    if _ZST_TAR.search(path):
+        exe = shutil.which("zstd")
+        if exe is None:
+            raise Unreadable(_("zstd is not installed"))
+        p = subprocess.Popen([exe, "-q", "-d", "-c", "--", path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        return tarfile.open(fileobj=p.stdout, mode="r|"), p
+    return tarfile.open(path, "r:*"), None
+
+
+def _tar_listing(path, writable):
+    try:
+        tf, proc = _open_tar(path)
+        members = []
+        try:
+            for t in tf:
+                name = _clean(t.name)
+                if not name:
+                    continue
+                link = t.linkname if t.issym() or t.islnk() else None
+                members.append(Member(name, t.isdir(), t.size if t.isfile() else 0, int(t.mtime), False, link))
+        finally:
+            tf.close()
+            if proc is not None:
+                proc.stdout.close()
+                proc.wait()
+    except (OSError, tarfile.TarError, EOFError) as e:
+        raise Unreadable(str(e)) from None
+    return Listing("tar", members, False, writable)
+
+
+def is_tar(path):
+    return _TAR_END.search(path) is not None
+
+
+def nested(archive_uri):
+    """The archive is inside another."""
+    return split_uri(archive_uri) is not None
+
+
+def cache_root():
+    return os.path.join(GLib.get_user_cache_dir(), "lumen-files", "archives")
+
+
+def key_of(archive_uri):
+    return hashlib.sha1(archive_uri.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+
+
+def local_path(archive_uri, cancellable=None):
+    """A path 7z can read the archive at: its own, or, for one inside another, a copy taken out into the cache."""
+    split = split_uri(archive_uri)
+    if split is None:
+        path = Gio.File.new_for_uri(archive_uri).get_path()
+        if path is None:
+            raise Unreadable(_("Only archives on this computer can be opened"))
+        return path
+    outer, inner = split
+    folder = os.path.join(cache_root(), "nested", key_of(archive_uri))
+    dest = os.path.join(folder, os.path.basename(inner) or "archive")
+    source = local_path(outer, cancellable)
+    stamp = _stamp(source)
+    mark = dest + ".stamp"
+    try:
+        with open(mark) as f:
+            if f.read() == repr(stamp) and os.path.exists(dest):
+                return dest
+    except OSError:
+        pass
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder, mode=0o700)
+    got = extract_members(outer, [inner], folder, cancellable)
+    if not got:
+        raise Unreadable(_("“%s” is not in the archive") % inner)
+    if got[0] != dest:
+        os.replace(got[0], dest)
+    with open(mark, "w") as f:
+        f.write(repr(stamp))
+    return dest
+
+
+def _stamp(path):
+    st = os.stat(path)
+    return st.st_size, st.st_mtime_ns
+
+
+def _can_write(archive_uri, kind):
+    if kind not in _WRITABLE or nested(archive_uri):
+        return False
+    path = Gio.File.new_for_uri(archive_uri).get_path()
+    return path is not None and os.access(os.path.dirname(path) or "/", os.W_OK) and os.access(path, os.W_OK)
+
+
+def listing(archive_uri, cancellable=None):
+    """What the archive holds, read once while it does not change. NeedPassword, WrongPassword, Unreadable."""
+    path = local_path(archive_uri, cancellable)
+    try:
+        stamp = _stamp(path)
+    except OSError as e:
+        raise Unreadable(e.strerror or str(e)) from None
+    with _lock:
+        known = _cache.get(archive_uri)
+    if known is not None and known[0] == stamp:
+        return known[1]
+    if is_tar(path) and (not _ZST_TAR.search(path) or shutil.which("zstd")):
+        got = _tar_listing(path, _can_write(archive_uri, "tar"))
+    else:
+        kind, text, asked = _seven_listing(path, archive_uri, cancellable)
+        got = parse_listing(text, kind, asked, _can_write(archive_uri, kind))
+    with _lock:
+        _cache[archive_uri] = (stamp, got)
+    return got
+
+
+def forget(archive_uri):
+    """Read the archive again next time."""
+    with _lock:
+        _cache.pop(archive_uri, None)
+
+
+def writable(archive_uri):
+    """The archive can be changed (its kind, not inside another, its file and folder writable)."""
+    try:
+        return listing(archive_uri).writable
+    except (NeedPassword, Unreadable):
+        return False
+
+
+# ---- taking members out
+
+_TEMP = ".lumen-files-"         # as lumen_files_ops: what the views hide, made and removed by us
+
+
+def _cancelled():
+    return GLib.Error.new_literal(Gio.io_error_quark(), _("Cancelled"), Gio.IOErrorEnum.CANCELLED)
+
+
+_REFUSED = _("This archive is refused: something in it would be written outside its folder")
+
+
+def _check_safe(lst, chosen):
+    """ValueError if what is taken out (chosen members and all below them) could write outside: a .. in a name,
+    something below a link, or a link that leads out of the archive."""
+    links = {p for p, m in lst.members.items() if m.link is not None}
+    for path in lst.members:
+        parts = path.split("/")
+        if ".." in parts:
+            raise ValueError(_REFUSED)
+    for m in chosen:
+        parts = m.path.split("/")
+        if any("/".join(parts[:i]) in links for i in range(1, len(parts))):
+            raise ValueError(_REFUSED)
+        if m.link:
+            if m.link.startswith("/"):
+                raise ValueError(_REFUSED)
+            depth = len(parts) - 1
+            for part in m.link.split("/"):
+                depth += -1 if part == ".." else 0 if part in ("", ".") else 1
+                if depth < 0:
+                    raise ValueError(_REFUSED)
+
+
+def _check_links(top):
+    """ValueError if a link made in top leads outside it."""
+    real_top = os.path.realpath(top)
+    for root, dirs, files in os.walk(top):
+        for name in dirs + files:
+            path = os.path.join(root, name)
+            if os.path.islink(path):
+                target = os.path.realpath(path)
+                if target != real_top and not target.startswith(real_top + os.sep):
+                    raise ValueError(_REFUSED)
+
+
+def free_name(folder, name):
+    """name, or "name (2).ext", "name (3).ext"…: the first not taken in folder."""
+    if not os.path.lexists(os.path.join(folder, name)):
+        return name
+    stem, ext = os.path.splitext(name)
+    if stem.endswith(".tar"):
+        stem, ext = stem[:-4], ".tar" + ext
+    n = 2
+    while os.path.lexists(os.path.join(folder, "%s (%d)%s" % (stem, n, ext))):
+        n += 1
+    return "%s (%d)%s" % (stem, n, ext)
+
+
+def _extract_tar(path, inners, tmp, cancellable):
+    tf, proc = _open_tar(path)
+    try:
+        for t in tf:
+            if cancellable is not None and cancellable.is_cancelled():
+                raise _cancelled()
+            name = _clean(t.name)
+            if any(name == i or name.startswith(i + "/") for i in inners):
+                t.name = name
+                tf.extract(t, tmp, filter="data")
+    except tarfile.FilterError:
+        raise ValueError(_REFUSED) from None
+    finally:
+        tf.close()
+        if proc is not None:
+            proc.stdout.close()
+            proc.wait()
+
+
+def extract_members(archive_uri, inners, dest_dir, cancellable=None, on_progress=None):
+    """Take the members inners (a folder with all below it) out of the archive into dest_dir, each under its own
+    name or the first free one like it. The paths placed. Nothing is left on a failure or when cancelled;
+    ValueError for what would be written outside, NeedPassword/WrongPassword, Unreadable."""
+    if cancellable is not None and cancellable.is_cancelled():
+        raise _cancelled()
+    inners = [_clean(i) for i in inners]
+    lst = listing(archive_uri, cancellable)
+    _check_safe(lst, [])            # a .. anywhere refuses the archive, before anything else is said of it
+    chosen = []
+    for inner in inners:
+        if inner not in lst.members:
+            raise ValueError(_("“%s” is not in the archive") % inner)
+        chosen += lst.below(inner)
+    _check_safe(lst, chosen)
+    path = local_path(archive_uri, cancellable)
+    tmp = os.path.join(dest_dir, _TEMP + key_of(repr((archive_uri, inners, time.time()))))
+    os.mkdir(tmp, 0o700)
+    placed = []
+    try:
+        if lst.kind == "tar":
+            _extract_tar(path, inners, tmp, cancellable)
+        else:
+            status, text = run_7z(["x", "-o" + tmp, "-spd", "-bd", "-y", "-aou", "--", path] + inners, archive_uri,
+                                  cancellable)
+            trouble = password_trouble(text, archive_uri)
+            if trouble is not None:
+                raise trouble
+            if status != 0:
+                errors = [line.strip() for line in text.splitlines() if "ERROR" in line or "Error" in line]
+                raise Unreadable((errors or [_("7z failed")])[0])
+        _check_links(tmp)
+        for inner in inners:
+            src = os.path.join(tmp, inner)
+            if not os.path.lexists(src):
+                if lst.members[inner].is_dir:
+                    os.makedirs(src)
+                else:
+                    raise Unreadable(_("“%s” could not be taken out") % inner)
+            name = free_name(dest_dir, os.path.basename(inner))
+            os.rename(src, os.path.join(dest_dir, name))
+            placed.append(os.path.join(dest_dir, name))
+            if on_progress is not None:
+                on_progress(len(placed), len(inners))
+    except BaseException:
+        for p in placed:
+            if os.path.isdir(p) and not os.path.islink(p):
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
+        raise
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return placed
+
+
+def selection_size(lst, inners):
+    """The bytes of the files among inners and below them."""
+    seen, total = set(), 0
+    for inner in inners:
+        for m in lst.below(inner):
+            if m.path not in seen and not m.is_dir:
+                seen.add(m.path)
+                total += m.size
+    return total
+
+
+_opened = {}        # (archive URI, inner) -> the archive's stamp when the copy was taken out
+
+
+def open_copy(archive_uri, inner, cancellable=None):
+    """A copy of the member inner, taken out into the cache to be opened: <cache>/<key>/<inner>. Taken out again only
+    when the archive changed since."""
+    inner = _clean(inner)
+    dest = os.path.join(cache_root(), key_of(archive_uri), inner)
+    stamp = _stamp(local_path(archive_uri, cancellable))
+    if _opened.get((archive_uri, inner)) == stamp and os.path.lexists(dest):
+        return dest
+    folder = os.path.dirname(dest)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    work = os.path.join(folder, _TEMP + "open")
+    shutil.rmtree(work, ignore_errors=True)
+    os.mkdir(work, 0o700)
+    try:
+        got = extract_members(archive_uri, [inner], work, cancellable)
+        if os.path.isdir(dest) and not os.path.islink(dest):
+            shutil.rmtree(dest)
+        os.replace(got[0], dest)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    _opened[(archive_uri, inner)] = stamp
+    return dest
+
+
+def clean_cache(now=None):
+    """Remove the copies taken out more than a day before now."""
+    now = time.time() if now is None else now
+    root = cache_root()
+    for folder in (root, os.path.join(root, "nested")):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(folder, name)
+            if name == "nested" and folder == root:
+                continue
+            try:
+                if os.path.isdir(path) and os.lstat(path).st_mtime < now - 86400:
+                    shutil.rmtree(path, ignore_errors=True)
+            except OSError:
+                pass
