@@ -32,6 +32,7 @@ _NAMES = {
     "x11-xkb-utils": {"fedora": "setxkbmap", "suse": "setxkbmap", "arch": "xorg-setxkbmap"},
     "xcape": {"fedora": None, "suse": "/usr/bin/xcape", "arch": "xcape"},
     "xdotool": {"fedora": "xdotool", "suse": "xdotool", "arch": "xdotool"},
+    "squashfs-tools": {"fedora": "squashfs-tools", "suse": "squashfs", "arch": "squashfs-tools"},
     "papirus-icon-theme": {"fedora": "papirus-icon-theme", "suse": "papirus-icon-theme",
                            "arch": "papirus-icon-theme"},
 }

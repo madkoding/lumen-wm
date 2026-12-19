@@ -1,5 +1,5 @@
 """The window of lumen-files: the toolbar with its path and menus, and the folder it shows (a Tab, one to a window)."""
-import gettext, json, os, shutil, subprocess, time
+import gettext, json, os, shutil, subprocess, threading, time
 from datetime import datetime
 
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
@@ -407,6 +407,9 @@ class Tab(Gtk.Box):
         self.trashbar.set_reveal_child(in_trash(uri))     # below trash:/// too, as GVfs shows it
         self.recent = is_recent(uri)
         self._end_search()
+        if apps.is_apps(uri):
+            # AppImages copied in by hand join the start menu too; reading their icons takes a moment
+            threading.Thread(target=apps.adopt_appimages, daemon=True).start()
         here = Gio.File.new_for_uri(uri)
         select = list(select)
         if not select and old is not None:
@@ -743,7 +746,7 @@ class Tab(Gtk.Box):
                 if how == "desktop":
                     Gio.DesktopAppInfo.new_from_filename(path).launch([], self.get_display().get_app_launch_context())
                 else:
-                    Gio.Subprocess.new([path], Gio.SubprocessFlags.NONE)
+                    Gio.Subprocess.new(apps.run_argv(path), Gio.SubprocessFlags.NONE)
             except (GLib.Error, TypeError) as e:
                 self.say(_("“%(name)s” could not be opened: %(error)s") %
                          {"name": label(entry.title or entry.name), "error": getattr(e, "message", e)})

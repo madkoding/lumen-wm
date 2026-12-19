@@ -317,6 +317,13 @@ Dropping a package of the system's own (a `.deb` on Debian and Ubuntu, an `.rpm`
 `zypper` or `pacman`, as administrator (through `pkexec`, or `sudo`), leaving a link to its application there; the AppImage is moved there, allowed
 to run and added to the start menu. In that folder applications show by their name alone, and a double click runs them.
 
+An AppImage is looked at first: an empty file, a web page saved by mistake or a download that did not finish is not
+installed, and the window says to download it again. Its entry in the start menu takes the name, icon, categories and
+kinds of files of the AppImage's own `.desktop` file, read with `unsquashfs` (from `squashfs-tools`, which `lumen-setup`
+offers) without running anything of it; without `unsquashfs` the entry has the file's name and a plain icon. One whose
+runtime needs FUSE 2, where the system has only FUSE 3, runs extracted (`APPIMAGE_EXTRACT_AND_RUN=1`). AppImages copied
+into `~/Applications` by hand join the start menu when the folder is opened.
+
 Before a package is installed, its window says what else comes with it and what it would remove (on Debian and Arch;
 on Fedora and openSUSE, which can't tell without being administrator, the installed packages it says it conflicts
 with). Nothing is removed unless you tick *Remove them to install it*. Its optional dependencies not installed yet show
