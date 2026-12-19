@@ -666,6 +666,8 @@ class Tab(Gtk.Box):
 
     def _done(self, error):
         self.loading = False
+        if arc.split_uri(self.uri or "") is not None:
+            self.window.selection_changed(self)     # whether it can be changed is known now
         if error:
             self.say(_("This folder could not be read: %s") % error)
         if self._timer:
@@ -1318,12 +1320,13 @@ class Window(Gtk.ApplicationWindow):
             a.set_enabled(on)
         self.a_extract_to.set_enabled(self.a_extract.get_enabled())
         if arc.split_uri(tab.uri) is not None:
-            self._archive_actions(tab, some)
+            self._archive_actions(tab, len(chosen))
 
-    def _archive_actions(self, tab, some):
+    def _archive_actions(self, tab, count):
         """Inside an archive: taking out always; changing it only where it can be changed."""
         w = arc.writable_known(arc.split_uri(tab.uri)[0])
-        for a, on in ((self.a_copy, some), (self.a_cut, False), (self.a_rename, some and w),
+        some = count > 0
+        for a, on in ((self.a_copy, some), (self.a_cut, False), (self.a_rename, count == 1 and w),
                       (self.a_trash, some and w), (self.a_delete, some and w), (self.a_restore, False),
                       (self.a_paste, w), (self.a_new_folder, w), (self.a_new_file, False), (self.a_empty, False),
                       (self.a_link, False), (self.a_compress, False), (self.a_extract, some),
@@ -1394,8 +1397,13 @@ class Window(Gtk.ApplicationWindow):
             return      # nothing goes into the Trash but by trashing it
         out_of = [u for u in uris if arc.split_uri(u) is not None]
         if out_of:
-            if arc.split_uri(folder) is None:
+            into = arc.split_uri(folder)
+            if into is None:
                 self.take_out(tab, out_of, folder)
+            elif how == "move" and all(arc.split_uri(u)[0] == into[0] for u in out_of):
+                inners = [arc.split_uri(u)[1] for u in out_of]
+                self._archive_job(tab, _("Moving"), into[0],
+                                  lambda c: arc.move(into[0], inners, into[1], c), gone=out_of)
             else:
                 tab.say(_("Files can't go from one archive into another yet: take them out first"))
             uris = [u for u in uris if u not in out_of]
@@ -1465,8 +1473,80 @@ class Window(Gtk.ApplicationWindow):
         self._run(_("Extracting"), work, tab, after=after)
 
     def put_in(self, tab, uris, folder, from_cut=False):
-        """Put the files uris into the archive's folder folder (filled in by the next part)."""
-        tab.say(_("Files can't be put into an archive yet"))
+        """Add the files uris to the archive's folder folder; from a cut, they leave where they were once in."""
+        archive, inner = arc.split_uri(folder)
+        paths = [Gio.File.new_for_uri(u).get_path() for u in uris]
+        if None in paths:
+            tab.say(_("Only files on this computer can be put into an archive"))
+            return
+
+        def work(c):
+            got = arc.add(archive, paths, inner, c)
+            if from_cut:
+                for p in paths:
+                    if os.path.isdir(p) and not os.path.islink(p):
+                        shutil.rmtree(p)
+                    else:
+                        os.unlink(p)
+            return got
+
+        def after(got):
+            if from_cut and got:
+                self.jobs.clipboard.forget_cut(uris)
+        self._archive_job(tab, _("Adding to the archive"), archive, work, after=after)
+
+    def _archive_job(self, tab, title, archive, change, gone=(), after=None):
+        """Run change(cancellable) on the archive as an operation; it gives the paths inside of what it made. Asks
+        for the password when it is needed, and says why when the archive can't be changed."""
+        trouble = []
+
+        def work(ops, job):
+            try:
+                return [arc.make_uri(archive, i) for i in change(job.cancellable) or []]
+            except arc.NeedPassword as e:
+                trouble.append(("password", isinstance(e, arc.WrongPassword)))
+            except (arc.ReadOnly, arc.Unreadable, ValueError, OSError) as e:
+                trouble.append(("error", str(e) or _("The archive could not be changed")))
+            return []
+
+        def done(result):
+            if trouble and trouble[0][0] == "password":
+                self.ask_password(archive, trouble[0][1],
+                                  lambda: self._archive_job(tab, title, archive, change, gone, after))
+                return
+            if trouble:
+                tab.say(trouble[0][1])
+            if after is not None:
+                after(result)
+        self._run(title, work, tab, select=True, gone=gone, after=done)
+
+    def _archive_delete(self, tab, chosen):
+        """Delete the chosen members from the archive, for good, once agreed."""
+        archive = arc.split_uri(tab.uri)[0]
+        names = [label(e.name) for e in chosen]
+        d = Gtk.Dialog(title=_("Delete"), transient_for=self, modal=True)
+        d.get_style_context().add_class("files-dialog")
+        box = d.get_content_area()
+        box.set_spacing(8)
+        box.set_border_width(16)
+        text = (_("Delete “%s” from the archive? It can't be undone.") % names[0] if len(names) == 1 else
+                _("Delete these %d items from the archive? It can't be undone.") % len(names))
+        box.pack_start(Gtk.Label(label=text, xalign=0, wrap=True, max_width_chars=50), False, False, 0)
+        d.add_button(_("_Cancel"), Gtk.ResponseType.CANCEL)
+        ok = d.add_button(_("_Delete"), Gtk.ResponseType.OK)
+        ok.get_style_context().add_class("destructive-action")
+        d.set_default_response(Gtk.ResponseType.OK)
+        inners = [arc.split_uri(e.uri)[1] for e in chosen]
+        uris = [e.uri for e in chosen]
+
+        def answered(dialog, response):
+            dialog.destroy()
+            if response == Gtk.ResponseType.OK:
+                self._archive_job(tab, _("Deleting"), archive, lambda c: arc.delete(archive, inners, c) or [],
+                                  gone=uris)
+        d.connect("response", answered)
+        box.show_all()
+        d.present()
 
     def dropped(self, tab, uris, folder, plan):
         """Files dropped on tab, into folder: plan is what lumen_files_view.drop_plan says to do."""
@@ -1495,6 +1575,20 @@ class Window(Gtk.ApplicationWindow):
         tab = self.tab
         chosen = tab.view.selection() if tab is not None else []
         if not chosen or in_trash(tab.uri) or any(in_trash(e.uri) for e in chosen):
+            return
+        if arc.split_uri(tab.uri) is not None:
+            e = chosen[0]
+            archive, inner = arc.split_uri(e.uri)
+            existing = {x.name for x in tab.entries.values()}
+            shown = label(e.name)
+
+            def done(text):
+                if text != shown:
+                    self._archive_job(tab, _("Renaming"), archive, lambda c: [arc.rename(archive, inner, text, c)],
+                                      gone=[e.uri])
+            name_dialog(self, _("Rename"), _("_Rename"), shown,
+                        lambda t: None if t == shown else name_problems([e.name], [t], existing)[0], done,
+                        select_stem=not e.is_dir)
             return
         existing = self._names_beside(tab, chosen)
         folders = [self._parent_uri(e.uri) for e in chosen]
@@ -1531,6 +1625,10 @@ class Window(Gtk.ApplicationWindow):
         folder = tab.uri
 
         def done(text):
+            if arc.split_uri(folder) is not None:
+                archive, inner = arc.split_uri(folder)
+                self._archive_job(tab, _("Making a folder"), archive, lambda c: [arc.mkdir(archive, inner, text, c)])
+                return
             self._run(_("Making a folder"), lambda ops, job: [ops.mkdir(folder, text, job.cancellable)], tab,
                       select=True)
         name_dialog(self, _("New folder"), _("C_reate"), name, lambda t: name_problems([""], [t], existing)[0], done,
@@ -1759,6 +1857,10 @@ class Window(Gtk.ApplicationWindow):
             tab.folder.forget(uris)
             return
         chosen = tab.view.selection()
+        if arc.split_uri(tab.uri) is not None:
+            if self.a_delete.get_enabled():
+                self._archive_delete(tab, chosen)
+            return
         if self._trash_top(tab, chosen):
             self._delete_from_trash(tab, uris)
         elif not in_trash(tab.uri) and not any(in_trash(u) for u in uris):
@@ -1802,6 +1904,9 @@ class Window(Gtk.ApplicationWindow):
     def _delete(self):
         tab, uris = self.tab, self._selected()
         if not uris or tab.recent:
+            return
+        if arc.split_uri(tab.uri) is not None:
+            self._archive_delete(tab, tab.view.selection())
             return
         if self._trash_top(tab, tab.view.selection()):
             self._delete_from_trash(tab, uris)

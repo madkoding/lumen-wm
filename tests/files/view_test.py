@@ -56,6 +56,21 @@ class Drop(unittest.TestCase):
         self.assertFalse(in_trash(_uri("/media/usb/.Trash-%d0/files" % uid)))
         self.assertFalse(in_trash(_uri("/media/usb/.Trash/x%d" % uid)))
 
+    def test_archives_are_added_to_and_taken_out_of(self):
+        import lumen_files_archive as arc
+        z = arc.make_uri(_uri(os.path.join(self.a, "t.zip")), "")
+        inside = [arc.make_uri(_uri(os.path.join(self.a, "t.zip")), "x")]
+        other = arc.make_uri(_uri(os.path.join(self.a, "o.zip")), "d")
+        files = [_uri(os.path.join(self.a, "x"))]
+        for how in ("default", "move", "copy"):
+            self.assertEqual(drop_plan(files, z, how, True), "copy", how)       # added; the files stay
+            self.assertEqual(drop_plan(inside, _uri(self.b), how, True), "copy", how)   # taken out; it stays
+            self.assertEqual(drop_plan(inside, arc.make_uri(_uri(os.path.join(self.a, "t.zip")), "d"), how, True),
+                             "move", how)       # within one archive
+            self.assertEqual(drop_plan(inside, other, how, True), "copy", how)
+        self.assertIsNone(drop_plan(files, z, "link", True))
+        self.assertIsNone(drop_plan(inside, _uri(self.b), "link", True))
+
     def test_same_drive_moves_unless_it_cannot(self):
         srcs = [_uri(os.path.join(self.a, n)) for n in ("x", "y")]
         self.assertEqual(drop_plan(srcs, _uri(self.b), "default", True), "move")

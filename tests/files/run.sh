@@ -1310,6 +1310,57 @@ drag "$(inside "file://$A/t.zip" a)" $(side "file://$HOME")
 until_ eval '[ "$(cat "$HOME/a/b.txt" 2>/dev/null)" = inner ]'; ok $? "a folder dragged out of an archive is taken out with what is in it"
 [ -n "$(7z l -ba "$A/t.zip" a/b.txt)" ]; ok $? "and stays in the archive"
 rm -rf "$HOME/a"
+# changing an archive: paste into it, Delete, F2, New Folder, a drop on its icon; a .gz can only be read
+echo added >"$A/dst/added.txt"; echo onicon >"$A/dst/onicon.txt"; echo cut >"$A/dst/cut.txt"
+printf one | gzip >"$A/one.txt.gz"
+in_zip() { [ -n "$(7z l -ba "$A/t.zip" "$1" 2>/dev/null)" ]; }
+do_ location "[<'file://$A/dst'>]"; until_ at "$A/dst"
+until_ eval '[ -n "$(centre "file://$A/dst/added.txt")" ]'
+xdotool mousemove --window "$W" $(centre "file://$A/dst/added.txt") click 1; sleep 0.3; key ctrl+c
+do_ location "[<'$(inside "file://$A/t.zip" a)'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" a/b.txt)")" ]'
+key ctrl+v
+until_ in_zip a/added.txt; ok $? "pasting into an archive's folder adds there"
+[ -e "$A/dst/added.txt" ]; ok $? "and a copy leaves the file where it was"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" a/added.txt)")" ]'; ok $? "and the tab shows it"
+xdotool mousemove --window "$W" $(centre "$(inside "file://$A/t.zip" a/added.txt)") click 1; sleep 0.3
+key F2; sleep 0.5; key ctrl+a; xdotool type --delay 40 renamed.txt; key Return
+until_ in_zip a/renamed.txt; ok $? "F2 renames inside an archive"
+! in_zip a/added.txt; ok $? "and the old name is gone"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" a/renamed.txt)")" ]'
+xdotool mousemove --window "$W" $(centre "$(inside "file://$A/t.zip" a/renamed.txt)") click 1; sleep 0.3
+key Delete
+until_ dialog '^Eliminar$'; ok $? "Delete inside an archive asks first"
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Eliminar$' | head -1)"; key Return
+until_ eval '! in_zip a/renamed.txt'; ok $? "and then deletes it from the archive"
+do_ new-folder; sleep 0.5; key ctrl+a; xdotool type --delay 40 hecha; key Return
+until_ in_zip a/hecha; ok $? "New Folder makes one inside an archive"
+# a file cut outside and pasted inside moves in
+do_ location "[<'file://$A/dst'>]"; until_ at "$A/dst"
+until_ eval '[ -n "$(centre "file://$A/dst/cut.txt")" ]'
+xdotool mousemove --window "$W" $(centre "file://$A/dst/cut.txt") click 1; sleep 0.3; key ctrl+x
+do_ location "[<'$TZ_TOP'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" a)")" ]'
+key ctrl+v
+until_ in_zip cut.txt; ok $? "a file cut outside and pasted into an archive goes in"
+until_ eval '[ ! -e "$A/dst/cut.txt" ]'; ok $? "and leaves where it was"
+# dropped on an archive's icon: added to its top
+do_ location "[<'file://$A'>]"; until_ at "$A"
+cp "$A/dst/onicon.txt" "$A/onicon.txt"
+until_ eval '[ -n "$(centre "file://$A/onicon.txt")" ] && [ -n "$(centre "file://$A/t.zip")" ]'
+drag "file://$A/onicon.txt" $(centre "file://$A/t.zip")
+until_ in_zip onicon.txt; ok $? "a file dropped on an archive's icon is added to it"
+[ -e "$A/onicon.txt" ]; ok $? "and stays where it was"
+# what can only be read
+SUM=$(md5sum <"$A/one.txt.gz")
+do_ location "[<'$(inside "file://$A/one.txt.gz" "")'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/one.txt.gz" one.txt)")" ]'
+! enabled paste && ! enabled new-folder; ok $? "an archive that can only be read offers no changes"
+do_ location "[<'file://$A'>]"; until_ at "$A"
+until_ eval '[ -n "$(centre "file://$A/onicon.txt")" ] && [ -n "$(centre "file://$A/one.txt.gz")" ]'
+drag "file://$A/onicon.txt" $(centre "file://$A/one.txt.gz")
+sleep 1
+[ "$(md5sum <"$A/one.txt.gz")" = "$SUM" ]; ok $? "and a drop on it changes nothing"
 quit_app
 ON=
 fi

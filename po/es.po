@@ -3384,8 +3384,25 @@ msgstr "Los archivos aún no pueden pasar de un comprimido a otro: extráelos pr
 msgid "Files are taken out of an archive only to a folder on this computer"
 msgstr "Los archivos de un comprimido solo se extraen a una carpeta de este equipo"
 
-msgid "Files can't be put into an archive yet"
-msgstr "Aún no se pueden poner archivos en un comprimido"
-
 msgid "It is too big, or can't be read, to hand over: extract it first"
 msgstr "Es demasiado grande, o no se puede leer, para entregarlo: extráelo primero"
+
+msgid "Only files on this computer can be put into an archive"
+msgstr "Solo los archivos de este equipo se pueden poner en un comprimido"
+
+msgid "Adding to the archive"
+msgstr "Añadiendo al archivo comprimido"
+
+msgid "The archive could not be changed"
+msgstr "No se pudo cambiar el archivo comprimido"
+
+msgid "Delete"
+msgstr "Eliminar"
+
+#, python-format
+msgid "Delete “%s” from the archive? It can't be undone."
+msgstr "¿Eliminar «%s» del archivo comprimido? No se puede deshacer."
+
+#, python-format
+msgid "Delete these %d items from the archive? It can't be undone."
+msgstr "¿Eliminar estos %d elementos del archivo comprimido? No se puede deshacer."

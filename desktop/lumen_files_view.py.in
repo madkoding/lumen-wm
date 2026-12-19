@@ -74,6 +74,14 @@ def drop_plan(uris, folder, how, can_move):
         if not is_trash(folder) or any(in_trash(u) for u in uris):
             return None
         return "trash"
+    into = arc.split_uri(folder)
+    if into is not None or any(arc.split_uri(u) is not None for u in uris):
+        # into an archive files are added, out of one taken out: both copies; within one archive, a move
+        if how == "link":
+            return None
+        if into is not None and all((arc.split_uri(u) or ("",))[0] == into[0] for u in uris):
+            return "move"
+        return "copy"
     if any(in_trash(u) for u in uris):
         return "copy" if how in ("default", "copy", "move") else None
     if how != "default":
@@ -601,9 +609,20 @@ class FileView(Gtk.Box):
         if b is None or b.kind != "item":
             return None
         e = self.entries[b.index]
-        if not e.is_dir or (Gtk.drag_get_source_widget(context) is self.area and e.uri in self.dragging):
+        if not (e.is_dir or self._takes_drops(e)) or (Gtk.drag_get_source_widget(context) is self.area and
+                                                      e.uri in self.dragging):
             return None
         return e
+
+    @staticmethod
+    def _takes_drops(e):
+        """An archive (not inside another) takes what is dropped on its icon."""
+        return arc.is_archive(e.content_type) and Gio.File.new_for_uri(e.uri).get_path() is not None
+
+    @classmethod
+    def _into(cls, target):
+        """The folder what is dropped on target goes into: an archive's top for an archive."""
+        return arc.make_uri(target.uri, "") if not target.is_dir and cls._takes_drops(target) else target.uri
 
     def _action(self, context):
         """What the keys held ask for: 'link' (Ctrl+Shift), 'copy' (Ctrl), 'move' (Shift), else 'default'."""
@@ -626,7 +645,7 @@ class FileView(Gtk.Box):
         if uris is None:
             return None
         target = self._drop_target(x, y, context)
-        folder = target.uri if target is not None else self.folder_uri
+        folder = self._into(target) if target is not None else self.folder_uri
         if not uris or not folder:
             return target, None
         if self._dragged[0] is not context:
@@ -697,7 +716,7 @@ class FileView(Gtk.Box):
         self._drop = None
         self.area.queue_draw()
         target, plan = got if got is not None else (None, None)
-        folder = target.uri if target is not None else self.folder_uri
+        folder = self._into(target) if target is not None else self.folder_uri
         Gtk.drag_finish(context, bool(uris and plan), False, time_)
         self._dragged = (None, None, {})
         if uris and plan:
