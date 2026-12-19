@@ -5,7 +5,7 @@ Each folder opens in a window of its own; a file opens its folder with it select
 is comes to the front, or one opens on the home folder, a new one with --new-window. --set-default makes it this user's file manager, for folders and for "show in folder"
 (org.freedesktop.FileManager1), and --unset-default puts back the one there was. --service is how D-Bus starts it.
 Needs Python's GObject introspection and GTK 3."""
-import gettext, locale, os, sys
+import gettext, locale, os, sys, threading
 
 sys.path.insert(0, "@pkgdatadir@")
 if __name__ == "__main__" and sys.argv[1:] in (["--set-default"], ["--unset-default"]):
@@ -25,7 +25,7 @@ from lumen_theme import theme
 from lumen_files_dbus import Default, FileManager1, folders_to_show, items_to_show
 from lumen_files_dialogs import Jobs, Properties
 from lumen_files_model import Prefs
-from lumen_files_window import CSS, Window
+from lumen_files_window import CSS, OPENED, Window
 
 _ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
 
@@ -56,6 +56,8 @@ class Files(Gtk.Application):
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, 900)
         self.prefs = Prefs()
         self.jobs = Jobs(self)
+        # copies taken out of archives to be opened, a day old: gone
+        threading.Thread(target=arc.clean_cache, daemon=True).start()
         for name, callback in (("new-window", lambda *_: self.window().open(self.home())),
                                ("quit", lambda *_: self._quit())):
             a = Gio.SimpleAction.new(name, None)
@@ -70,7 +72,11 @@ class Files(Gtk.Application):
 
     def _quit(self):
         """Ctrl+Q: the windows close; operations running finish first, and then the program ends, files on the
-        clipboard or not."""
+        clipboard or not. Changes to files opened from archives are asked about first."""
+        windows = [w for w in self.get_windows() if isinstance(w, Window)]
+        OPENED.settle(windows[0] if windows else None, self._quit_now)
+
+    def _quit_now(self):
         self.jobs.let_go_of_clipboard()
         if self.jobs.running:
             for w in list(self.get_windows()):

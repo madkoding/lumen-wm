@@ -3406,3 +3406,29 @@ msgstr "¿Eliminar «%s» del archivo comprimido? No se puede deshacer."
 #, python-format
 msgid "Delete these %d items from the archive? It can't be undone."
 msgstr "¿Eliminar estos %d elementos del archivo comprimido? No se puede deshacer."
+
+msgid "Unsaved changes"
+msgstr "Cambios sin guardar"
+
+#, python-format
+msgid "Update “%(archive)s” with the changes to “%(file)s”?"
+msgstr "¿Actualizar «%(archive)s» con los cambios de «%(file)s»?"
+
+msgid "_Discard"
+msgstr "_Descartar"
+
+msgid "_Update"
+msgstr "_Actualizar"
+
+#, python-format
+msgid "“%(file)s” changed: put it back in “%(archive)s”?"
+msgstr "«%(file)s» cambió: ¿guardarlo de vuelta en «%(archive)s»?"
+
+msgid "Ignore"
+msgstr "Ignorar"
+
+msgid "Update in the Archive"
+msgstr "Actualizar en el comprimido"
+
+msgid "it is too big, or can't be read: extract it first"
+msgstr "es demasiado grande, o no se puede leer: extráelo primero"

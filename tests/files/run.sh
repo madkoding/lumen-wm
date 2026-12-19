@@ -44,7 +44,7 @@ stop_mpvs() {
     done
 }
 BUS2_PID= PID2=
-trap 'stop_mpvs; kill $(jobs -p) $PID2 $BUS2_PID 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
+trap '[ -n "$KEEP_LOG" ] && cp "$WORK/log" "$KEEP_LOG"; stop_mpvs; kill $(jobs -p) $PID2 $BUS2_PID 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
 # a stand-in mpv first in PATH: it writes its pid and arguments, one a line,
 # to $WORK/mpv/<pid>, and waits to be killed; once $WORK/real-mpv exists it
 # writes them to $WORK/real/<pid> and runs the real mpv, silent and drawing
@@ -1361,6 +1361,38 @@ until_ eval '[ -n "$(centre "file://$A/onicon.txt")" ] && [ -n "$(centre "file:/
 drag "file://$A/onicon.txt" $(centre "file://$A/one.txt.gz")
 sleep 1
 [ "$(md5sum <"$A/one.txt.gz")" = "$SUM" ]; ok $? "and a drop on it changes nothing"
+# opening what is in an archive, and the changes made to it put back
+grep -q -x 'text/plain=lumen-test-open.desktop' "$MIMEAPPS" ||
+    printf '[Default Applications]\ntext/plain=lumen-test-open.desktop\n' >>"$MIMEAPPS"
+mkdir -p "$A/src2/a" && echo first >"$A/src2/a/n.txt" && (cd "$A/src2" && 7z a -bd -y ../inner.zip a/n.txt >/dev/null)
+(cd "$A/src2" && 7z a -bd -y ../t.zip a/n.txt >/dev/null && cp ../inner.zip . && 7z a -bd -y ../t.zip inner.zip >/dev/null)
+member() { 7z x -so "$A/t.zip" "$1" 2>/dev/null; }
+rm -f "$WORK/opened"
+do_ location "[<'$(inside "file://$A/t.zip" a)'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" a/n.txt)")" ]'
+dclick $(centre "$(inside "file://$A/t.zip" a/n.txt)")
+until_ eval 'grep -q "^$XDG_CACHE_HOME/lumen-files/archives/.*/a/n.txt$" "$WORK/opened"'
+ok $? "a file in an archive opens with its application, as a file taken out"
+COPY=$(cat "$WORK/opened" 2>/dev/null)
+sleep 0.5; echo second >"$COPY"
+until_ eval '[ -n "$(state archive-changed | tr -d "\047")" ]'; ok $? "changing it offers to put it back"
+do_ update-archive
+until_ eval '[ "$(member a/n.txt)" = second ]'; ok $? "and Update puts it in the archive"
+until_ eval '[ -z "$(state archive-changed | tr -d "\047")" ]'; ok $? "and the offer goes"
+# a member that is an archive is gone into
+do_ location "[<'$TZ_TOP'>]"
+until_ eval '[ -n "$(centre "$(inside "file://$A/t.zip" inner.zip)")" ]'
+dclick $(centre "$(inside "file://$A/t.zip" inner.zip)")
+until_ eval '[ "$(state location)" = "'"'$(inside "$(inside "file://$A/t.zip" inner.zip)" "")'"'" ]'
+ok $? "an archive in an archive is gone into, not opened"
+# quitting with a change not put back asks first
+sleep 0.5; echo third >"$COPY"
+until_ eval '[ -n "$(state archive-changed | tr -d "\047")" ]'
+gdbus call --session --dest org.lumen.Files --object-path /org/lumen/Files \
+    --method org.gtk.Actions.Activate quit '[]' {} >/dev/null 2>&1
+until_ dialog '^Cambios sin guardar$'; ok $? "quitting with a change not put back asks"
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Cambios sin guardar$' | head -1)"; key Return
+until_ eval '[ "$(member a/n.txt)" = third ]'; ok $? "and Update puts it back before it ends"
 quit_app
 ON=
 fi

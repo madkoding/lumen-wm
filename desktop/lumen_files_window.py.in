@@ -767,6 +767,9 @@ class Tab(Gtk.Box):
                                                    Gio.File.new_for_uri(entry.uri).get_path() is not None):
             self.navigate(arc.make_uri(entry.uri, ""))
             return
+        if arc.split_uri(entry.uri) is not None:
+            self.window.open_member(self, entry.uri)
+            return
         path = Gio.File.new_for_uri(entry.uri).get_path()
         how = apps.launchable(path) if path and apps.is_apps(self.uri) else None
         if how:
@@ -791,6 +794,110 @@ class Tab(Gtk.Box):
             Gio.AppInfo.launch_default_for_uri_finish(result)
         except GLib.Error as e:
             self.say(_("“%(name)s” could not be opened: %(error)s") % {"name": label(entry.name), "error": e.message})
+
+
+class Opened:
+    """The files opened from archives that can be changed: watched, and what changed in them offered back."""
+
+    def __init__(self):
+        self.files = {}     # cache path -> [archive URI, path inside, mtime when taken out, monitor, window]
+        self.pending = []   # paths changed since, not yet put back or let go
+        self._timers = {}
+
+    @staticmethod
+    def _mtime(path):
+        try:
+            return os.stat(path).st_mtime_ns
+        except OSError:
+            return None
+
+    def watch(self, path, archive, inner, window):
+        if path in self.files:
+            self.files[path][4] = window
+            return
+        m = Gio.File.new_for_path(path).monitor_file(Gio.FileMonitorFlags.NONE, None)
+        m.connect("changed", lambda *_a: self._soon(path))
+        self.files[path] = [archive, inner, self._mtime(path), m, window]
+
+    def _soon(self, path):
+        if path not in self._timers:
+            self._timers[path] = GLib.timeout_add(300, self._check, path)
+
+    def _check(self, path):
+        self._timers.pop(path, None)
+        got = self.files.get(path)
+        now = self._mtime(path)
+        if got is not None and now is not None and now != got[2] and path not in self.pending:
+            self.pending.append(path)
+            self._tell(got[4])
+        return False
+
+    def _tell(self, window):
+        app = window.get_application() if window is not None else None
+        for w in (app.get_windows() if app is not None else [window]):
+            if isinstance(w, Window):
+                w.archive_changed()
+
+    def done(self, path, window=None):
+        """The changes to path were put back, or let go: offered again only once it changes again."""
+        got = self.files.get(path)
+        if got is not None:
+            got[2] = self._mtime(path)
+        if path in self.pending:
+            self.pending.remove(path)
+        self._tell(window or (got[4] if got else None))
+
+    def describe(self, path):
+        archive, inner = self.files[path][:2]
+        return label(arc.name_of(arc.make_uri(archive, ""))), label(os.path.basename(inner))
+
+    def put_back(self, path, then):
+        """Update the archive with the file at path, off the main loop; then(error or None)."""
+        archive, inner = self.files[path][:2]
+
+        def work():
+            try:
+                arc.update(archive, inner, path)
+                error = None
+            except (arc.NeedPassword, arc.ReadOnly, arc.Unreadable, ValueError, OSError) as e:
+                error = str(e) or _("The archive could not be changed")
+            GLib.idle_add(lambda: then(error) and False)
+        threading.Thread(target=work, daemon=True).start()
+
+    def settle(self, parent, then):
+        """Before the program ends: for each change not put back, ask whether to; then()."""
+        if not self.pending:
+            then()
+            return
+        path = self.pending[0]
+        name, file = self.describe(path)
+        d = Gtk.Dialog(title=_("Unsaved changes"), transient_for=parent, modal=True)
+        d.get_style_context().add_class("files-dialog")
+        box = d.get_content_area()
+        box.set_spacing(8)
+        box.set_border_width(16)
+        box.pack_start(Gtk.Label(label=_("Update “%(archive)s” with the changes to “%(file)s”?") %
+                                 {"archive": name, "file": file}, xalign=0, wrap=True, max_width_chars=50),
+                       False, False, 0)
+        d.add_button(_("_Discard"), Gtk.ResponseType.REJECT)
+        ok = d.add_button(_("_Update"), Gtk.ResponseType.OK)
+        ok.get_style_context().add_class("suggested-action")
+        d.set_default_response(Gtk.ResponseType.OK)
+
+        def answered(dialog, response):
+            dialog.destroy()
+            if response == Gtk.ResponseType.OK:
+                self.put_back(path, lambda error: (self.done(path), self.settle(parent, then)))
+            elif response == Gtk.ResponseType.REJECT:
+                self.done(path)
+                self.settle(parent, then)
+            # closed otherwise: the program goes on
+        d.connect("response", answered)
+        box.show_all()
+        d.present()
+
+
+OPENED = Opened()
 
 
 def _geometry_file():
@@ -845,7 +952,20 @@ class Window(Gtk.ApplicationWindow):
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         main.get_style_context().add_class("main")
         main.pack_start(self._toolbar(), False, False, 0)
+        # a file opened from an archive changed: put it back?
+        self.update_text = Gtk.Label(xalign=0, wrap=True)
+        line = Gtk.Box(spacing=8)
+        line.get_style_context().add_class("message")
+        line.pack_start(self.update_text, True, True, 0)
+        for text, action in ((_("Ignore"), "win.ignore-change"), (_("Update in the Archive"), "win.update-archive")):
+            b = Gtk.Button(label=text, can_focus=False)
+            b.set_action_name(action)
+            line.pack_end(b, False, False, 0)
+        self.updatebar = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.NONE)
+        self.updatebar.add(line)
+        main.pack_start(self.updatebar, False, False, 0)
         main.pack_start(self.notebook, True, True, 0)
+        self.connect("delete-event", self._closing)
         self.progress = Progress(self.jobs)
         main.pack_start(self.progress, False, False, 0)
         self._jobs_id = self.jobs.connect("changed", lambda *_: self._jobs_changed())
@@ -1158,6 +1278,9 @@ class Window(Gtk.ApplicationWindow):
         self.a_group = stateful("group", "none", self._set_pref("group"))
         # what the tab says, also for scripts and tests; read only
         self.a_message = stateful("message", "", lambda *_: None)
+        self.a_archive_changed = stateful("archive-changed", "", lambda *_: None)
+        simple("update-archive", lambda *_: self._update_archive())
+        simple("ignore-change", lambda *_: self._ignore_change())
         # the sidebar's places and where they are, for scripts and tests; read only
         self.a_places = Gio.SimpleAction.new_stateful("places", None, GLib.Variant("a(sssiiiii)", []))
         self.add_action(self.a_places)
@@ -1743,8 +1866,81 @@ class Window(Gtk.ApplicationWindow):
         chosen = self.tab.view.selection() if self.tab is not None else []
         return chosen[0].content_type if chosen else None
 
+    def open_member(self, tab, uri):
+        """Open what is at uri in an archive with its application, as a copy taken out; watched, when the archive
+        can be changed, for changes to put back."""
+        archive, inner = arc.split_uri(uri)
+        got = []
+
+        def work():
+            try:
+                got.append(arc.open_copy(archive, inner))
+            except arc.NeedPassword as e:
+                got.append(e)
+            except (arc.Unreadable, ValueError, OSError) as e:
+                got.append(str(e))
+            GLib.idle_add(opened)
+
+        def opened():
+            result = got[0]
+            if isinstance(result, arc.NeedPassword):
+                self.ask_password(archive, isinstance(result, arc.WrongPassword), lambda: self.open_member(tab, uri))
+            elif not os.path.isabs(result):
+                tab.say(_("“%(name)s” could not be opened: %(error)s") % {"name": label(os.path.basename(inner)),
+                                                                          "error": result})
+            else:
+                if arc.writable_known(archive):
+                    OPENED.watch(result, archive, inner, self)
+                f = Gio.File.new_for_path(result)
+                entry = type("Opened", (), {"name": os.path.basename(inner)})
+                Gio.AppInfo.launch_default_for_uri_async(f.get_uri(), None, None, tab._launched, entry)
+            return False
+        threading.Thread(target=work, daemon=True).start()
+
+    def archive_changed(self):
+        """Show, or hide, the offer to put back a file opened from an archive and changed."""
+        if not OPENED.pending:
+            self.updatebar.set_reveal_child(False)
+            self.a_archive_changed.set_state(GLib.Variant("s", ""))
+            return
+        name, file = OPENED.describe(OPENED.pending[0])
+        text = _("“%(file)s” changed: put it back in “%(archive)s”?") % {"file": file, "archive": name}
+        self.update_text.set_text(text)
+        self.updatebar.set_reveal_child(True)
+        self.a_archive_changed.set_state(GLib.Variant("s", text))
+
+    def _update_archive(self):
+        if not OPENED.pending:
+            return
+        path = OPENED.pending[0]
+
+        def then(error):
+            OPENED.done(path, self)
+            if error and self.tab is not None:
+                self.tab.say(error)
+        OPENED.put_back(path, then)
+
+    def _ignore_change(self):
+        if OPENED.pending:
+            OPENED.done(OPENED.pending[0], self)
+
+    def _closing(self, *args):
+        """The last window: changes not put back are asked about first."""
+        others = [w for w in self.get_application().get_windows() if isinstance(w, Window) and w is not self]
+        if others or not OPENED.pending:
+            return False
+        OPENED.settle(self, self.destroy)
+        return True
+
     def _launch(self, app, uris):
         ctx = self.get_display().get_app_launch_context()
+        if any(arc.split_uri(u) is not None for u in uris):
+            try:
+                uris = arc.real_files(uris)
+            except (arc.TooBig, arc.NeedPassword, arc.Unreadable, ValueError, OSError):
+                self._launch_failed(app.get_display_name() or app.get_name() or "?",
+                                    _("it is too big, or can't be read: extract it first"))
+                return
         try:
             app.launch_uris(uris, ctx)
         except GLib.Error as e:
