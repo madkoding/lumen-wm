@@ -22,6 +22,8 @@
 
 #define CALL_TIMEOUT 2000        /* ms: a Kitty that does not answer is left */
 #define SLEEPING_FACE "( -.- )"
+/* her sleeping sprite (the same grid kitty/sprites.py makes), for when she is not running */
+#define SLEEPING_SPRITE ".....k........k...bbb\n....kok......kok....b\n....kopkkkkkkpok...b.\n....kooooooooook..b..\n...kooooooooooook.bbb\n...kooooooooooook....\n...kokkkooookkkok....\nww.koooolpplooook..ww\n.wwkoooollllooook.ww.\n....kooooooooook.....\n.....kkkkkkkkkk......"
 
 static struct {
     GDBusConnection *conn;
@@ -30,6 +32,7 @@ static struct {
     gboolean         present;
     gchar           *state;
     gchar           *face;
+    gchar           *sprite;
     gboolean         started;
     void           (*changed)(void);
 } K;
@@ -43,6 +46,7 @@ static void forget(void)
 {
     g_free(K.state); K.state = NULL;
     g_free(K.face);  K.face = NULL;
+    g_free(K.sprite); K.sprite = NULL;
 }
 
 /* Takes what a dictionary of properties says */
@@ -58,6 +62,9 @@ static void take(GVariant *props)
             if (!strcmp(key, "State")) {
                 g_free(K.state);
                 K.state = g_variant_dup_string(v, NULL);
+            } else if (!strcmp(key, "Sprite")) {
+                g_free(K.sprite);
+                K.sprite = g_variant_dup_string(v, NULL);
             } else if (!strcmp(key, "Face")) {
                 g_free(K.face);
                 K.face = g_variant_dup_string(v, NULL);
@@ -167,6 +174,11 @@ const gchar *shelf_kitty_state(void)
 const gchar *shelf_kitty_face(void)
 {
     return K.present && K.face && *K.face ? K.face : SLEEPING_FACE;
+}
+
+const gchar *shelf_kitty_sprite(void)
+{
+    return K.present && K.sprite && *K.sprite ? K.sprite : SLEEPING_SPRITE;
 }
 
 void shelf_kitty_toggle(gint x, gint y, gint w, gint h)

@@ -43,6 +43,11 @@ const gchar *shelf_kitty_state(void);
   not. Never NULL. */
 const gchar *shelf_kitty_face(void);
 
+/*! Her 8-bit sprite: rows of characters separated by newlines, each character
+  a colour ('.' is none; see kitty/sprites.py). The sleeping one when not
+  running. Never NULL. */
+const gchar *shelf_kitty_sprite(void);
+
 /*! Opens or closes Kitty's bubble next to the rectangle (the island, on the
   screen). The bus starts Kitty if it is not running. */
 void shelf_kitty_toggle(gint x, gint y, gint w, gint h);

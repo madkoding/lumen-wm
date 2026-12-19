@@ -93,6 +93,9 @@
 #define DAY_W       50   /* a day of the forecast: its glyph and temperature */
 #define DAY_GLYPH   18
 #define WPAD        16
+#define KITTY_COLS 21        /* the grid kitty/sprites.py draws */
+#define KITTY_ROWS 11
+#define KITTY_PX   3
 #define MENU_GAP    10    /* between a menu and the island it opens from */
 #define HIT_KITTY   (-80)
 #define HIT_NET     (-90)
@@ -1164,10 +1167,8 @@ static void layout_islands(void)
         g_free(sky);
     }
     if (config_shelf_kitty) {
-        /* wide enough for the longest face Kitty makes: it changes while it
-           runs, and the island must not jump with it */
-        S.kitty_w = 2 * WPAD + text_width(cr, "( -.- ) ...", 15,
-                                          PANGO_WEIGHT_SEMIBOLD);
+        /* her sprite has one size for every face, so the island never jumps */
+        S.kitty_w = 2 * WPAD + KITTY_COLS * KITTY_PX;
     }
     cairo_destroy(cr);
     cairo_surface_destroy(sc);
@@ -1930,6 +1931,41 @@ static void paint_weather(cairo_t *cr, const Material *m, gint y)
     g_free(sky);
 }
 
+static gboolean kitty_colour(gchar c, gdouble *r, gdouble *g, gdouble *b)
+{
+    switch (c) {
+    case 'k': *r = 0.17; *g = 0.09; *b = 0.03; return TRUE;
+    case 'o': *r = 1.0;  *g = 0.604; *b = 0.18; return TRUE;
+    case 'l': *r = 1.0;  *g = 0.85; *b = 0.60; return TRUE;
+    case 'p': *r = 1.0;  *g = 0.45; *b = 0.58; return TRUE;
+    case 'w': *r = 1.0;  *g = 1.0;  *b = 1.0;  return TRUE;
+    case 'y': *r = 1.0;  *g = 0.86; *b = 0.20; return TRUE;
+    case 'b': *r = 0.55; *g = 0.80; *b = 1.0;  return TRUE;
+    }
+    return FALSE;
+}
+
+/* Her 8-bit sprite with its top left corner at (x, y): one square per pixel */
+static void paint_sprite(cairo_t *cr, const gchar *rows, gdouble x, gdouble y,
+                         gdouble alpha)
+{
+    gint col = 0, row = 0;
+    const gchar *p;
+
+    for (p = rows; *p; p++) {
+        gdouble r, g, b;
+        if (*p == '\n') { row++; col = 0; continue; }
+        if (col < KITTY_COLS && row < KITTY_ROWS &&
+            kitty_colour(*p, &r, &g, &b)) {
+            cairo_set_source_rgba(cr, r, g, b, alpha);
+            cairo_rectangle(cr, x + col * KITTY_PX, y + row * KITTY_PX,
+                            KITTY_PX, KITTY_PX);
+            cairo_fill(cr);
+        }
+        col++;
+    }
+}
+
 /* Kitty's island: her face, centred. A bar under it while she works, a dot
    beside it when something went wrong; faded while she is not running. */
 static void paint_kitty(cairo_t *cr, const Material *m, gint y)
@@ -1937,12 +1973,12 @@ static void paint_kitty(cairo_t *cr, const Material *m, gint y)
     const gchar *state = shelf_kitty_state();
     gboolean off = !shelf_kitty_present();
     gdouble cx = S.kitty_x + S.kitty_w / 2.0, cy = y + ISLAND_H / 2.0;
-    gint tw = text_width(cr, shelf_kitty_face(), 15, PANGO_WEIGHT_SEMIBOLD);
+    gint tw = KITTY_COLS * KITTY_PX;
 
-    centred_text(cr, shelf_kitty_face(), 15, PANGO_WEIGHT_SEMIBOLD, cx, cy - 2,
-                 m->ink, off ? 0.45 : 1);
+    paint_sprite(cr, shelf_kitty_sprite(), floor(cx - tw / 2.0),
+                 floor(cy - 2 - KITTY_ROWS * KITTY_PX / 2.0), off ? 0.45 : 1);
     if (!strcmp(state, "working")) {
-        rrect(cr, cx - 9, cy + 13, 18, 3, 1.5);
+        rrect(cr, cx - 9, cy + 19, 18, 3, 1.5);
         set_rgb(cr, m->accent, 1);
         cairo_fill(cr);
     } else if (!strcmp(state, "error") || !strcmp(state, "confused")) {
@@ -2417,7 +2453,7 @@ static gchar *signature(void)
         g_string_append_printf(g, "|l:%s %s %s", S.lan, S.lan_down, S.lan_up);
     if (config_shelf_kitty)
         g_string_append_printf(g, "|k:%s:%s", shelf_kitty_state(),
-                               shelf_kitty_face());
+                               shelf_kitty_sprite());
     g_string_append_printf(g, "|m:%s|w:%s|n:%s|v:%s",
                            S.media.out ? S.media.out : "",
                            S.weather.out ? S.weather.out : "",
