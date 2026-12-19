@@ -93,9 +93,9 @@
 #define DAY_W       50   /* a day of the forecast: its glyph and temperature */
 #define DAY_GLYPH   18
 #define WPAD        16
-#define KITTY_COLS 21        /* the grid kitty/sprites.py draws */
-#define KITTY_ROWS 11
-#define KITTY_PX   3
+#define KITTY_COLS 22        /* the grid kitty/sprites.py draws */
+#define KITTY_ROWS 22
+#define KITTY_PX   2
 #define MENU_GAP    10    /* between a menu and the island it opens from */
 #define HIT_KITTY   (-80)
 #define HIT_NET     (-90)
@@ -1936,6 +1936,7 @@ static gboolean kitty_colour(gchar c, gdouble *r, gdouble *g, gdouble *b)
     switch (c) {
     case 'k': *r = 0.17; *g = 0.09; *b = 0.03; return TRUE;
     case 'o': *r = 1.0;  *g = 0.604; *b = 0.18; return TRUE;
+    case 'd': *r = 0.80; *g = 0.40; *b = 0.08; return TRUE;
     case 'l': *r = 1.0;  *g = 0.85; *b = 0.60; return TRUE;
     case 'p': *r = 1.0;  *g = 0.45; *b = 0.58; return TRUE;
     case 'w': *r = 1.0;  *g = 1.0;  *b = 1.0;  return TRUE;
@@ -1976,9 +1977,9 @@ static void paint_kitty(cairo_t *cr, const Material *m, gint y)
     gint tw = KITTY_COLS * KITTY_PX;
 
     paint_sprite(cr, shelf_kitty_sprite(), floor(cx - tw / 2.0),
-                 floor(cy - 2 - KITTY_ROWS * KITTY_PX / 2.0), off ? 0.45 : 1);
+                 floor(cy - 3 - KITTY_ROWS * KITTY_PX / 2.0), off ? 0.45 : 1);
     if (!strcmp(state, "working")) {
-        rrect(cr, cx - 9, cy + 19, 18, 3, 1.5);
+        rrect(cr, cx - 9, cy + 22, 18, 3, 1.5);
         set_rgb(cr, m->accent, 1);
         cairo_fill(cr);
     } else if (!strcmp(state, "error") || !strcmp(state, "confused")) {

@@ -23,7 +23,7 @@
 #define CALL_TIMEOUT 2000        /* ms: a Kitty that does not answer is left */
 #define SLEEPING_FACE "( -.- )"
 /* her sleeping sprite (the same grid kitty/sprites.py makes), for when she is not running */
-#define SLEEPING_SPRITE ".....k........k...bbb\n....kok......kok....b\n....kopkkkkkkpok...b.\n....kooooooooook..b..\n...kooooooooooook.bbb\n...kooooooooooook....\n...kokkkooookkkok....\nww.koooolpplooook..ww\n.wwkoooollllooook.ww.\n....kooooooooook.....\n.....kkkkkkkkkk......"
+#define SLEEPING_SPRITE "......k........k...bbb\n.....kok......kok....b\n.....kopkkkkkkpok...b.\n.....kooodoodoook..b..\n....kooooooooooook.bbb\n....kooooooooooook....\n....kokkkooookkkok....\n.ww.koooolpplooook.ww.\n..wwkoooollllooookww..\n.....kooooooooook.....\n......kkkkkkkkkk......\n.....kooooooooook.....\n....koooollllooook....\n....kdooollllooodk..kk\n....koooollllooook.kok\n....kdooollllooodk.kdk\n....kooooooooooookkook\n....kooooooooooookkdok\n....kooook..kooookkook\n....kooook..kooook.kkk\n....kllllk..kllllk....\n....kkkkkk..kkkkkk...."
 
 static struct {
     GDBusConnection *conn;
