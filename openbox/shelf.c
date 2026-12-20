@@ -52,6 +52,8 @@
 #define ISLAND_H    (TILE + 2 * PAD)
 #define ISLAND_R    16
 #define ISLAND_GAP  8
+#define ISLANDS     6     /* dock, marked windows, media, weather, Kitty, status */
+#define MARKED_W    66    /* the room for the label of the marked windows */
 #define EDGE_INSET  16
 #define DIVIDER_H   24
 #define DIVIDER_W   (1 + 2 * 8)
@@ -436,6 +438,7 @@ static struct {
     gboolean         shown;
     gint             wx, wy, ww, wh;
     gint             dock_x, dock_w, status_x, status_w, island_y;
+    gint             marked_x, marked_w;
     gint             clock_w;
     gint             tray_n;     /* how many status icons are shown */
     gchar           *lan;        /* the wired interface in use, or NULL */
@@ -462,9 +465,9 @@ static struct {
                                     want attention: those move */
     guint            anim_id;
     GHashTable      *icons;      /* what icon_scaled() drew */
-    ObWindowId       backs[5];   /* behind each island, when it lets see */
+    ObWindowId       backs[ISLANDS];   /* behind each island, when it lets see */
     cairo_surface_t *islands;    /* what islands() drew, and for which sizes */
-    gint             islands_x[5], islands_w[5];
+    gint             islands_x[ISLANDS], islands_w[ISLANDS];
     const Material  *m;
     gboolean         ready;
 } S;
@@ -1037,9 +1040,11 @@ static gchar *pin_class(const ObShelfPin *p)
 
 static gboolean pin_matches(const ObShelfPin *p, const ObClient *c)
 {
-    gchar *want = pin_class(p);
+    gchar *want;
     gboolean ok;
 
+    if (c->mark) return FALSE;
+    want = pin_class(p);
     ok = (c->class && !g_ascii_strcasecmp(c->class, want) && !guest_of(c)) ||
          (c->name && !g_ascii_strcasecmp(c->name, want));
     g_free(want);
@@ -1589,12 +1594,18 @@ static void starts_sync(void)
     }
 }
 
+static gint marked_label_w(void)
+{
+    return config_shelf_marked_label && *config_shelf_marked_label ?
+        MARKED_W : 0;
+}
+
 static void layout(void)
 {
     const Rect *mon = screen_physical_area_monitor(screen_monitor_primary(FALSE));
     GList *it;
     GSList *is;
-    gint n = 0, row_w, row_x, bottom, x;
+    gint n = 0, dock_n, row_w, row_x, bottom, x;
 
     alerts_sync();
     starts_sync();
@@ -1641,7 +1652,7 @@ static void layout(void)
     for (it = client_list; it; it = g_list_next(it)) {
         Tile t = { NULL, NULL, it->data, 0, client_alert(it->data), 0, 0 };
         if ((listed(t.client) || (t.alert && !t.client->skip_taskbar)) &&
-            !pinned(t.client))
+            !t.client->mark && !pinned(t.client))
         {
             g_array_append_val(S.tiles, t);
             ++n;
@@ -1650,6 +1661,18 @@ static void layout(void)
 
     S.dock_w = 2 * PAD + TILE;
     if (n) S.dock_w += DIVIDER_W + n * TILE + (n - 1) * TILE_GAP;
+
+    /* the marked windows, from every desktop: after the dock's tiles */
+    dock_n = n;
+    for (it = client_list; it; it = g_list_next(it)) {
+        Tile t = { NULL, NULL, it->data, 0, client_alert(it->data), 0, 0 };
+        if (t.client->mark && !t.client->skip_taskbar) {
+            g_array_append_val(S.tiles, t);
+            ++n;
+        }
+    }
+    S.marked_w = n == dock_n ? 0 : 2 * PAD + marked_label_w() +
+        (n - dock_n) * (TILE + TILE_GAP) - TILE_GAP;
     layout_islands();
     battery_poll();
     net_poll();
@@ -1660,6 +1683,7 @@ static void layout(void)
         lan_w() +
         (S.show_net ? 3 : 2) * col_w();
     row_w = S.dock_w + ISLAND_GAP + S.status_w;
+    if (S.marked_w) row_w += ISLAND_GAP + S.marked_w;
     if (S.media_w) row_w += ISLAND_GAP + S.media_w;
     if (S.weather_w) row_w += ISLAND_GAP + S.weather_w;
     if (S.kitty_w) row_w += ISLAND_GAP + S.kitty_w;
@@ -1673,6 +1697,8 @@ static void layout(void)
     S.wy = bottom - S.wh;
     S.dock_x = SIDE;
     x = SIDE + S.dock_w + ISLAND_GAP;
+    S.marked_x = x;
+    if (S.marked_w) x += S.marked_w + ISLAND_GAP;
     S.media_x = x;
     if (S.media_w) x += S.media_w + ISLAND_GAP;
     S.weather_x = x;
@@ -1683,6 +1709,7 @@ static void layout(void)
 
     x = S.dock_x + PAD + TILE + DIVIDER_W;
     for (n = 0; n < (gint)S.tiles->len; ++n) {
+        if (n == dock_n) x = S.marked_x + PAD + marked_label_w();
         g_array_index(S.tiles, Tile, n).x = x;
         x += TILE + TILE_GAP;
     }
@@ -1999,10 +2026,10 @@ static void update_art(void);
    shadows are most of the work. */
 static cairo_surface_t *islands(const Material *m, gint y)
 {
-    const gint xs[5] = { S.dock_x, S.media_x, S.weather_x, S.kitty_x,
-                         S.status_x };
-    const gint ws[5] = { S.dock_w, S.media_w, S.weather_w, S.kitty_w,
-                         S.status_w };
+    const gint xs[ISLANDS] = { S.dock_x, S.marked_x, S.media_x,
+                               S.weather_x, S.kitty_x, S.status_x };
+    const gint ws[ISLANDS] = { S.dock_w, S.marked_w, S.media_w,
+                               S.weather_w, S.kitty_w, S.status_w };
     const gdouble a = S.argb ? config_shelf_opacity / 100.0 : 1.0;
     cairo_t *cr;
     gint i;
@@ -2019,14 +2046,14 @@ static cairo_surface_t *islands(const Material *m, gint y)
     cr = cairo_create(S.islands);
     cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
 
-    for (i = 0; i < 5; ++i) {
+    for (i = 0; i < ISLANDS; ++i) {
         if (!ws[i]) continue;
         shadow(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R, 22, 52, -15, m->shadow,
                m->shadow_mid_a, S.ww, S.wh);
         shadow(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R, 3, 8, 0, m->shadow,
                m->shadow_near_a, S.ww, S.wh);
     }
-    for (i = 0; i < 5; ++i) {
+    for (i = 0; i < ISLANDS; ++i) {
         if (!ws[i]) continue;
         rrect(cr, xs[i], y, ws[i], ISLAND_H, ISLAND_R);
         if (a < 1) {
@@ -2085,6 +2112,15 @@ static void draw_app(cairo_t *cr, const Tile *t, gdouble tx, gdouble ty,
         cairo_fill(cr);
     }
     draw_tile(cr, t, tx, ty, m);
+    if (t->client && t->client->mark) {
+        const guint32 c = t->client->mark;
+        const Rgb ring = { ((c >> 16) & 0xff) / 255.0,
+                           ((c >> 8) & 0xff) / 255.0, (c & 0xff) / 255.0 };
+        rrect(cr, tx + 1, ty + 1, TILE - 2, TILE - 2, TILE_RADIUS);
+        set_rgb(cr, ring, 1.0);
+        cairo_set_line_width(cr, 2);
+        cairo_stroke(cr);
+    }
     if (!t->client && !t->alert) return;
 
     cairo_new_path(cr);
@@ -2242,6 +2278,23 @@ static void paint(void)
         }
     }
 
+    /* the label of the marked windows, in the colour of the first one */
+    if (S.marked_w && marked_label_w()) {
+        for (i = 0; i < (gint)S.tiles->len; ++i) {
+            const ObClient *c = g_array_index(S.tiles, Tile, i).client;
+            if (c && c->mark) {
+                const Rgb ink = { ((c->mark >> 16) & 0xff) / 255.0,
+                                  ((c->mark >> 8) & 0xff) / 255.0,
+                                  (c->mark & 0xff) / 255.0 };
+                centred_text(cr, config_shelf_marked_label, 12,
+                             PANGO_WEIGHT_BOLD,
+                             S.marked_x + PAD + (MARKED_W - TILE_GAP) / 2.0,
+                             y + ISLAND_H / 2.0, ink, 1);
+                break;
+            }
+        }
+    }
+
     if (S.media_w) paint_media(cr, m, y);
     if (S.weather_w) paint_weather(cr, m, y);
     if (S.kitty_w) paint_kitty(cr, m, y);
@@ -2332,15 +2385,16 @@ static void paint(void)
 
 static void shape_input(void)
 {
-    Rect r[5] = {
+    Rect r[ISLANDS] = {
         { S.dock_x,    S.island_y, S.dock_w,    ISLAND_H },
+        { S.marked_x,  S.island_y, S.marked_w,  ISLAND_H },
         { S.media_x,   S.island_y, S.media_w,   ISLAND_H },
         { S.weather_x, S.island_y, S.weather_w, ISLAND_H },
         { S.kitty_x,   S.island_y, S.kitty_w,   ISLAND_H },
         { S.status_x,  S.island_y, S.status_w,  ISLAND_H }
     };
     gint n = 0, i;
-    for (i = 0; i < 5; ++i)
+    for (i = 0; i < ISLANDS; ++i)
         if (r[i].width) r[n++] = r[i];
     /* the pointer goes through between the islands */
     ob_backend->canvas_set_input(S.win, r, n);
@@ -2369,13 +2423,13 @@ static void snapshot(void)
 /* keep what the compositor blurs right under the islands */
 static void place_backs(void)
 {
-    const gint xs[5] = { S.dock_x, S.media_x, S.weather_x, S.kitty_x,
-                         S.status_x };
-    const gint ws[5] = { S.dock_w, S.media_w, S.weather_w, S.kitty_w,
-                         S.status_w };
+    const gint xs[ISLANDS] = { S.dock_x, S.marked_x, S.media_x,
+                               S.weather_x, S.kitty_x, S.status_x };
+    const gint ws[ISLANDS] = { S.dock_w, S.marked_w, S.media_w,
+                               S.weather_w, S.kitty_w, S.status_w };
     gint i;
 
-    for (i = 0; i < 5; ++i) {
+    for (i = 0; i < ISLANDS; ++i) {
         if (!S.backs[i]) continue;
         if (ws[i])
             paint_place(S.backs[i], S.wx + xs[i], S.wy + S.island_y, ws[i],
@@ -2395,10 +2449,10 @@ static void place(void)
 /* above every window */
 static void show_raised(void)
 {
-    guintptr w[6] = { S.win };
+    guintptr w[ISLANDS + 1] = { S.win };
     gint i, n = 1;
 
-    for (i = 0; i < 5; ++i)
+    for (i = 0; i < ISLANDS; ++i)
         if (S.backs[i]) w[n++] = S.backs[i];
     ob_backend->restack(OB_SURFACE_NONE, w, n);
     place_backs();
@@ -2465,7 +2519,7 @@ static gchar *signature(void)
                            S.vol.out ? S.vol.out : "");
     for (it = client_list; it; it = g_list_next(it)) {
         ObClient *c = it->data;
-        if (!listed(c)) continue;
+        if (!listed(c) && !c->mark) continue;
         g_string_append_printf(g, "|%p:%d:%d:%p", (void*)c,
                                c == focus_client, c->iconic,
                                (void*)c->icon_set);
@@ -3256,7 +3310,7 @@ void shelf_startup(gboolean reconfig)
     if (S.argb && config_shelf_opacity < 100) {
         const Rect none = { 0, 0, 0, 0 };
         gint i;
-        for (i = 0; i < 5; ++i) {
+        for (i = 0; i < ISLANDS; ++i) {
             S.backs[i] = (ObWindowId)ob_backend->canvas_new(
                 OB_CANVAS_BACKDROP, OB_SURFACE_NONE, OB_CANVAS_ALPHA);
             ob_backend->canvas_fill(S.backs[i], 0);
@@ -3302,7 +3356,7 @@ void shelf_shutdown(gboolean reconfig)
     g_slist_free_full(S.alerts, (GDestroyNotify)alert_free);
     g_slist_free_full(S.starts, start_free);
     ob_backend->canvas_free(S.win);
-    for (i = 0; i < 5; ++i)
+    for (i = 0; i < ISLANDS; ++i)
         if (S.backs[i]) ob_backend->canvas_free(S.backs[i]);
     if (S.bg) cairo_surface_destroy(S.bg);
     if (S.islands) cairo_surface_destroy(S.islands);

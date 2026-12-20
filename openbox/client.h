@@ -133,6 +133,8 @@ struct _ObClient
     gchar *original_title;
     /*! Hostname of machine running the client */
     gchar *client_machine;
+    /*! The colour an application rule marks it with (0xFFrrggbb), or 0 */
+    guint32 mark;
     /*! The command used to run the program. Pre-XSMP window identification. */
     gchar *wm_command;
     /*! The PID of the process which owns the window */

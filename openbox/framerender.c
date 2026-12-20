@@ -68,6 +68,13 @@ void framerender_frame(ObFrame *self)
              ob_rr_theme->frame_undecorated_unfocused_border_color :
              ob_rr_theme->frame_unfocused_border_color));
 
+        RrColor *mark = NULL;
+        if (self->client->mark) {
+            const guint32 c = self->client->mark;
+            px = mark = RrColorNew(ob_rr_inst, (c >> 16) & 0xff,
+                                   (c >> 8) & 0xff, c & 0xff);
+        }
+
         paint_fill(self->left, px);
         paint_fill(self->right, px);
 
@@ -97,6 +104,7 @@ void framerender_frame(ObFrame *self)
                   ob_rr_theme->title_separator_unfocused_color);
 
         paint_fill(self->titlebottom, px);
+        if (mark) RrColorFree(mark);
     }
 
     if (self->decorations & OB_FRAME_DECOR_TITLEBAR) {
