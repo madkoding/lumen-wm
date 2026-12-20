@@ -1976,10 +1976,13 @@ static void paint_kitty(cairo_t *cr, const Material *m, gint y)
     gdouble cx = S.kitty_x + S.kitty_w / 2.0, cy = y + ISLAND_H / 2.0;
     gint tw = KITTY_COLS * KITTY_PX;
 
+    gint th = KITTY_ROWS * KITTY_PX;
+
+    /* centred in the island; the working bar goes in the room left under her */
     paint_sprite(cr, shelf_kitty_sprite(), floor(cx - tw / 2.0),
-                 floor(cy - 3 - KITTY_ROWS * KITTY_PX / 2.0), off ? 0.45 : 1);
+                 floor(cy - th / 2.0), off ? 0.45 : 1);
     if (!strcmp(state, "working")) {
-        rrect(cr, cx - 9, cy + 22, 18, 3, 1.5);
+        rrect(cr, cx - 9, floor(cy + th / 2.0) + 1, 18, 3, 1.5);
         set_rgb(cr, m->accent, 1);
         cairo_fill(cr);
     } else if (!strcmp(state, "error") || !strcmp(state, "confused")) {
