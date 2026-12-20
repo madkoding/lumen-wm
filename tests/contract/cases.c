@@ -579,6 +579,28 @@ static void client_move_follows_pointer(void)
     ct_window_destroy(w);
 }
 
+/* A quick click on a client-side title bar whose move request arrives after
+   the button is already up: nothing is being dragged, so the window does not
+   follow the pointer and the next click reaches the window it is on. */
+static void late_client_move_leaves_the_next_click(void)
+{
+    CT_REQUIRE(CT_CAP_INPUT);
+    const ct_rect left = { 100, 100, 300, 200 }, right = { 500, 100, 300, 200 };
+    ct_win *a = mapped(CT_WIN_NORMAL, "late move", left);
+    ct_win *b = mapped(CT_WIN_NORMAL, "next click", right);
+    ct_settle();
+
+    ct_input_client_late_move(a);
+    ct_settle();
+    ct_rect before = ct_window_frame(a);
+    ct_input_click(b, 20, 20);
+    CT_EVENTUALLY(ct_window_clicked(b));
+    CT_EVENTUALLY(ct_window_focused(b));
+    CT_CHECK(ct_window_frame(a).x == before.x && ct_window_frame(a).y == before.y);
+    ct_window_destroy(b);
+    ct_window_destroy(a);
+}
+
 /* A client with its own borders starts a resize from a corner, and the drag
    resizes the window. */
 static void client_resize_follows_pointer(void)
@@ -827,6 +849,8 @@ const ct_case ct_cases[] = {
     { "wheel_switch_waits", wheel_switch_waits },
     { "alt_drag_moves", alt_drag_moves },
     { "client_move_follows_pointer", client_move_follows_pointer },
+    { "late_client_move_leaves_the_next_click",
+      late_client_move_leaves_the_next_click },
     { "client_resize_follows_pointer", client_resize_follows_pointer },
     { "synced_resize_follows_pointer", synced_resize_follows_pointer },
     { "keyboard_move_steps", keyboard_move_steps },

@@ -1134,6 +1134,19 @@ void ct_input_client_drag(ct_win *w, ct_edge edge, int dx, int dy)
     button(1, false);
 }
 
+void ct_input_client_late_move(ct_win *w)
+{
+    ct_rect c = ct_window_client(w);
+
+    if (!vptr || !w->toplevel) return;
+    move_to(c.x + c.w / 2, c.y + c.h / 2);
+    button(1, true);
+    button(1, false);
+    /* the press's request, arriving after the release */
+    xdg_toplevel_move(w->toplevel, seat, press_serial);
+    input_sync();
+}
+
 void ct_input_point(ct_win *w)
 {
     ct_rect c = w ? ct_window_client(w) : ct_screen();

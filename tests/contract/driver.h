@@ -147,6 +147,10 @@ typedef enum {
    window manager to move or resize it from there (a client-side title bar
    or border), and the user drags by dx, dy and lets go. */
 void ct_input_client_drag(ct_win *w, ct_edge edge, int dx, int dy);
+/* A quick click in the middle of the window: the client asks the window
+   manager to move it only after the button is already up (a client-side
+   title bar that answers late). */
+void ct_input_client_late_move(ct_win *w);
 /* The client asks for a move with the keyboard (_NET_WM_MOVERESIZE
    MOVE_KEYBOARD); type with ct_input_keys() to move it. */
 void ct_request_keyboard_move(ct_win *w);

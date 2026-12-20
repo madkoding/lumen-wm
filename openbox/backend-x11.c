@@ -1499,6 +1499,22 @@ static gboolean more_client_message_event(Window window, Atom msgtype)
     return xqueue_exists_local(xqueue_match_window_message, &wm);
 }
 
+
+/* Whether the pointer holds this button down (1 to 5), or any when 0. */
+static gboolean button_held(glong button)
+{
+    Window w;
+    gint i;
+    guint mask;
+
+    if (!XQueryPointer(obt_display, root(), &w, &w, &i, &i, &i, &i, &mask))
+        return FALSE;
+    if (button >= 1 && button <= 5)
+        return (mask & (Button1Mask << (button - 1))) != 0;
+    return (mask & (Button1Mask | Button2Mask | Button3Mask | Button4Mask |
+                    Button5Mask)) != 0;
+}
+
 gboolean x11_client_message(const XClientMessageEvent *e)
 {
     const ObSurfaceId s = (ObSurfaceId)e->window;
@@ -1578,9 +1594,16 @@ gboolean x11_client_message(const XClientMessageEvent *e)
         ob_debug("net_wm_moveresize for 0x%lx direction %ld",
                  e->window, dir);
         /* ObMoveResize has _NET_WM_MOVERESIZE's order */
-        if (dir >= OB_MOVERESIZE_SIZE_TOPLEFT && dir <= OB_MOVERESIZE_CANCEL)
+        if (dir >= OB_MOVERESIZE_SIZE_TOPLEFT && dir <= OB_MOVERESIZE_CANCEL &&
+            (dir > OB_MOVERESIZE_MOVE || button_held(e->data.l[3])))
             x11_events->request_move_resize(s, (ObMoveResize)dir, e->data.l[0],
                                         e->data.l[1], e->data.l[3]);
+        else if (dir <= OB_MOVERESIZE_MOVE)
+            /* a quick click on a client-drawn title bar: the client asks
+               once the button is already up. Grabbing then would wait for a
+               release that has been and gone, and swallow the next click. */
+            ob_debug("net_wm_moveresize for 0x%lx ignored: button %ld is up",
+                     e->window, e->data.l[3]);
     } else
         return FALSE;
     return TRUE;

@@ -943,6 +943,23 @@ void ct_input_client_drag(ct_win *w, ct_edge edge, int dx, int dy)
     fake_sync();
 }
 
+void ct_input_client_late_move(ct_win *w)
+{
+    ct_rect c = ct_window_client(w);
+    int x = c.x + c.w / 2, y = c.y + c.h / 2;
+
+    XTestFakeMotionEvent(dpy, -1, x, y, 0);
+    fake_sync();
+    XTestFakeButtonEvent(dpy, 1, True, 0);
+    fake_sync();
+    XUngrabPointer(dpy, CurrentTime);
+    XTestFakeButtonEvent(dpy, 1, False, 0);
+    fake_sync();
+    /* the press's request, arriving after the release */
+    send_root(w->id, NET_WM_MOVERESIZE, x, y, 8, 1);
+    fake_sync();
+}
+
 void ct_input_point(ct_win *w)
 {
     int scr = DefaultScreen(dpy);
@@ -1012,6 +1029,7 @@ void ct_input_client_drag(ct_win *w, ct_edge edge, int dx, int dy)
 {
     (void)w; (void)edge; (void)dx; (void)dy;
 }
+void ct_input_client_late_move(ct_win *w) { (void)w; }
 void ct_input_drag(ct_win *w, const char *mods, int dx, int dy)
 {
     (void)w; (void)mods; (void)dx; (void)dy;
