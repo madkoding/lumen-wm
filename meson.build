@@ -132,6 +132,9 @@ endif
 # the contract tests type and click with XTest; without it they skip the
 # input cases
 xtst = dependency('xtst', required: false)
+# XInput 2: which pointer an input came from (a second one must not move the
+# user's focus)
+xi = dependency('xi')
 
 ## defines (the same ones configure passed) ##
 
@@ -316,6 +319,7 @@ executable('lumen-wm',
   'openbox/backend-events.c',
   'openbox/backend-x11.c',
   'openbox/backend-x11-canvas.c',
+  'openbox/backend-x11-devices.c',
   'openbox/backend-x11-event.c',
   'openbox/backend-x11-surface.c',
   'openbox/client.c',
@@ -374,7 +378,7 @@ executable('lumen-wm',
   ] : [],
   c_args: paths + ['-DG_LOG_DOMAIN="Openbox"'] +
     (use_wayland ? ['-DWLR_USE_UNSTABLE'] : []),
-  dependencies: [obrender, obt, cairo_xlib, x11, xext, xrandr, xinerama,
+  dependencies: [obrender, obt, cairo_xlib, x11, xext, xi, xrandr, xinerama,
                  glib, gio, xml, xkbcommon, libm, libsn, xcursor, sm, ice] +
     (use_wayland ? [wlroots, wayland_server, pixman, libdrm, xwayland_deps] : []),
   export_dynamic: true,
@@ -445,7 +449,7 @@ contract_x11 = executable('contract-x11',
   'tests/contract/cases.c',
   'tests/contract/driver-x11.c',
   c_args: ['-std=gnu99'] + (xtst.found() ? ['-DCT_HAVE_XTEST'] : []),
-  dependencies: [xtst, xext, x11])
+  dependencies: [xtst, xi, xext, x11])
 if use_wayland and wayland_client.found() and xkbcommon.found()
   contract_wayland = executable('contract-wayland',
     'tests/contract/contract.c',

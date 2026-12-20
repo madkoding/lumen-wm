@@ -3797,7 +3797,21 @@ static void client_present(ObClient *self, gboolean here, gboolean raise,
     if (raise)
         stacking_raise(CLIENT_AS_WINDOW(self));
 
-    client_focus(self);
+    if (event_input_second())
+        /* a second pointer clicked it or opened it: its own keyboard gets
+           the window, the user's stays where it is */
+        client_focus_second(self);
+    else
+        client_focus(self);
+}
+
+void client_focus_second(ObClient *self)
+{
+    if (!client_validate(self)) return;
+    client_bring_modal_windows(self);
+    self = client_focus_target(self);
+    if (!self->can_focus) return;
+    ob_backend->surface_focus_second(self->window);
 }
 
 /* this function exists to map to the net_active_window message in the ewmh */

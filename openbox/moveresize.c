@@ -175,6 +175,11 @@ void moveresize_start(ObClient *c, gint x, gint y, guint b, ObMoveResize cnr)
     gint up = 1;
     gint left = 1;
 
+    /* a second pointer's drag: grabbing would take the user's pointer and
+       keyboard (the window manager has only those), so leave it be */
+    if (event_input_second())
+        return;
+
     if (moveresize_in_progress || !c->frame->visible ||
         !(mv ?
           (c->functions & OB_CLIENT_FUNC_MOVE) :

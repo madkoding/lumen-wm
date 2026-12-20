@@ -86,6 +86,25 @@ static inline void grow(void) {
     }
 }
 
+static ObtXQueueCookieReader cookie_reader;
+
+void xqueue_set_cookie_reader(ObtXQueueCookieReader reader)
+{
+    cookie_reader = reader;
+}
+
+/* Read a GenericEvent's data now, before the next XNextEvent drops it */
+static void read_cookie(XEvent *e)
+{
+    gpointer kept = NULL;
+
+    if (cookie_reader && XGetEventData(obt_display, &e->xcookie)) {
+        kept = cookie_reader(&e->xcookie);
+        XFreeEventData(obt_display, &e->xcookie);
+    }
+    e->xcookie.data = kept;
+}
+
 /* Grab all pending X events */
 static gboolean read_events(gboolean block)
 {
@@ -99,6 +118,8 @@ static gboolean read_events(gboolean block)
 
         if (XNextEvent(obt_display, &e) != Success)
             return FALSE;
+        if (e.type == GenericEvent)
+            read_cookie(&e);
 
         grow(); /* make sure there is room */
 

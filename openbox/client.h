@@ -625,6 +625,10 @@ gboolean client_can_focus(ObClient *self);
 /*! Attempt to focus the client window */
 gboolean client_focus(ObClient *self);
 
+/*! Give the client window the focus of the second keyboard the latest input
+  came from (event_input_second), leaving the user's focus alone */
+void client_focus_second(ObClient *self);
+
 /*! Activates the client for use, focusing, uniconifying it, etc. To be used
   when the user deliberately selects a window for use.
   @param desktop If true, and the window is on another desktop, it will still

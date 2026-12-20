@@ -52,7 +52,7 @@ fi
 # Fedora and openSUSE take pkg-config's names, as meson asks for them
 pc() { for n in "$@"; do printf " pkgconfig(%s)" "$n"; done; }
 PC_BUILD="libstartup-notification-1.0 glib-2.0 gio-2.0 libxml-2.0 pango pangocairo cairo cairo-xlib x11 xext xrandr xinerama xcursor xau
-  xkbcommon imlib2 librsvg-2.0 sm ice xtst"
+  xkbcommon imlib2 librsvg-2.0 sm ice xtst xi"
 PC_COMPOSITOR="libconfig epoxy libpcre2-8 dbus-1 libdrm pixman-1 x11-xcb xcb xcb-composite xcb-damage xcb-glx
   xcb-image xcb-present xcb-randr xcb-render xcb-renderutil xcb-shape xcb-sync xcb-util xcb-xfixes"
 PC_WAYLAND="wlroots wayland-server wayland-client wayland-protocols wayland-scanner xcb-icccm xcb-ewmh"
@@ -61,7 +61,7 @@ case $family in
 debian)
     build="build-essential meson ninja-build pkg-config gettext cmake libglib2.0-dev libxml2-dev
       libpango1.0-dev libcairo2-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev
-      libxau-dev libxkbcommon-dev libstartup-notification0-dev libimlib2-dev librsvg2-dev libsm-dev libice-dev libxtst-dev
+      libxau-dev libxkbcommon-dev libstartup-notification0-dev libimlib2-dev librsvg2-dev libsm-dev libice-dev libxtst-dev libxi-dev
       libev-dev libconfig-dev libepoxy-dev libpcre2-dev uthash-dev libdbus-1-dev libdrm-dev libpixman-1-dev
       libx11-xcb-dev libxcb1-dev libxcb-composite0-dev libxcb-damage0-dev libxcb-glx0-dev libxcb-image0-dev
       libxcb-present-dev libxcb-randr0-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-shape0-dev
@@ -100,7 +100,7 @@ suse)
     ;;
 arch)
     build="base-devel meson ninja pkgconf gettext cmake glib2 libxml2 pango cairo libx11 libxext libxrandr
-      libxinerama libxcursor libxau libxkbcommon startup-notification imlib2 librsvg libsm libice libxtst libev libconfig libepoxy
+      libxinerama libxcursor libxau libxkbcommon startup-notification imlib2 librsvg libsm libice libxtst libxi libev libconfig libepoxy
       pcre2 uthash dbus libdrm pixman libxcb xcb-util xcb-util-image xcb-util-renderutil xcb-util-wm"
     # no wlroots 0.17 in Arch's repositories: Lumen is built for X11 alone
     wayland=
