@@ -199,6 +199,6 @@ def appearance(app, page):
 
 
 PAGES = [
-    Page("appearance", _("Appearance"), "preferences-desktop-theme",
+    Page("appearance", _("Appearance"), "preferences-desktop-appearance-symbolic",
          _("theme colors font icons cursor corners shadow blur animation frame border"), appearance),
 ]

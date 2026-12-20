@@ -368,14 +368,14 @@ def advanced(app, page):
 
 
 PAGES = [
-    Page("input", _("Keyboard and mouse"), "input-keyboard",
+    Page("input", _("Keyboard and mouse"), "input-keyboard-symbolic",
          _("pointer speed touchpad layout repeat scrolling numlock"), input_devices),
-    Page("sound", _("Sound"), "audio-volume-high", _("volume speakers microphone audio mute"), sound),
-    Page("bluetooth", _("Bluetooth"), "bluetooth", _("headphones devices pair"), bluetooth),
-    Page("power", _("Power"), "preferences-system-power", _("energy sleep suspend screen off lock"), power),
-    Page("notifications", _("Notifications"), "preferences-system-notifications",
+    Page("sound", _("Sound"), "audio-volume-high-symbolic", _("volume speakers microphone audio mute"), sound),
+    Page("bluetooth", _("Bluetooth"), "bluetooth-symbolic", _("headphones devices pair"), bluetooth),
+    Page("power", _("Power"), "preferences-system-power-symbolic", _("energy sleep suspend screen off lock"), power),
+    Page("notifications", _("Notifications"), "preferences-system-notifications-symbolic",
          _("do not disturb quiet"), notifications),
-    Page("startup", _("Startup programs"), "system-run", _("autostart login session"), startup),
-    Page("defaults", _("Default applications"), "applications-other", _("browser mail open with"), defaults),
-    Page("advanced", _("Advanced"), "text-x-generic", _("xml file rc raw edit"), advanced),
+    Page("startup", _("Startup programs"), "system-run-symbolic", _("autostart login session"), startup),
+    Page("defaults", _("Default applications"), "applications-other-symbolic", _("browser mail open with"), defaults),
+    Page("advanced", _("Advanced"), "text-x-generic-symbolic", _("xml file rc raw edit"), advanced),
 ]

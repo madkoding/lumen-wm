@@ -601,6 +601,6 @@ def screens(app, page):
 
 
 PAGES = [
-    Page("displays", _("Displays and wallpaper"), "video-display",
+    Page("displays", _("Displays and wallpaper"), "video-display-symbolic",
          _("screen monitor resolution refresh rotation orientation background picture image wallpaper"), screens),
 ]
