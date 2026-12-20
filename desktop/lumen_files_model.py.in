@@ -196,10 +196,38 @@ class Prefs:
             raise
 
 
+# Folders that say what they hold by their name, in English and Spanish, to the icon of that kind of folder
+_FOLDER_NAMES = {icon: names.split() for icon, names in (
+    ("folder-code", "src source sources code dev development desarrollo programming"),
+    ("folder-3d", "stl stls 3d 3d-print 3dprint impresion3d impresión3d"),
+    ("folder-unity", "unity"),
+    ("folder-git", "git repos repositories repositorios"),
+    ("folder-projects", "projects proyectos work trabajo"),
+    ("folder-documents", "docs documentation documentacion documentación"),
+    ("folder-books", "books libros ebooks"),
+    ("folder-games", "games juegos"),
+    ("folder-backup", "backup backups respaldo respaldos"),
+    ("folder-script", "scripts bin"),
+    ("folder-temp", "tmp temp"),
+    ("folder-cloud", "cloud nube"),
+    ("folder-notes", "notes notas"),
+    ("folder-applications", "applications apps aplicaciones"),
+    ("folder-pictures", "pictures images imágenes imagenes"),
+    ("folder-photos", "photos fotos"),
+    ("folder-videos", "videos vídeos"),
+    ("folder-music", "music música musica audio"),
+    ("folder-download", "downloads descargas"),
+    ("folder-desktop", "desktop escritorio"),
+    ("folder-templates", "templates plantillas"),
+    ("folder-public", "public público publico"))}
+_FOLDER_BY_NAME = {name: icon for icon, names in _FOLDER_NAMES.items() for name in names}
+
+
 def folder_icon(path, home, special):
-    """The icon's name of the folder at path; special holds (path, name) of the user's own folders."""
+    """The icon's name of the folder at path; special holds (path, name) of the user's own folders.
+    Any other folder is known by its name (src, Proyectos...) and else is a plain folder."""
     if path is None:
         return "folder"
     if path == home:
         return "user-home"      # a folder of the user's that is switched off points here
-    return dict(special).get(path, "folder")
+    return dict(special).get(path) or _FOLDER_BY_NAME.get(os.path.basename(path).casefold(), "folder")

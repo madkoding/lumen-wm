@@ -208,8 +208,19 @@ class FolderIcon(unittest.TestCase):
         self.assertEqual(folder_icon("/h", "/h", self.SPECIAL), "user-home")
 
     def test_any_other_folder_is_a_folder(self):
-        for path in ("/h/src", "/h/Descargas/x", None):
+        for path in ("/h/models", "/h/Descargas/x", None):
             self.assertEqual(folder_icon(path, "/h", self.SPECIAL), "folder")
+
+    def test_a_folder_is_known_by_its_name(self):
+        for path, icon in (("/h/src", "folder-code"), ("/h/SRC", "folder-code"),
+                           ("/h/STL", "folder-3d"), ("/h/Unity", "folder-unity"),
+                           ("/h/Proyectos", "folder-projects"), ("/h/work", "folder-projects"),
+                           ("/h/x/Música", "folder-music"), ("/h/x/Vídeos", "folder-videos")):
+            self.assertEqual(folder_icon(path, "/h", self.SPECIAL), icon)
+
+    def test_a_folder_of_the_users_wins_over_its_name(self):
+        special = [("/h/Docs", "folder-templates")]
+        self.assertEqual(folder_icon("/h/Docs", "/h", special), "folder-templates")
 
 if __name__ == "__main__":
     unittest.main()
