@@ -290,9 +290,9 @@ def taskbar(app, page):
 
 
 PAGES = [
-    Page("windows", _("Windows"), "preferences-system-windows",
+    Page("windows", _("Windows"), "focus-windows-symbolic",
          _("snap gap spacing focus placement resistance margins move resize"), windows),
-    Page("desktops", _("Desktops"), "preferences-desktop-workspaces", _("workspaces number names"), desktops),
-    Page("taskbar", _("Taskbar"), "preferences-desktop",
+    Page("desktops", _("Desktops"), "view-grid-symbolic", _("workspaces number names"), desktops),
+    Page("taskbar", _("Taskbar"), "view-list-symbolic",
          _("shelf panel clock date tray pins weather battery power opacity"), taskbar),
 ]

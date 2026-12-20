@@ -470,8 +470,8 @@ def rules(app, page):
 
 
 PAGES = [
-    Page("shortcuts", _("Keyboard shortcuts"), "preferences-desktop-keyboard-shortcuts",
+    Page("shortcuts", _("Keyboard shortcuts"), "preferences-desktop-keyboard-shortcuts-symbolic",
          _("keys keybinding hotkey"), shortcuts),
-    Page("mouse", _("Mouse actions"), "input-mouse", _("click title bar double click wheel drag"), mouse),
-    Page("rules", _("Application rules"), "preferences-other", _("window class desktop maximized per app"), rules),
+    Page("mouse", _("Mouse actions"), "input-mouse-symbolic", _("click title bar double click wheel drag"), mouse),
+    Page("rules", _("Application rules"), "view-list-bullet-symbolic", _("window class desktop maximized per app"), rules),
 ]

@@ -184,6 +184,6 @@ def environment(app, page):
 
 
 PAGES = [
-    Page("work", _("Work environment"), "applications-office",
+    Page("work", _("Work environment"), "applications-office-symbolic",
          _("work office slack teams schedule sandbox isolated mark"), environment),
 ]

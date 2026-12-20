@@ -83,6 +83,6 @@ class Kitty:
 
 
 PAGES = [
-    Page("kitty", _("Kitty"), "face-smile",
+    Page("kitty", _("Kitty"), "utilities-terminal-symbolic",
          _("kitty assistant agent cat island taskbar model server emergency key"), Kitty),
 ]
