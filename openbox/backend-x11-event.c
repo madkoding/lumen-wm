@@ -524,6 +524,10 @@ static void event_process(const XEvent *ec, gpointer data)
     Window window, client = None;
     ObInputEvent input;
 
+    /* which pointer the input comes from: before its core event */
+    if (x11_devices_event(ec))
+        return;
+
     /* make a copy we can mangle */
     ee = *ec;
     e = &ee;
@@ -535,10 +539,13 @@ static void event_process(const XEvent *ec, gpointer data)
     x11_events->begin(x11_event_time(e), e->xany.serial);
     event_hack_mods(e);
 
-    if (e->type == FocusIn)
-        focus_in(e, client);
-    else if (e->type == FocusOut)
-        focus_out(e, client);
+    if (e->type == FocusIn) {
+        if (x11_devices_user_focus_in(client))
+            focus_in(e, client);
+    } else if (e->type == FocusOut) {
+        if (x11_devices_user_focus_out(client))
+            focus_out(e, client);
+    }
     else if (x11_input_event(e, &input)) {
         /* keys typed during a grab go to menus, which want their text */
         if (input.type == OB_INPUT_KEY_PRESS &&

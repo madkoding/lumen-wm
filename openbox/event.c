@@ -1091,6 +1091,11 @@ guint32 event_time(void)
     return event_curtime;
 }
 
+gboolean event_input_second(void)
+{
+    return ob_backend->input_second && ob_backend->input_second();
+}
+
 guint32 event_source_time(void)
 {
     return event_sourcetime;

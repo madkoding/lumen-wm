@@ -98,6 +98,14 @@ void xqueue_listen(void);
 GSource *xqueue_source_new(void);
 
 void xqueue_add_callback(ObtXQueueFunc f, gpointer data);
+
+/*! A GenericEvent's data (XInput 2) lives apart from the event, and Xlib
+  drops it when the next event is read, while xqueue reads ahead. A reader
+  set here gets each GenericEvent's data as it is read; what it returns is
+  kept in the event's xcookie.data in place of the data, which is freed.
+  Without a reader, xcookie.data is NULL. */
+typedef gpointer (*ObtXQueueCookieReader)(const XGenericEventCookie *cookie);
+void xqueue_set_cookie_reader(ObtXQueueCookieReader reader);
 void xqueue_remove_callback(ObtXQueueFunc f, gpointer data);
 
 G_END_DECLS

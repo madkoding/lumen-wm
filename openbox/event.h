@@ -79,6 +79,10 @@ gboolean event_time_after(guint32 t1, guint32 t2);
 */
 guint32 event_time(void);
 
+/*! Whether the latest input came from a second pointer or keyboard, not the
+  user's (backend input_second). */
+gboolean event_input_second(void);
+
 /*! Force event_time() to skip the current timestamp and look for the next
   one. */
 void event_reset_time(void);

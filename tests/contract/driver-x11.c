@@ -12,6 +12,7 @@
 #ifdef SYNC
 #include <X11/extensions/sync.h>
 #endif
+#include <X11/extensions/XInput2.h>
 #ifdef CT_HAVE_XTEST
 #include <X11/keysym.h>
 #include <X11/extensions/XTest.h>
@@ -183,7 +184,7 @@ ct_caps ct_driver_caps(void)
         CT_CAP_STACKING | CT_CAP_CLIENT_FOCUS | CT_CAP_OPACITY |
         CT_CAP_CLIENT_DESKTOP | CT_CAP_CLOSE_MARK
 #ifdef CT_HAVE_XTEST
-        | CT_CAP_INPUT | CT_CAP_WHEEL_DESKTOP
+        | CT_CAP_INPUT | CT_CAP_WHEEL_DESKTOP | CT_CAP_SECOND_POINTER
 #endif
 #ifdef SYNC
         | CT_CAP_SYNC_RESIZE
@@ -476,6 +477,30 @@ bool ct_window_clicked(ct_win *w)
 {
     ct_pump();
     return w->clicked;
+}
+
+/* Whether w is win or holds it. */
+static bool holds(Window w, Window win)
+{
+    while (win && win != root) {
+        Window r, parent, *kids = NULL;
+        unsigned int n;
+
+        if (win == w) return true;
+        if (!XQueryTree(dpy, win, &r, &parent, &kids, &n)) return false;
+        if (kids) XFree(kids);
+        win = parent;
+    }
+    return false;
+}
+
+bool ct_window_typed_into(ct_win *w)
+{
+    Window f;
+    int revert;
+
+    XGetInputFocus(dpy, &f, &revert);
+    return !w->destroyed && holds(w->id, f);
 }
 
 bool ct_window_focused(ct_win *w)
@@ -1005,6 +1030,93 @@ void ct_input_title_click(ct_win *w, int count)
     }
     XFlush(dpy);
 }
+/* The second pointer: a master of its own, driven through a connection
+   whose ClientPointer it is, so XTest presses its buttons. */
+static Display *second_dpy;
+static int second_ptr, second_kbd;
+
+static int device_id(const char *name)
+{
+    int n, id = 0;
+    XIDeviceInfo *info = XIQueryDevice(dpy, XIAllDevices, &n);
+
+    for (int i = 0; i < n; ++i)
+        if (!strcmp(info[i].name, name)) id = info[i].deviceid;
+    XIFreeDeviceInfo(info);
+    return id;
+}
+
+void ct_second_pointer_add(void)
+{
+    XIAddMasterInfo add = { XIAddMaster, "contract second", True, True };
+
+    XIChangeHierarchy(dpy, (XIAnyHierarchyChangeInfo *)&add, 1);
+    XSync(dpy, False);
+    second_ptr = device_id("contract second pointer");
+    second_kbd = device_id("contract second keyboard");
+    second_dpy = XOpenDisplay(NULL);
+    XISetClientPointer(second_dpy, None, second_ptr);
+    XSync(second_dpy, False);
+}
+
+void ct_second_pointer_remove(void)
+{
+    XIRemoveMasterInfo rm = { XIRemoveMaster, second_ptr, XIFloating, 0, 0 };
+
+    if (!second_dpy) return;
+    XCloseDisplay(second_dpy);
+    second_dpy = NULL;
+    XIChangeHierarchy(dpy, (XIAnyHierarchyChangeInfo *)&rm, 1);
+    XSync(dpy, False);
+    second_ptr = second_kbd = 0;
+}
+
+static void second_to(int x, int y)
+{
+    XIWarpPointer(second_dpy, second_ptr, None, RootWindow(second_dpy, 0),
+                  0, 0, 0, 0, x, y);
+    XSync(second_dpy, False);
+    fake_sync();
+}
+
+static void second_button(Bool press)
+{
+    XTestFakeButtonEvent(second_dpy, 1, press, 0);
+    XSync(second_dpy, False);
+    fake_sync();
+}
+
+void ct_second_click(ct_win *w, int x, int y)
+{
+    ct_rect c = ct_window_client(w);
+
+    second_to(c.x + x, c.y + y);
+    second_button(True);
+    second_button(False);
+}
+
+void ct_second_title_drag(ct_win *w, int dx, int dy)
+{
+    ct_rect f = ct_window_frame(w), c = ct_window_client(w);
+    int x = f.x + f.w / 2, y = f.y + (c.y - f.y) / 2;
+    const int steps = 8;
+
+    second_to(x, y);
+    second_button(True);
+    for (int i = 1; i <= steps; ++i)
+        second_to(x + dx * i / steps, y + dy * i / steps);
+    second_button(False);
+}
+
+bool ct_second_focused(ct_win *w)
+{
+    Window f = None;
+
+    if (!second_kbd || XIGetFocus(dpy, second_kbd, &f) != Success)
+        return false;
+    return !w->destroyed && holds(w->id, f);
+}
+
 void ct_input_root_click(int button)
 {
     int scr = DefaultScreen(dpy);
@@ -1030,6 +1142,14 @@ void ct_input_client_drag(ct_win *w, ct_edge edge, int dx, int dy)
     (void)w; (void)edge; (void)dx; (void)dy;
 }
 void ct_input_client_late_move(ct_win *w) { (void)w; }
+void ct_second_pointer_add(void) {}
+void ct_second_pointer_remove(void) {}
+void ct_second_click(ct_win *w, int x, int y) { (void)w; (void)x; (void)y; }
+void ct_second_title_drag(ct_win *w, int dx, int dy)
+{
+    (void)w; (void)dx; (void)dy;
+}
+bool ct_second_focused(ct_win *w) { (void)w; return false; }
 void ct_input_drag(ct_win *w, const char *mods, int dx, int dy)
 {
     (void)w; (void)mods; (void)dx; (void)dy;

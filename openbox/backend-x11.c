@@ -94,6 +94,8 @@ static gboolean x11_startup(const gchar *display, ObStartupFlags flags,
 
     XSynchronize(obt_display, !!(flags & OB_STARTUP_SYNC));
 
+    x11_devices_startup();
+
 #ifdef XKB
     /* a held key repeats presses only, so bindings can tell them apart */
     XkbSetDetectableAutoRepeat(obt_display, True, NULL);
@@ -1890,6 +1892,11 @@ static void x11_unbind_button(guintptr over, guint button, guint mods)
         XUngrabButton(obt_display, button, mods | locks[i], (Window)over);
 }
 
+static void x11_surface_focus_second(ObSurfaceId s)
+{
+    x11_devices_focus_second((Window)s);
+}
+
 static void x11_pass_click(guint32 time)
 {
     XAllowEvents(obt_display, ReplayPointer, time);
@@ -2139,6 +2146,8 @@ const ObBackend ob_backend_x11 = {
     .bind_button = x11_bind_button,
     .unbind_button = x11_unbind_button,
     .pass_click = x11_pass_click,
+    .input_second = x11_devices_input_second,
+    .surface_focus_second = x11_surface_focus_second,
     .pointer_position = x11_pointer_position,
     .pointer_warp = x11_pointer_warp,
 

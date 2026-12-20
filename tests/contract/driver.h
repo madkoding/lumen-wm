@@ -32,6 +32,7 @@ typedef enum {
     CT_CAP_PIXELS          = 1 << 9, /* the driver can read the screen */
     CT_CAP_CLOSE_MARK      = 1 << 10, /* frames say when they are closing */
     CT_CAP_WHEEL_DESKTOP   = 1 << 11, /* the wheel over the desktop switches desktops */
+    CT_CAP_SECOND_POINTER  = 1 << 12, /* a second pointer and keyboard (X11: MPX) */
 } ct_caps;
 
 typedef enum {
@@ -175,6 +176,21 @@ void ct_window_set_opacity(ct_win *w, double opacity);
 double ct_window_shown_opacity(ct_win *w);
 /* Whether the client saw a click since it was made. */
 bool ct_window_clicked(ct_win *w);
+/* Whether the user's own keyboard types into the window (X11: the core
+   input focus), whatever the window manager says is active. */
+bool ct_window_typed_into(ct_win *w);
+
+/* A second pointer and keyboard beside the user's, as a program that drives
+   the desktop on its own has (X11: another master device;
+   CT_CAP_SECOND_POINTER). Its input must never move the user's focus. */
+void ct_second_pointer_add(void);
+void ct_second_pointer_remove(void);
+/* Click the first button at x, y in the window with the second pointer. */
+void ct_second_click(ct_win *w, int x, int y);
+/* Drag the window's title bar by dx, dy with the second pointer. */
+void ct_second_title_drag(ct_win *w, int dx, int dy);
+/* Whether the second keyboard types into the window. */
+bool ct_second_focused(ct_win *w);
 
 ct_rect ct_screen(void);
 /* The color on screen at x, y as 0xRRGGBB (CT_CAP_PIXELS). */

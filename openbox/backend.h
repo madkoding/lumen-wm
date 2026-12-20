@@ -736,6 +736,14 @@ struct _ObBackend {
     /*! Let the press a hold binding held reach the client after all
       (X11 XAllowEvents ReplayPointer). time: the press's. */
     void (*pass_click)(guint32 time);
+    /*! Whether the latest input came from a second pointer or keyboard
+      beside the user's, as a program that drives the desktop on its own
+      has (X11: another master device). Its clicks and the windows it opens
+      must not move the user's keyboard focus. NULL: there is never one. */
+    gboolean (*input_second)(void);
+    /*! Give s the focus of the keyboard that goes with that second pointer,
+      leaving the user's alone. */
+    void (*surface_focus_second)(ObSurfaceId s);
     /*! Where the pointer is, in layout coordinates. FALSE when it isn't
       over any output of ours (X11: on another screen). */
     gboolean (*pointer_position)(gint *x, gint *y);

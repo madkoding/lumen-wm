@@ -132,4 +132,15 @@ void x11_publish_surface_actions(ObSurfaceId s, ObSurfaceActions actions);
 void x11_publish_surface_app(ObSurfaceId s, const ObSurfaceApp *app);
 void x11_publish_surface_hidden(ObSurfaceId s, gboolean hidden);
 
+/* backend-x11-devices.c: second pointers (XInput 2 masters) */
+void x11_devices_startup(void);
+/*! Handles the XInput events; FALSE for any other event */
+gboolean x11_devices_event(const XEvent *e);
+gboolean x11_devices_input_second(void);
+void x11_devices_focus_second(Window w);
+/*! Whether a core FocusIn or FocusOut on client is the user's keyboard's
+  (with a second master there, it may be the second keyboard's) */
+gboolean x11_devices_user_focus_in(Window client);
+gboolean x11_devices_user_focus_out(Window client);
+
 #endif

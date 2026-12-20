@@ -601,6 +601,81 @@ static void late_client_move_leaves_the_next_click(void)
     ct_window_destroy(a);
 }
 
+/* A second pointer (a program driving the desktop on its own) clicks a window
+   behind the user's: its own keyboard gets that window, the user's keyboard
+   and the active window stay where they were, and the client still gets the
+   click. */
+static void second_click_keeps_user_focus(void)
+{
+    CT_REQUIRE(CT_CAP_SECOND_POINTER);
+    const ct_rect left = { 100, 100, 300, 200 }, right = { 500, 100, 300, 200 };
+    ct_win *a = mapped(CT_WIN_NORMAL, "second's", left);
+    ct_win *b = mapped(CT_WIN_NORMAL, "user's", right);
+    CT_EVENTUALLY(ct_window_focused(b) && ct_window_typed_into(b));
+    ct_settle();
+
+    ct_second_pointer_add();
+    ct_second_click(a, 20, 20);
+    CT_EVENTUALLY(ct_window_clicked(a));
+    CT_EVENTUALLY(ct_second_focused(a));
+    ct_settle();
+    CT_CHECK(ct_window_focused(b));
+    CT_CHECK(ct_window_typed_into(b));
+    ct_second_pointer_remove();
+    ct_window_destroy(b);
+    ct_window_destroy(a);
+}
+
+/* A window that opens after the second pointer's input goes to the second
+   keyboard, not the user's; after the user's own input, to the user's. */
+static void second_input_opens_for_second(void)
+{
+    CT_REQUIRE(CT_CAP_SECOND_POINTER);
+    const ct_rect r = { 100, 100, 300, 200 }, r2 = { 500, 100, 300, 200 };
+    ct_win *a = mapped(CT_WIN_NORMAL, "user's", r);
+    CT_EVENTUALLY(ct_window_focused(a) && ct_window_typed_into(a));
+    ct_settle();
+
+    ct_second_pointer_add();
+    ct_second_click(a, 20, 20);
+    ct_settle();
+    ct_win *b = mapped(CT_WIN_NORMAL, "opened by second", r2);
+    CT_EVENTUALLY(ct_second_focused(b));
+    ct_settle();
+    CT_CHECK(ct_window_focused(a));
+    CT_CHECK(ct_window_typed_into(a));
+
+    ct_input_click(a, 20, 20);
+    ct_settle();
+    ct_win *c = mapped(CT_WIN_NORMAL, "opened by user", r2);
+    CT_EVENTUALLY(ct_window_focused(c) && ct_window_typed_into(c));
+    ct_second_pointer_remove();
+    ct_window_destroy(c);
+    ct_window_destroy(b);
+    ct_window_destroy(a);
+}
+
+/* The second pointer drags a title bar: the window manager does not take
+   the user's pointer for it, so the user's next click reaches its window. */
+static void second_title_drag_leaves_user_pointer(void)
+{
+    CT_REQUIRE(CT_CAP_SECOND_POINTER);
+    const ct_rect left = { 100, 100, 300, 200 }, right = { 500, 100, 300, 200 };
+    ct_win *a = mapped(CT_WIN_NORMAL, "dragged by second", left);
+    ct_win *b = mapped(CT_WIN_NORMAL, "user's", right);
+    ct_settle();
+
+    ct_second_pointer_add();
+    ct_second_title_drag(a, 60, 0);
+    ct_settle();
+    ct_input_click(b, 20, 20);
+    CT_EVENTUALLY(ct_window_clicked(b));
+    CT_EVENTUALLY(ct_window_focused(b) && ct_window_typed_into(b));
+    ct_second_pointer_remove();
+    ct_window_destroy(b);
+    ct_window_destroy(a);
+}
+
 /* A client with its own borders starts a resize from a corner, and the drag
    resizes the window. */
 static void client_resize_follows_pointer(void)
@@ -851,6 +926,10 @@ const ct_case ct_cases[] = {
     { "client_move_follows_pointer", client_move_follows_pointer },
     { "late_client_move_leaves_the_next_click",
       late_client_move_leaves_the_next_click },
+    { "second_click_keeps_user_focus", second_click_keeps_user_focus },
+    { "second_input_opens_for_second", second_input_opens_for_second },
+    { "second_title_drag_leaves_user_pointer",
+      second_title_drag_leaves_user_pointer },
     { "client_resize_follows_pointer", client_resize_follows_pointer },
     { "synced_resize_follows_pointer", synced_resize_follows_pointer },
     { "keyboard_move_steps", keyboard_move_steps },

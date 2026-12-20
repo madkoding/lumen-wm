@@ -705,6 +705,19 @@ bool ct_window_focused(ct_win *w)
     return w->listed && (w->states & LUMEN_STATE_V1_STATE_FOCUSED);
 }
 
+/* the seat has one keyboard: what is focused is what it types into */
+bool ct_window_typed_into(ct_win *w) { return ct_window_focused(w); }
+
+/* no second seat (CT_CAP_SECOND_POINTER) */
+void ct_second_pointer_add(void) {}
+void ct_second_pointer_remove(void) {}
+void ct_second_click(ct_win *w, int x, int y) { (void)w; (void)x; (void)y; }
+void ct_second_title_drag(ct_win *w, int dx, int dy)
+{
+    (void)w; (void)dx; (void)dy;
+}
+bool ct_second_focused(ct_win *w) { (void)w; return false; }
+
 bool ct_nothing_focused(void)
 {
     refresh();
