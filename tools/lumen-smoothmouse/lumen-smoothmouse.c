@@ -43,6 +43,8 @@
 #define MAX_INTERVAL_NS 16000000LL         // slower than 62 Hz: don't wait longer
 #define START_INTERVAL_NS 8000000LL        // until measured: 125 Hz
 #define GAP_NS 40000000LL                  // a pause, not a report interval
+#define SETTLE_AFTER_NS 10000000LL         // the hand has stopped: stop trailing it
+#define SETTLE_SPEEDUP 5.0                 // how much faster the pointer then arrives
 
 #define BITS_LONG (8 * sizeof(long))
 #define NLONGS(n) (((n) + BITS_LONG - 1) / BITS_LONG)
@@ -173,7 +175,14 @@ static void tick(void) {
 	double dt = (double)(now - last_tick) / 1e9;
 	last_tick = now;
 	if (stabilize > 0) {
-		double k = 1 - exp(-dt / (stabilize / 2));
+		// Once the hand has been still for a moment the stabilizer has nothing
+		// left to even out: the pointer hurries to where it stopped, so it is
+		// there before the click and does not jump to it at the click.
+		double tau = stabilize / 2;
+		if (path_done && now - last_report > SETTLE_AFTER_NS) {
+			tau /= SETTLE_SPEEDUP;
+		}
+		double k = 1 - exp(-dt / tau);
 		f1_x += (tx - f1_x) * k;
 		f1_y += (ty - f1_y) * k;
 		f2_x += (f1_x - f2_x) * k;
