@@ -199,6 +199,8 @@ class Prefs:
 # Folders that say what they hold by their name, in English and Spanish, to the icon of that kind of folder
 _FOLDER_NAMES = {icon: names.split() for icon, names in (
     ("folder-code", "src source sources code dev development desarrollo programming"),
+    ("folder-3d", "stl stls 3d 3d-print 3dprint impresion3d impresión3d"),
+    ("folder-unity", "unity"),
     ("folder-git", "git repos repositories repositorios"),
     ("folder-projects", "projects proyectos work trabajo"),
     ("folder-documents", "docs documentation documentacion documentación"),
