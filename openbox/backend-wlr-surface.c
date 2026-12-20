@@ -305,6 +305,9 @@ void lw_surface_request_move(WlrSurface *s)
     gint x, y;
 
     if (!s->managed) return;
+    /* asked once the button was already up (a quick click on a client-drawn
+       title bar): nothing to drag, and grabbing would swallow the next click */
+    if (lw_seat->pointer_state.button_count == 0) return;
     lw_pointer_position(&x, &y);
     lw_begin(0);
     lw_events->request_move_resize(id_of(s), OB_MOVERESIZE_MOVE, x, y,
@@ -325,6 +328,9 @@ void lw_surface_request_resize(WlrSurface *s, guint32 edges)
     gint x, y;
 
     if (!s->managed) return;
+    /* asked once the button was already up (a quick click on a client-drawn
+       title bar): nothing to drag, and grabbing would swallow the next click */
+    if (lw_seat->pointer_state.button_count == 0) return;
     switch (edges) {
     case WLR_EDGE_TOP: edge = OB_MOVERESIZE_SIZE_TOP; break;
     case WLR_EDGE_BOTTOM: edge = OB_MOVERESIZE_SIZE_BOTTOM; break;
