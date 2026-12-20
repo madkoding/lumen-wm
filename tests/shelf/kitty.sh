@@ -65,6 +65,14 @@ ok $? "a click gives Kitty the island's rectangle (${ix:-?},${iy:-?} ${iw:-?}x${
 region="${iw:-100}x${ih:-56}+${ix:-0}+${iy:-0}"
 crop() { convert "$WORK/$1.png" -crop "$region" +repage "$WORK/$1-k.png"; }
 crop idle
+# she sits in the middle of the island: as much room above her as below
+sw=44
+convert "$WORK/idle.png" -crop "${sw}x${ih:-56}+$(( ${ix:-0} + (${iw:-100} - sw) / 2 ))+${iy:-0}" +repage \
+    -bordercolor "$(convert "$WORK/idle.png" -crop "1x1+$(( ${ix:-0} + ${iw:-100} / 2 ))+$(( ${iy:-0} + 1 ))" -format '%[pixel:p{0,0}]' info:)" \
+    -border 1 -fuzz 6% -trim -format '%h %Y' info: >"$WORK/trim" 2>/dev/null
+read -r th ty <"$WORK/trim"; ty=${ty#+}; top=$(( ${ty:-0} - 1 )); bottom=$(( ${ih:-56} - top - ${th:-0} ))
+[ "${th:-0}" -gt 30 ] && [ $(( top - bottom )) -le 1 ] && [ $(( bottom - top )) -le 1 ]
+ok $? "she is centred vertically (${top} px above, ${bottom} px below)"
 echo "state working" >"$WORK/in"; sleep 1.5; shot working; crop working
 [ "$(compare -metric AE -fuzz 8% "$WORK/idle-k.png" "$WORK/working-k.png" null: 2>&1 | awk '{print int($1)}')" -gt 10 ]
 ok $? "the island changes when she starts working"
