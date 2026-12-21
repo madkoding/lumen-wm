@@ -3214,6 +3214,30 @@ msgid "Off: she still sees the screen and works in a console, but does not click
 msgstr "Apagado: sigue viendo la pantalla y trabaja por consola, pero no hace clic, no escribe ni mueve ventanas."
 
 #: desktop/lumen_pages_kitty.py.in
+msgid "Use local models"
+msgstr "Usar modelos locales"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Nothing leaves this computer. The first time, the model is downloaded. Off: the server below."
+msgstr "Nada sale de este equipo. La primera vez se descarga el modelo. Apagado: el servidor de abajo."
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Local model"
+msgstr "Modelo local"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Qwen3.5 4B: sees the screen (3.4 GB)"
+msgstr "Qwen3.5 4B: ve la pantalla (3,4 GB)"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Qwen3.5 9B: more capable (6.6 GB)"
+msgstr "Qwen3.5 9B: más capaz (6,6 GB)"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Qwen2.5 Coder 3B: console only (2.1 GB)"
+msgstr "Qwen2.5 Coder 3B: solo consola (2,1 GB)"
+
+#: desktop/lumen_pages_kitty.py.in
 msgid "Emergency key"
 msgstr "Tecla de emergencia"
 

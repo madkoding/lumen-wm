@@ -59,6 +59,18 @@ class Kitty:
     def model(self, page):
         app = self.app
         card = Card(page, _("The model"))
+        card.row(_("Use local models"),
+                 app.switch("kitty:local", self.values.get("local", False),
+                            lambda on: self.save("local", bool(on))),
+                 _("Nothing leaves this computer. The first time, the model is downloaded. Off: "
+                   "the server below."))
+        card.row(_("Local model"),
+                 app.combo("kitty:local_model",
+                           [("qwen3.5-4b", _("Qwen3.5 4B: sees the screen (3.4 GB)")),
+                            ("qwen3.5-9b", _("Qwen3.5 9B: more capable (6.6 GB)")),
+                            ("qwen2.5-coder-3b", _("Qwen2.5 Coder 3B: console only (2.1 GB)"))],
+                           self.values.get("local_model", "qwen3.5-4b"),
+                           lambda v: self.save("local_model", v)))
         card.row(_("Server"),
                  app.entry("kitty:base_url", self.values.get("base_url", "http://127.0.0.1:8080/v1"),
                            lambda v: self.save("base_url", v.strip()), 30),
