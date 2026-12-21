@@ -59,32 +59,62 @@ class Kitty:
     def model(self, page):
         app = self.app
         card = Card(page, _("The model"))
+
+        def use_local(on):
+            self.save("local", bool(on))
+            self.show_model_cards()
         card.row(_("Use local models"),
-                 app.switch("kitty:local", self.values.get("local", False),
-                            lambda on: self.save("local", bool(on))),
-                 _("Nothing leaves this computer. The first time, the model is downloaded. Off: "
-                   "the server below."))
-        card.row(_("Local model"),
-                 app.combo("kitty:local_model",
-                           [("qwen3.5-4b", _("Qwen3.5 4B: sees the screen (3.4 GB)")),
-                            ("qwen3.5-9b", _("Qwen3.5 9B: more capable (6.6 GB)")),
-                            ("qwen2.5-coder-3b", _("Qwen2.5 Coder 3B: console only (2.1 GB)"))],
-                           self.values.get("local_model", "qwen3.5-4b"),
-                           lambda v: self.save("local_model", v)))
-        card.row(_("Server"),
-                 app.entry("kitty:base_url", self.values.get("base_url", "http://127.0.0.1:8080/v1"),
-                           lambda v: self.save("base_url", v.strip()), 30),
-                 _("Applies when Kitty is opened again."))
-        card.row(_("Model"),
-                 app.entry("kitty:model", self.values.get("model", "qwen"),
-                           lambda v: self.save("model", v.strip()), 18))
-        card.row(_("File with the API key"),
-                 app.entry("kitty:api_key_file", self.values.get("api_key_file", ""),
-                           lambda v: self.save("api_key_file", v.strip()), 30),
-                 _("Only for a server in the cloud; the key itself is never kept here."))
+                 app.switch("kitty:local", self.values.get("local", False), use_local),
+                 _("Nothing leaves this computer. The first time, the model is downloaded."))
         card.row(_("Temperature"),
                  app.slider("kitty:temperature", float(self.values.get("temperature", 0.6)), 0, 1.5,
                             lambda v: self.save("temperature", float(v)), 0.1))
+
+        def choose(model):
+            self.save("local_model", model)
+            self.show_model_cards()
+        self.local = app.remember("kitty:local_card", Card(page, _("Local model")))
+        self.local.row(_("Model"),
+                       app.combo("kitty:local_model",
+                                 [("qwen3.5-4b", _("Qwen3.5 4B: sees the screen (3.4 GB)")),
+                                  ("qwen3.5-9b", _("Qwen3.5 9B: more capable (6.6 GB)")),
+                                  ("qwen2.5-coder-3b", _("Qwen2.5 Coder 3B: console only (2.1 GB)")),
+                                  ("custom", _("My own file…"))],
+                                 self.values.get("local_model", "qwen3.5-4b"), choose),
+                       _("It leaves the video memory after two minutes without use."))
+
+        self.custom = app.remember("kitty:custom_card", Card(page, _("My own model")))
+        self.custom.row(_("Model file (.gguf)"),
+                        app.entry("kitty:local_path", self.values.get("local_path", ""),
+                                  lambda v: self.save("local_path", v.strip()), 36))
+        self.custom.row(_("Vision projector (optional)"),
+                        app.entry("kitty:local_mmproj", self.values.get("local_mmproj", ""),
+                                  lambda v: self.save("local_mmproj", v.strip()), 36),
+                        _("The mmproj file of the model. Without it she cannot see the screen."))
+
+        self.remote = app.remember("kitty:remote_card", Card(page, _("Remote server")))
+        self.remote.row(_("Server"),
+                        app.entry("kitty:base_url", self.values.get("base_url", "http://127.0.0.1:8080/v1"),
+                                  lambda v: self.save("base_url", v.strip()), 30),
+                        _("Applies when Kitty is opened again."))
+        self.remote.row(_("Model"),
+                        app.entry("kitty:model", self.values.get("model", "qwen"),
+                                  lambda v: self.save("model", v.strip()), 18))
+        self.remote.row(_("File with the API key"),
+                        app.entry("kitty:api_key_file", self.values.get("api_key_file", ""),
+                                  lambda v: self.save("api_key_file", v.strip()), 30),
+                        _("Only for a server in the cloud; the key itself is never kept here."))
+        self.show_model_cards()
+
+    def show_model_cards(self):
+        """Only what applies: the local model's cards or the remote server's."""
+        local = bool(self.values.get("local", False))
+        for card, on in ((self.remote, not local), (self.local, local),
+                         (self.custom, local and self.values.get("local_model") == "custom")):
+            card.set_no_show_all(False)
+            card.show_all()                   # the rows, for when it appears
+            card.set_visible(on)
+            card.set_no_show_all(not on)      # …and the page's show_all leaves it hidden
 
     def service(self, page):
         app = self.app

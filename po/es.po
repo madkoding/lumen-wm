@@ -3218,10 +3218,6 @@ msgid "Use local models"
 msgstr "Usar modelos locales"
 
 #: desktop/lumen_pages_kitty.py.in
-msgid "Nothing leaves this computer. The first time, the model is downloaded. Off: the server below."
-msgstr "Nada sale de este equipo. La primera vez se descarga el modelo. Apagado: el servidor de abajo."
-
-#: desktop/lumen_pages_kitty.py.in
 msgid "Local model"
 msgstr "Modelo local"
 
@@ -3236,6 +3232,38 @@ msgstr "Qwen3.5 9B: más capaz (6,6 GB)"
 #: desktop/lumen_pages_kitty.py.in
 msgid "Qwen2.5 Coder 3B: console only (2.1 GB)"
 msgstr "Qwen2.5 Coder 3B: solo consola (2,1 GB)"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Nothing leaves this computer. The first time, the model is downloaded."
+msgstr "Nada sale de este equipo. La primera vez se descarga el modelo."
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "My own file…"
+msgstr "Un archivo mío…"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "My own model"
+msgstr "Mi modelo"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "It leaves the video memory after two minutes without use."
+msgstr "Sale de la memoria de video tras dos minutos sin uso."
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Model file (.gguf)"
+msgstr "Archivo del modelo (.gguf)"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Vision projector (optional)"
+msgstr "Proyector de visión (opcional)"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "The mmproj file of the model. Without it she cannot see the screen."
+msgstr "El archivo mmproj del modelo. Sin él no puede ver la pantalla."
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Remote server"
+msgstr "Servidor remoto"
 
 #: desktop/lumen_pages_kitty.py.in
 msgid "Emergency key"
