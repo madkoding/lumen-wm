@@ -1,3 +1,10 @@
+> [!IMPORTANT]
+> **This repository has moved.** The window manager now lives in
+> [**lumen-session/lumen-wm**](https://github.com/lumen-session/lumen-wm), and each other part of Lumen has its own
+> repository. To install the whole desktop, start at
+> [**lumen-session/lumen-session**](https://github.com/lumen-session/lumen-session).
+> This one is archived and gets no more changes.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/logo/lumen-dark.svg">
