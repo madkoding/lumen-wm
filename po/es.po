@@ -3206,6 +3206,14 @@ msgid "Control"
 msgstr "Control"
 
 #: desktop/lumen_pages_kitty.py.in
+msgid "Use the mouse and keyboard"
+msgstr "Usar el ratón y el teclado"
+
+#: desktop/lumen_pages_kitty.py.in
+msgid "Off: she still sees the screen and works in a console, but does not click, type or move windows."
+msgstr "Apagado: sigue viendo la pantalla y trabaja por consola, pero no hace clic, no escribe ni mueve ventanas."
+
+#: desktop/lumen_pages_kitty.py.in
 msgid "Emergency key"
 msgstr "Tecla de emergencia"
 

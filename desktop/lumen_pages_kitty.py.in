@@ -40,6 +40,11 @@ class Kitty:
     def keys(self, page):
         app = self.app
         card = Card(page, _("Control"))
+        card.row(_("Use the mouse and keyboard"),
+                 app.switch("kitty:desktop_control", self.values.get("desktop_control", True),
+                            lambda on: self.save("desktop_control", bool(on))),
+                 _("Off: she still sees the screen and works in a console, but does not click, type "
+                   "or move windows."))
         card.row(_("Emergency key"),
                  app.entry("kitty:stop_key", self.values.get("stop_key", "Pause"),
                            lambda v: self.save("stop_key", v.strip() or "Pause"), 14),
