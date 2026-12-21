@@ -70,9 +70,44 @@ tool. `lumen-notes` reads Markdown as formatted text and edits it on that same t
 
 ### Themes
 
-Six themes of its own (Amber, Forest, Mocha, Nord, Paper, Tokyo), and every Openbox theme works.
+Six themes of its own (Amber, Forest, Mocha, Nord, Paper, Tokyo) and eleven more that come along (Onyx, Onyx-Citrus,
+Natura, Clearlooks…), and every Openbox theme works.
 The shelf and the menus take their colours from the theme, with text at 4.5:1 contrast or better.
 [See them all](docs/screenshots/shelf-themes.png).
+
+### More of the shelf
+
+- **Attention.** When a window asks for you, or its app sends a notification, its tile hops and keeps an orange mark
+  until you use it; a window on another desktop shows up in the dock and a click takes you there.
+- **A bell and Do Not Disturb.** The status island's bell counts what is pending and opens the list; click a card to
+  go to the program that sent it. `lumen-notify --dnd toggle` lets only critical ones through.
+- **Islands that appear when needed.** Music (any MPRIS player, with its cover and controls), weather (a script of
+  yours prints it) and **Kitty**, the suite's desktop assistant, with a bar while she works.
+- **Status icons and cable rates.** StatusNotifierItem apps live in the status island; with a network cable, it
+  shows download and upload rates.
+- **Your look, your pins.** Opacity, fonts, icon themes (Lucide, Papirus…), custom colours and a material (theme, dark
+  or light); every setting writes to `rc.xml` and applies at once, with **Undo changes**.
+
+### Screens and wallpaper
+
+Each monitor can have its own wallpaper, the same one on all, or **one picture across all of them**, cut again when you
+drag the monitors in the settings. Snap layouts and the gap around windows adapt to each monitor's shape: halves,
+thirds and 1/4 + 1/2 + 1/4 on ultrawides, stacked layouts on portrait screens.
+
+### The file manager, in more detail
+
+- **Install by dropping.** A `.deb`, `.rpm`, Arch package or AppImage dropped on `~/Applications` is looked at, shows
+  what it would add or remove, asks, and installs; an AppImage joins the start menu with its own name and icon. On Arch
+  a `PKGBUILD` (or an AUR snapshot) is built there, after you have read it.
+- **Archives are folders.** `.zip`, `.7z`, `.rar`, tars and `.iso` open in place; edit inside and put the changes back;
+  make AES-256 `.zip` and `.7z` with a password. Passwords are kept in memory only.
+- **Thumbnails and previews.** `lumen-thumbd` makes thumbnails for images, video, PDFs and more; the space bar previews.
+- **Default for the system.** `lumen-files --set-default` takes folders, archives and "show in folder" from browsers.
+
+### Capture and record
+
+`lumen-shot` takes a region, a window or the full screen, then offers to keep it (Enter), copy it (Ctrl+C) or **record
+it** (R) to `Videos/Screencasts`, with or without microphone and desktop sound (NVENC on NVIDIA).
 
 ### Also
 
